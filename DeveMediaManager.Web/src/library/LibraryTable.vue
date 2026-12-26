@@ -1,0 +1,157 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { api, type Kind, type LibraryItem } from '@/api'
+import SparkBars from '@/charts/SparkBars.vue'
+import { formatAgo, formatDate, formatNumber, formatSize } from '@/format'
+import { usePreference } from '@/state'
+import { columnsOf, titleColumn } from './columns'
+import WatcherLine from './WatcherLine.vue'
+
+const props = defineProps<{ kind: Kind; items: LibraryItem[]; columns: string[] }>()
+defineEmits<{ open: [item: LibraryItem] }>()
+
+const sortBy = usePreference<{ key: string; order: 'asc' | 'desc' }[]>(`sort.${props.kind}`, [{ key: 'size', order: 'desc' }])
+
+const headers = computed(() =>
+  [titleColumn, ...columnsOf(props.kind).filter((column) => props.columns.includes(column.key))].map((column) => ({
+    key: column.key,
+    title: column.title,
+    align: column.align ?? ('start' as const),
+    width: column.width,
+    minWidth: column.width ?? 200,
+    value: column.sortValue,
+    sort: (a: number | string, b: number | string) => (typeof a === 'number' ? a - (b as number) : a.localeCompare(b as string)),
+  })),
+)
+
+const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibility = 'hidden')
+</script>
+
+<template>
+  <v-data-table-virtual
+    v-model:sort-by="sortBy"
+    :headers="headers"
+    :items="items"
+    item-value="id"
+    :item-height="84"
+    fixed-header
+    must-sort
+    hover
+    class="library-table"
+    @click:row="(_: Event, row: { item: LibraryItem }) => $emit('open', row.item)"
+  >
+    <template #[`item.title`]="{ item }">
+      <div class="title-cell">
+        <img :src="api.posterUrl(item.id)" alt="" loading="lazy" width="44" height="66" @error="hidePoster" />
+        <button type="button" class="title-button" @click.stop="$emit('open', item)">
+          <span class="name">{{ item.title }}</span>
+          <span class="small soft">{{ item.year }}</span>
+        </button>
+      </div>
+    </template>
+    <template #[`item.size`]="{ item }"><span class="num font-weight-medium">{{ formatSize(item.sizeBytes) }}</span></template>
+    <template #[`item.lastWatched`]="{ item }">
+      <template v-if="item.lastWatchedAt">
+        <div>{{ formatAgo(item.lastWatchedAt) }}</div>
+        <div class="small soft">{{ formatDate(item.lastWatchedAt) }}</div>
+      </template>
+      <span v-else class="soft">Never</span>
+    </template>
+    <template #[`item.watchers`]="{ item }">
+      <span v-if="item.watchers.length === 0" class="soft">Nobody</span>
+      <template v-else>
+        <WatcherLine v-for="watcher in item.watchers.slice(0, item.watchers.length > 3 ? 2 : 3)" :key="watcher.user" :watcher="watcher" :kind="kind" :episode-count="item.episodeFileCount" />
+        <div v-if="item.watchers.length > 3" class="small soft">and {{ item.watchers.length - 2 }} more</div>
+      </template>
+    </template>
+    <template #[`item.requestedBy`]="{ item }">
+      <span v-if="item.requests.length === 0" class="soft">–</span>
+      <div v-for="request in item.requests.slice(0, 3)" v-else :key="request.user + request.requestedAt" class="truncate">{{ request.user }}</div>
+    </template>
+    <template #[`item.requestedAt`]="{ item }">
+      <span v-if="item.requests.length === 0" class="soft">–</span>
+      <template v-else>
+        <div>{{ formatAgo(item.requests[0]!.requestedAt) }}</div>
+        <div class="small soft">{{ formatDate(item.requests[0]!.requestedAt) }}</div>
+      </template>
+    </template>
+    <template #[`item.trend`]="{ item }"><SparkBars :minutes="item.monthlyMinutes" /></template>
+    <template #[`item.plays`]="{ item }"><span class="num">{{ formatNumber(item.playCount) }}</span></template>
+    <template #[`item.added`]="{ item }">
+      <template v-if="item.addedAt">
+        <div>{{ formatAgo(item.addedAt) }}</div>
+        <div class="small soft">{{ formatDate(item.addedAt) }}</div>
+      </template>
+      <span v-else class="soft">–</span>
+    </template>
+    <template #[`item.year`]="{ item }"><span class="num">{{ item.year ?? '–' }}</span></template>
+    <template #[`item.quality`]="{ item }">{{ item.quality ?? '–' }}</template>
+    <template #[`item.seasons`]="{ item }"><span class="num">{{ item.seasons.length }}</span></template>
+    <template #[`item.episodes`]="{ item }"><span class="num">{{ item.episodeFileCount }}</span></template>
+    <template #[`item.episodeSize`]="{ item }"><span class="num">{{ item.episodeFileCount ? formatSize(item.sizeBytes / item.episodeFileCount) : '–' }}</span></template>
+    <template #[`item.status`]="{ item }"><span class="text-capitalize">{{ item.status ?? '–' }}</span></template>
+    <template #[`item.server`]="{ item }">{{ item.server }}</template>
+    <template #[`item.path`]="{ item }"><span class="path">{{ item.path }}</span></template>
+    <template #no-data>
+      <div class="py-12 soft">No titles match these filters.</div>
+    </template>
+  </v-data-table-virtual>
+</template>
+
+<style scoped>
+.library-table {
+  background: transparent;
+  font-size: 0.875rem;
+}
+
+.library-table :deep(tbody tr) {
+  cursor: pointer;
+  height: 84px;
+}
+
+.library-table :deep(td),
+.library-table :deep(th) {
+  box-sizing: border-box;
+  padding: 0 10px !important;
+}
+
+.library-table :deep(td:first-child),
+.library-table :deep(th:first-child) {
+  padding-left: 16px !important;
+}
+
+.library-table :deep(th) {
+  background: var(--surface) !important;
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.title-cell {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+}
+
+.title-cell img {
+  background: var(--surface-raised);
+  border-radius: 6px;
+  flex: none;
+  object-fit: cover;
+}
+
+.title-button {
+  min-width: 0;
+  outline-offset: 4px;
+  text-align: start;
+}
+
+.name {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+}
+</style>

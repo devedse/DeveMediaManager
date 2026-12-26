@@ -1,0 +1,189 @@
+# Builds and tests every push, and publishes the Docker image. A push to master also makes a release.
+name: GitHubActionsBuilds
+
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/devedse/devemediamanager
+
+jobs:
+  generate_version_number:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One at a time across all runs: runs that start together would race for the same build number tag.
+    concurrency:
+      group: build-number
+      queue: max
+    outputs:
+      build_number: ${{ steps.buildnumber.outputs.build_number }}
+    steps:
+    - name: Generate build number
+      id: buildnumber
+      uses: onyxmueller/build-tag-number@v1
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+  build_backend:
+    needs: generate_version_number
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+    - name: Build
+      run: dotnet build DeveMediaManager.slnx -c Release /p:Version=1.0.${{ needs.generate_version_number.outputs.build_number }}
+    - name: Test
+      run: dotnet test --project DeveMediaManager.Tests/DeveMediaManager.Tests.csproj -c Release --no-build --results-directory TestResults --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
+    - name: Upload the coverage
+      uses: codecov/codecov-action@v7
+      with:
+        directory: TestResults
+        use_oidc: true
+        fail_ci_if_error: false
+
+  build_frontend:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: DeveMediaManager.Web
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: npm
+        cache-dependency-path: DeveMediaManager.Web/package-lock.json
+    - run: npm ci
+    - run: npm test
+    - run: npm run build
+
+  # One job per platform. Each pushes its image by digest only; merge_and_push_docker puts both under the tags.
+  build_docker:
+    needs: generate_version_number
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+    - uses: actions/checkout@v7
+    - name: Platform name for the artifact
+      id: platform
+      run: echo "pair=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+      env:
+        PLATFORM: ${{ matrix.platform }}
+    - uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - uses: docker/setup-buildx-action@v4
+    - name: Build and push by digest
+      id: build
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        platforms: ${{ matrix.platform }}
+        outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+        labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        build-args: BUILD_VERSION=1.0.${{ needs.generate_version_number.outputs.build_number }}
+        provenance: false
+        sbom: false
+    - name: Export digest
+      run: |
+        mkdir -p "$RUNNER_TEMP/digests"
+        touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      env:
+        DIGEST: ${{ steps.build.outputs.digest }}
+    - uses: actions/upload-artifact@v7
+      with:
+        name: digests-${{ steps.platform.outputs.pair }}
+        path: ${{ runner.temp }}/digests/*
+        if-no-files-found: error
+        retention-days: 1
+
+  # Only after the tests: nothing gets a tag that people use when they failed.
+  merge_and_push_docker:
+    needs: [generate_version_number, build_backend, build_frontend, build_docker]
+    runs-on: ubuntu-latest
+    # One push at a time across all runs, so the beta_nightly check below can't race with the push of another build.
+    concurrency:
+      group: docker-push
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        path: ${{ runner.temp }}/digests
+        pattern: digests-*
+        merge-multiple: true
+    - uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - uses: docker/setup-buildx-action@v4
+    - name: Extract Docker metadata
+      id: meta
+      uses: docker/metadata-action@v6
+      with:
+        images: ${{ env.IMAGE }}
+        tags: |
+          type=raw,value=1.0.${{ needs.generate_version_number.outputs.build_number }},enable=${{ github.ref == 'refs/heads/master' }}
+          type=raw,value=1.0.${{ needs.generate_version_number.outputs.build_number }}-beta,enable=${{ github.ref != 'refs/heads/master' }}
+          type=raw,value=beta_nightly,enable=${{ github.actor != 'dependabot[bot]' }}
+          type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
+          type=raw,value=beta_${{ github.ref_name }},enable=${{ github.ref != 'refs/heads/master' }}
+      env:
+        DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+    - name: Create the multi-platform image and push its tags
+      working-directory: ${{ runner.temp }}/digests
+      run: |
+        set -euo pipefail
+        digests=(*)
+        if [ "${#digests[@]}" -ne 2 ]; then echo "Expected 2 platform digests, got: ${digests[*]}"; exit 1; fi
+        # beta_nightly only moves to a newer build, because builds can finish in any order. The number of the current one
+        # comes from its org.opencontainers.image.version annotation (1.0.<n> or 1.0.<n>-beta).
+        current=$(docker buildx imagetools inspect --raw "$IMAGE:beta_nightly" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.version"] // ""' | sed -nE 's/^1\.0\.([0-9]+).*/\1/p' || true)
+        skip=""
+        if [[ "$current" =~ ^[0-9]+$ ]] && [ "$current" -gt "$BUILD_NUMBER" ]; then
+          echo "beta_nightly stays on the newer build 1.0.$current"
+          skip="$IMAGE:beta_nightly"
+        fi
+        args=()
+        while IFS= read -r tag; do [ "$tag" = "$skip" ] || args+=(-t "$tag"); done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+        while IFS= read -r annotation; do args+=(--annotation "$annotation"); done < <(jq -r '.annotations[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+        for digest in "${digests[@]}"; do args+=("$IMAGE@sha256:$digest"); done
+        docker buildx imagetools create "${args[@]}"
+      env:
+        BUILD_NUMBER: ${{ needs.generate_version_number.outputs.build_number }}
+    - name: Inspect the image
+      run: docker buildx imagetools inspect "$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+
+  release_github:
+    if: github.ref == 'refs/heads/master'
+    needs: [generate_version_number, merge_and_push_docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: 1.0.${{ needs.generate_version_number.outputs.build_number }}
+        name: 1.0.${{ needs.generate_version_number.outputs.build_number }}
+        body: ${{ github.event.head_commit.message }}
+        make_latest: true

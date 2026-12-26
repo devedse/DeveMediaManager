@@ -1,0 +1,6 @@
+M:System.IO.File.Delete(System.String);Deleting a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.FileInfo.Delete;Deleting a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.Directory.Delete(System.String);Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.Directory.Delete(System.String,System.Boolean);Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.DirectoryInfo.Delete;Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.DirectoryInfo.Delete(System.Boolean);Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.

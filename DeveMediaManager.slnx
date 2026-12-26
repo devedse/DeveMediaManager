@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="DeveMediaManager/DeveMediaManager.csproj" />
+  <Project Path="DeveMediaManager.AppHost/DeveMediaManager.AppHost.csproj" />
+  <Project Path="DeveMediaManager.Data/DeveMediaManager.Data.csproj" />
+  <Project Path="DeveMediaManager.FakeServices/DeveMediaManager.FakeServices.csproj" />
+  <Project Path="DeveMediaManager.ServiceDefaults/DeveMediaManager.ServiceDefaults.csproj" />
+  <Project Path="DeveMediaManager.Tests/DeveMediaManager.Tests.csproj" />
+</Solution>
