@@ -859,6 +859,7 @@ public class RemovalTests
         Assert.AreEqual(2, await CountAsync());
 
         // What still waits when the rule goes, doesn't happen anymore.
+        await TestApp.WaitUntilAsync(async () => (await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastRunAt).SingleAsync())) is not null, "the rule runs after a sync");
         await app.FinishJobsAsync();
         var worker = app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<Jobs.JobWorker>().Single();
         await worker.StopAsync(CancellationToken.None);

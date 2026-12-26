@@ -37,6 +37,10 @@ public sealed class JobWorker(IServiceScopeFactory scopes, JobQueue queue, WorkL
                     // Looks again, in case something is due by now.
                 }
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "The job queue had a problem");

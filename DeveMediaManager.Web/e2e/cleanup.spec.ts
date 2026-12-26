@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { expecting, message as messageOn, numberIn, setFault, sync, useApp, waitForJobs, waitForSync } from './helpers'
+import { choose, expecting, message as messageOn, numberIn, setFault, sync, useApp, waitForJobs, waitForSync } from './helpers'
 
 // Removing, for real: the made-up services have files on the disk. This runs after app.spec.ts, which connects them.
 const app = useApp()
@@ -433,8 +433,7 @@ test('duplicates become links', async () => {
   await expect(page.getByRole('heading', { name: 'No duplicates' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Duplicates settings' }).click()
-  await page.getByLabel('At', { exact: true }).press('ArrowDown')
-  await page.getByRole('option', { name: '02:00' }).click()
+  await choose(page.getByLabel('At', { exact: true }), '02:00')
   await page.locator('.options').getByRole('button', { name: 'Save' }).click()
   await message('Saved')
   await expect(page.getByText('Every week at 02:00.')).toBeVisible()

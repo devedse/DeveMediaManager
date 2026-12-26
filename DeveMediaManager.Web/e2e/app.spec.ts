@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { enterUsername, expecting, fakes, message as messageOn, openPage, useApp, user, waitForSync as waitForSyncOn, watchProblems } from './helpers'
+import { choose, enterUsername, expecting, fakes, message as messageOn, openPage, useApp, user, waitForSync as waitForSyncOn, watchProblems } from './helpers'
 
 const app = useApp()
 let page: Page
@@ -66,12 +66,10 @@ test('Plex is connected by signing in', async () => {
   const problem = page.getByText("Demo doesn't answer at any address")
   await expect(problem).toBeHidden()
   await expecting([/^screen: Demo doesn't answer at any address/], async () => {
-    await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
-    await page.getByRole('option', { name: /doesn't answer, last seen 6 months ago/ }).click()
+    await choose(page.getByRole('combobox', { name: 'Server', exact: true }), /doesn't answer, last seen 6 months ago/)
     await expect(problem).toBeVisible()
   })
-  await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
-  await page.getByRole('option', { name: /1\.43\.0\.10162, answers/ }).click()
+  await choose(page.getByRole('combobox', { name: 'Server', exact: true }), /1\.43\.0\.10162, answers/)
   await expect(problem).toBeHidden()
 
   await page.getByRole('button', { name: 'Save changes' }).click()
@@ -221,8 +219,7 @@ test('activity says what happened and why', async () => {
 
 test('settings are saved, and there can be more accounts', async ({ browser }) => {
   await page.goto('/settings')
-  await page.getByLabel('Sync with your services').press('ArrowDown')
-  await page.getByRole('option', { name: 'Every 12 hours' }).click()
+  await choose(page.getByLabel('Sync with your services'), 'Every 12 hours')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await message('Settings saved')
 

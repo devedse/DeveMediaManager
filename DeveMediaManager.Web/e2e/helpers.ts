@@ -28,6 +28,9 @@ export async function watchProblems(page: Page) {
     if (response.status() < 400) return
     const request = response.request()
     const problem = `${response.status()} ${request.method()} ${new URL(response.url()).pathname}`
+    // A title can be removed while its poster is on its way.
+    const poster = /^404 GET \/api\/library\/items\/(\d+)\/poster$/.exec(problem)
+    if (poster && !(await hasTitle(page, Number(poster[1])))) return
     problems.push(`${problem}: ${await response.text().catch(() => '')}`)
   })
   page.on('requestfailed', (request) => {
@@ -52,6 +55,14 @@ export async function watchProblems(page: Page) {
       }
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] })
   })
+}
+
+async function hasTitle(page: Page, id: number) {
+  for (const kind of ['Movie', 'Series']) {
+    const library = await page.request.get(`/api/library/${kind}?timeZone=Etc/UTC`)
+    if (!library.ok() || (await library.json()).items.some((item: { id: number }) => item.id === id)) return true
+  }
+  return false
 }
 
 /** Something has to go wrong here, in exactly these ways. Anything else still fails the test. */
@@ -134,3 +145,13 @@ export async function sync(page: Page) {
 
 /** The number in a text like "72 of 170 movies". */
 export const numberIn = async (locator: Locator) => Number((await locator.innerText()).replace(/,/g, '').match(/\d+/)![0])
+
+/** Opens a list and chooses from it. A panel that is still opening takes the focus back, and that closes the list again. */
+export async function choose(field: Locator, option: string | RegExp) {
+  const choice = field.page().getByRole('option', { name: option })
+  await expect(async () => {
+    if (!(await choice.isVisible())) await field.press('ArrowDown')
+    await choice.click({ timeout: 2000 })
+  }).toPass({ timeout: 20_000 })
+  await expect(choice).toBeHidden()
+}

@@ -60,6 +60,7 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder
         .UseSetting("ConfigDirectory", _configDirectory)
         .UseSetting("MediaDirectory", _mediaDirectory)
+        .UseSetting("webroot", Directory.CreateDirectory(Path.Combine(_configDirectory, "web")).FullName) // The app says so when the pages are not there.
         .UseSetting("Logging:LogLevel:Default", "Warning")
         .UseSetting("PlexTv:ApiUrl", $"{FakeUrl}/plextv")
         .UseSetting("PlexTv:SignInUrl", $"{FakeUrl}/plextv/auth")
