@@ -1,5 +1,5 @@
 # The first two stages run on the platform of the build machine, also when the image is for another one. The last stage
-# only copies files, so building for arm64 needs no emulation.
+# does nearly nothing but copy files, so building for arm64 stays quick.
 FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /src
 COPY DeveMediaManager.Web/package.json DeveMediaManager.Web/package-lock.json ./
@@ -25,9 +25,12 @@ RUN dotnet publish DeveMediaManager/DeveMediaManager.csproj -c Release -a $TARGE
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute
 WORKDIR /app
 ENV ConfigDirectory=/config
-COPY --from=app --chown=$APP_UID:$APP_UID /config /config
+COPY --from=app /config /config
+COPY --chmod=755 docker/ ./docker/
+RUN ln -s /app/docker/reset-password.sh /usr/local/bin/reset-password
 COPY --from=app /app ./
 COPY --from=web /src/dist ./wwwroot
-USER $APP_UID
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "DeveMediaManager.dll"]
+HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --start-interval=2s CMD ["/app/docker/healthcheck.sh"]
+# The entrypoint starts as root to give the config folder to PUID:PGID, and then runs the app as them.
+ENTRYPOINT ["/app/docker/entrypoint.sh"]

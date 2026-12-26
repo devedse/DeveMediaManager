@@ -66,6 +66,41 @@ jobs:
     - run: npm test
     - run: npm run build
 
+  # Uses the whole app in a real browser, with the fake services behind it.
+  browser_tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CONFIGURATION: Release
+    defaults:
+      run:
+        working-directory: DeveMediaManager.Web
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: npm
+        cache-dependency-path: DeveMediaManager.Web/package-lock.json
+    - run: npm ci
+    - run: npm run build
+    - run: dotnet build ../DeveMediaManager.slnx -c Release
+    - run: npx playwright install --with-deps chromium
+    - run: npm run test:e2e
+    - name: Keep the report when something failed
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: browser-tests
+        path: |
+          DeveMediaManager.Web/playwright-report
+          DeveMediaManager.Web/test-results
+        retention-days: 7
+
   # One job per platform. Each pushes its image by digest only; merge_and_push_docker puts both under the tags.
   build_docker:
     needs: generate_version_number
@@ -100,6 +135,9 @@ jobs:
         build-args: BUILD_VERSION=1.0.${{ needs.generate_version_number.outputs.build_number }}
         provenance: false
         sbom: false
+    - name: Try the image
+      if: matrix.platform == 'linux/amd64'
+      run: bash docker/test.sh "$IMAGE@${{ steps.build.outputs.digest }}"
     - name: Export digest
       run: |
         mkdir -p "$RUNNER_TEMP/digests"
@@ -115,7 +153,7 @@ jobs:
 
   # Only after the tests: nothing gets a tag that people use when they failed.
   merge_and_push_docker:
-    needs: [generate_version_number, build_backend, build_frontend, build_docker]
+    needs: [generate_version_number, build_backend, build_frontend, browser_tests, build_docker]
     runs-on: ubuntu-latest
     # One push at a time across all runs, so the beta_nightly check below can't race with the push of another build.
     concurrency:

@@ -110,7 +110,7 @@ function show(event: Event, dot: Dot) {
   align-items: center;
   display: grid;
   gap: 12px;
-  grid-template-columns: 84px 1fr;
+  grid-template-columns: 120px 1fr;
 }
 
 .track {

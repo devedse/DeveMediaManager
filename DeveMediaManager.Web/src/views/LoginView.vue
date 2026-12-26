@@ -54,7 +54,7 @@ async function submit() {
     </form>
     <template v-if="!isNew">
       <button type="button" class="small soft help" :aria-expanded="isHelpOpen" @click="isHelpOpen = !isHelpOpen">Forgot your password?</button>
-      <p class="small soft answer"><template v-if="isHelpOpen">Someone else with an account can remove yours and add it again. Otherwise, run this where Docker runs:<code>docker exec -it devemediamanager dotnet DeveMediaManager.dll reset-password</code></template></p>
+      <p class="small soft answer"><template v-if="isHelpOpen">Someone else with an account can remove yours and add it again. Otherwise, run this where Docker runs:<code>docker exec devemediamanager reset-password</code></template></p>
     </template>
   </div>
 </template>

@@ -20,6 +20,7 @@ const headers = [
   column('ratio', 'Ratio', 90, (d) => d.ratio ?? -1, 'end'),
   column('seeding', 'Seeding for', 130, (d) => d.seedingSeconds ?? -1, 'end'),
   column('added', 'Added', 140, (d) => (d.addedAt ? Date.parse(d.addedAt) : 0)),
+  column('finished', 'Finished', 140, (d) => (d.finishedAt ? Date.parse(d.finishedAt) : 0)),
   column('client', 'Client', 130, clientName),
 ]
 </script>
@@ -38,6 +39,7 @@ const headers = [
     <template #[`item.ratio`]="{ item }"><span class="num">{{ item.ratio?.toFixed(2) ?? '–' }}</span></template>
     <template #[`item.seeding`]="{ item }"><span class="num">{{ item.seedingSeconds === null ? '–' : seeded(item.seedingSeconds) }}</span></template>
     <template #[`item.added`]="{ item }"><span v-if="item.addedAt" :title="`${formatDate(item.addedAt)} ${formatTime(item.addedAt)}`">{{ formatAgo(item.addedAt) }}</span><template v-else>–</template></template>
+    <template #[`item.finished`]="{ item }"><span v-if="item.finishedAt" :title="`${formatDate(item.finishedAt)} ${formatTime(item.finishedAt)}`">{{ formatAgo(item.finishedAt) }}</span><template v-else>–</template></template>
     <template #[`item.client`]="{ item }">{{ clientName(item) }}</template>
     <template #no-data><div class="py-12 soft">Nothing matches.</div></template>
   </v-data-table-virtual>
@@ -50,7 +52,7 @@ const headers = [
 }
 
 .download-table :deep(table) {
-  min-width: 1230px;
+  min-width: 1370px;
   table-layout: fixed;
 }
 

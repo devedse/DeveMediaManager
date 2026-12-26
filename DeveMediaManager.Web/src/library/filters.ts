@@ -58,7 +58,7 @@ export const sliders: SliderDefinition[] = [
     value: (i, today) => (i.lastWatchedAt ? today - dayNumber(i.lastWatchedAt) : Infinity),
     // Never watched has a bar of its own at the end.
     edges: (highest) => [...upTo(TIMES, highest + 1), Infinity],
-    describe: between(formatDays, (t) => `Not in the last ${t}`, (t) => `In the last ${t}`),
+    describe: between(formatDays, (t) => `Not for ${t}`, (t) => `In the last ${t}`),
   },
   { key: 'age', title: 'Added', isMain: true, unit: 'days', value: (i, today) => (i.addedAt ? Math.max(0, today - dayNumber(i.addedAt)) : null), edges: (highest) => upTo(TIMES, highest), describe: between(formatDays, (t) => `Over ${t} ago`, (t) => `In the last ${t}`) },
   {

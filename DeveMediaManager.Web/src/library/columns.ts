@@ -10,6 +10,8 @@ export interface Column {
   isDefault?: boolean
   align?: 'end'
   width?: number
+  /** How much wider it gets at most when there is room. The title takes what is left. */
+  grow?: number
   /** What the column is sorted by. Never empty, so titles without a value stay together at one end. */
   sortValue: (item: LibraryItem) => number | string
   /** For a column with nothing but text. The other ones have their own template in the table. */
@@ -22,17 +24,17 @@ export const titleColumn: Column = { key: 'title', title: 'Title', sortValue: (i
 
 /** Every column that can be switched on, in the order of the table. */
 const columns: Column[] = [
-  { key: 'size', title: 'Size', isDefault: true, align: 'end', width: 88, sortValue: (i) => i.sizeBytes },
-  { key: 'lastWatched', title: 'Last watched', isDefault: true, width: 112, sortValue: (i) => time(i.lastWatchedAt) },
-  { key: 'watchers', title: 'Watched by', isDefault: true, width: 240, sortValue: (i) => i.watchers.length },
-  { key: 'requestedBy', title: 'Requested by', isDefault: true, width: 110, sortValue: (i) => i.requests[0]?.user.toLowerCase() ?? '\uffff' },
-  { key: 'requestedAt', title: 'Requested on', isDefault: true, width: 114, sortValue: (i) => time(i.requests[0]?.requestedAt) },
+  { key: 'size', title: 'Size', isDefault: true, align: 'end', width: 84, sortValue: (i) => i.sizeBytes },
+  { key: 'lastWatched', title: 'Last watched', isDefault: true, width: 120, sortValue: (i) => time(i.lastWatchedAt) },
+  { key: 'watchers', title: 'Watched by', isDefault: true, width: 240, grow: 160, sortValue: (i) => i.watchers.length },
+  { key: 'requestedBy', title: 'Requested by', isDefault: true, width: 104, grow: 80, sortValue: (i) => i.requests[0]?.user.toLowerCase() ?? '\uffff' },
+  { key: 'requestedAt', title: 'Requested on', isDefault: true, width: 119, sortValue: (i) => time(i.requests[0]?.requestedAt) },
   { key: 'trend', title: 'Last 12 months', width: 150, sortValue: (i) => i.monthlyMinutes.reduce((a, b) => a + b, 0) },
   { key: 'plays', title: 'Plays', align: 'end', width: 90, sortValue: (i) => i.playCount, text: (i) => formatNumber(i.playCount) },
   { key: 'added', title: 'Added', width: 140, sortValue: (i) => time(i.addedAt) },
   { key: 'year', title: 'Year', align: 'end', width: 90, sortValue: (i) => i.year ?? 0, text: (i) => i.year?.toString() },
   { key: 'rating', title: 'Rating', align: 'end', width: 90, sortValue: (i) => i.rating ?? 0, text: (i) => i.rating?.toFixed(1) },
-  { key: 'genres', title: 'Genres', width: 190, sortValue: (i) => i.genres[0] ?? '\uffff', text: (i) => i.genres.join(', ') },
+  { key: 'genres', title: 'Genres', width: 190, grow: 100, sortValue: (i) => i.genres[0] ?? '\uffff', text: (i) => i.genres.join(', ') },
   { key: 'tags', title: 'Tags', width: 150, sortValue: (i) => i.tags[0]?.toLowerCase() ?? '\uffff', text: (i) => i.tags.join(', ') },
   { key: 'resolution', title: 'Resolution', align: 'end', width: 110, sortValue: (i) => i.resolution ?? 0, text: (i) => (i.resolution ? resolutionText(i.resolution) : null) },
   { key: 'quality', title: 'Quality', width: 140, sortValue: (i) => i.quality ?? '', text: (i) => i.quality },

@@ -2,8 +2,9 @@ services:
   devemediamanager:
     image: ghcr.io/devedse/devemediamanager:latest
     container_name: devemediamanager
-    user: "1000:1000" # The user and group that own the config folder.
     environment:
+      PUID: 1000 # The user and group that own the config folder. The app runs as them.
+      PGID: 1000
       TZ: Etc/UTC
     volumes:
       - ./config:/config

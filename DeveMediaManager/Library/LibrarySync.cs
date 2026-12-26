@@ -57,7 +57,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         var total = await db.MediaItems.Where(m => kinds.Contains(m.Kind)).SumAsync(m => m.SizeBytes, ct);
         var count = await db.MediaItems.CountAsync(m => kinds.Contains(m.Kind), ct);
         var failed = _problems.Count == 0 ? "" : $" {string.Join(" and ", await db.ServiceConnections.Where(c => _problems.Keys.Contains(c.Id)).Select(c => c.Name).ToListAsync(ct))} could not be read.";
-        log.Summarize($"{Count(count, "title")}, {Size(total)}. {added} new, {removed} gone, {Count(newPlays, "new play")}.{failed}");
+        log.Summarize($"{Count(count, "title")}, {Size(total)}. {Number(added)} new, {Number(removed)} gone, {Count(newPlays, "new play")}.{failed}");
         await posters.FetchMissingAsync(log, ct);
     }
 
@@ -346,7 +346,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
                 var foundById = found.Plays.ToDictionary(p => p.ExternalId);
                 var lost = stored.Values.Count(p => !foundById.TryGetValue(p.ExternalId, out var same) || same.WatchedAt != p.WatchedAt);
                 if (stored.Count >= ManyPlays && lost > stored.Count / 2)
-                    throw new ServiceException(ServiceProblem.BadAnswer, $"{lost.ToString("N0", CultureInfo.InvariantCulture)} of the {Count(stored.Count, "play")} we know are suddenly gone from {name}. If you started over there, disconnect it here and connect it again.");
+                    throw new ServiceException(ServiceProblem.BadAnswer, $"{Number(lost)} of the {Count(stored.Count, "play")} we know are suddenly gone from {name}. If you started over there, disconnect it here and connect it again.");
                 return found;
             });
             if (history is null) continue;
@@ -374,7 +374,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             db.ChangeTracker.Clear();
             foreach (var gone in stored.Values.Select(p => p.Id).Chunk(500)) await db.MediaPlays.Where(p => gone.Contains(p.Id)).ExecuteDeleteAsync(ct);
 
-            await log.InfoAsync($"{name}: {Count(history.Plays.Count, "play")}, {fresh} new{(changed > 0 ? $", {changed} changed" : "")}{(stored.Count > 0 ? $", {stored.Count} removed there" : "")}");
+            await log.InfoAsync($"{name}: {Count(history.Plays.Count, "play")}, {Number(fresh)} new{(changed > 0 ? $", {Number(changed)} changed" : "")}{(stored.Count > 0 ? $", {Number(stored.Count)} removed there" : "")}");
             total += fresh;
         }
 
@@ -422,10 +422,10 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
 
     private async Task MatchPlaysAsync(HashSet<MediaKind> kinds, ServerResult servers, IActivityLog log, CancellationToken ct)
     {
-        var matcher = new MediaMatcher(await db.MediaItems.AsNoTracking().Where(m => kinds.Contains(m.Kind)).ToListAsync(ct), servers.Titles);
+        var matcher = new MediaMatcher(await db.MediaItems.AsNoTracking().Include(m => m.Seasons).Where(m => kinds.Contains(m.Kind)).ToListAsync(ct), servers.Titles);
         var serverOf = await GetServersAsync(ct);
-        var groups = (await db.MediaPlays.Where(p => kinds.Contains(p.Kind)).Select(p => new { p.Id, p.ServiceConnectionId, p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId }).ToListAsync(ct))
-            .GroupBy(p => new { p.ServiceConnectionId, p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId }, p => p.Id);
+        var groups = (await db.MediaPlays.Where(p => kinds.Contains(p.Kind)).Select(p => new { p.Id, p.ServiceConnectionId, p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId, p.SeasonNumber }).ToListAsync(ct))
+            .GroupBy(p => new { p.ServiceConnectionId, p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId });
         var unmatched = 0;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         foreach (var group in groups)
@@ -437,15 +437,15 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             // Without the media server only the title is left to go by, so an earlier match is the better one.
             else if (key.MediaItemId is not null && (server is null || !servers.Complete.Contains(server))) match = key.MediaItemId;
             // The title also finds plays from before the media server gave the item a new id.
-            else match = matcher.FindByTitle(key.Kind, key.Title, key.Year)?.Id;
+            else match = matcher.FindByTitle(key.Kind, key.Title, key.Year, group.Max(p => p.SeasonNumber))?.Id;
 
             if (match is null) unmatched += group.Count();
             if (match == key.MediaItemId) continue;
-            foreach (var ids in group.Chunk(500)) await db.MediaPlays.Where(p => ids.Contains(p.Id)).ExecuteUpdateAsync(set => set.SetProperty(p => p.MediaItemId, match), ct);
+            foreach (var ids in group.Select(p => p.Id).Chunk(500)) await db.MediaPlays.Where(p => ids.Contains(p.Id)).ExecuteUpdateAsync(set => set.SetProperty(p => p.MediaItemId, match), ct);
         }
 
         await transaction.CommitAsync(ct);
-        if (unmatched > 0) await log.InfoAsync($"{Count(unmatched, "play")} of titles that are not in your library");
+        if (unmatched > 0) await log.InfoAsync($"{Count(unmatched, "play")} of titles that are no longer in your library, or that have the same name as another one");
     }
 
     /// <summary>
@@ -572,7 +572,9 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
 
     private static string Titles(int count, MediaKind? kind) => kind switch { MediaKind.Movie => Count(count, "movie"), MediaKind.Series => Count(count, "series", "series"), _ => Count(count, "title") };
 
-    private static string Count(int count, string one, string? many = null) => $"{count.ToString("N0", CultureInfo.InvariantCulture)} {(count == 1 ? one : many ?? one + "s")}";
+    private static string Count(int count, string one, string? many = null) => $"{Number(count)} {(count == 1 ? one : many ?? one + "s")}";
+
+    private static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
     internal static string Size(long bytes) => bytes >= 1L << 40
         ? (bytes / (double)(1L << 40)).ToString("0.0", CultureInfo.InvariantCulture) + " TB"

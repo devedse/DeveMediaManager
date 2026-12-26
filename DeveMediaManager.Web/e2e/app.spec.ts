@@ -119,11 +119,13 @@ test('filters use exact values and stay', async () => {
   await page.getByRole('button', { name: /^Size/ }).click()
   await page.getByLabel('From', { exact: true }).fill('33')
   await page.getByRole('button', { name: 'Use this' }).click()
+  await expect(page.getByRole('button', { name: 'Use this' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Size/ })).toContainText('33 GB or more')
   await page.getByRole('button', { name: /^Last watched/ }).click()
   await page.getByLabel('At least').fill('8')
   await page.getByRole('button', { name: 'Use this' }).click()
-  await expect(page.getByRole('button', { name: /^Last watched/ })).toContainText('Not in the last 8 months')
+  await expect(page.getByRole('button', { name: 'Use this' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Last watched/ })).toContainText('Not for 8 months')
   const filtered = await summary.innerText()
   expect(filtered).not.toBe(before)
 
@@ -131,18 +133,29 @@ test('filters use exact values and stay', async () => {
   await expect(page.getByRole('heading', { name: 'Series' })).toBeVisible()
   await page.getByRole('link', { name: 'Movies' }).click()
   await expect(summary).toHaveText(filtered, { useInnerText: true })
+
+  // Also a change after coming back to the page, and when the page is opened again before that was saved.
+  await page.route('**/api/preferences/*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await route.continue().catch(() => {})
+  })
+  await page.getByPlaceholder('Search titles').fill('o')
+  await expect(summary).not.toHaveText(filtered, { useInnerText: true })
+  const searched = await summary.innerText()
   await page.reload()
-  await expect(summary).toHaveText(filtered, { useInnerText: true })
+  await expect(summary).toHaveText(searched, { useInnerText: true })
+  await page.unroute('**/api/preferences/*')
 
   await page.getByRole('button', { name: 'More filters' }).click()
   await page.getByLabel('Genre').click()
   await page.getByRole('option').first().click()
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Clear 3' }).click()
+  await page.getByRole('button', { name: 'Clear 4' }).click()
   await expect(summary).toHaveText(before, { useInnerText: true })
 })
 
 test('a slider moves by keyboard in small steps', async () => {
+  await page.request.put('/api/preferences/filters.movies', { data: {} })
   await page.goto('/movies')
   const thumb = page.getByRole('slider', { name: 'Size, from' })
   await thumb.focus()

@@ -98,7 +98,7 @@ watch(items, (list) => opened.value && (opened.value = list.find((item) => item.
         </div>
         <section v-if="!lgAndUp && areFiltersOpen && library" class="panel"><FilterPanel v-model="filters" :prepared="prepared" :histograms="result.histograms" /></section>
         <section v-if="view === 'table'" class="panel table-panel">
-          <LibraryTable v-if="library" :kind="kind" :items="result.items" :columns="columns" @open="opened = $event" />
+          <LibraryTable v-if="library" :kind="kind" :items="result.items" :columns="columns" :history-starts-at="library.historyStartsAt" @open="opened = $event" />
           <div v-else>
             <div class="row-loading head-loading"><PlaceHolder width="100%" /></div>
             <div v-for="i in 9" :key="i" class="row-loading"><PlaceHolder :width="44" :height="66" /><span><PlaceHolder :width="160" /><br /><PlaceHolder :width="50" /></span></div>

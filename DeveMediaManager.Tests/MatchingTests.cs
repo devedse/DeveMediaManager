@@ -24,6 +24,19 @@ public class MatchingTests
     }
 
     [TestMethod]
+    public void Series_with_the_same_name_are_told_apart_by_the_year_or_the_season()
+    {
+        var old = new MediaItem { Id = 1, Kind = MediaKind.Series, Title = "Paper Harbor", SortTitle = "", Year = 1999, TvdbId = 10, Seasons = [new() { SeasonNumber = 1 }, new() { SeasonNumber = 12 }] };
+        var remake = new MediaItem { Id = 2, Kind = MediaKind.Series, Title = "Paper Harbor (2023)", SortTitle = "", Year = 2023, TvdbId = 20, Seasons = [new() { SeasonNumber = 1 }] };
+        var matcher = new MediaMatcher([old, remake]);
+
+        Assert.AreEqual(2, matcher.FindByTitle(MediaKind.Series, "Paper Harbor (2023)", null, 1)?.Id, "the year is part of the name");
+        Assert.AreEqual(1, matcher.FindByTitle(MediaKind.Series, "Paper Harbor", null, 11)?.Id, "only one has that many seasons");
+        Assert.IsNull(matcher.FindByTitle(MediaKind.Series, "Paper Harbor", null, 1), "it can be both");
+        Assert.IsNull(matcher.FindByTitle(MediaKind.Series, "Paper Harbor", null, 13), "it can be neither");
+    }
+
+    [TestMethod]
     public void The_file_tells_two_copies_apart()
     {
         var hd = Movie(1, "Quiet Harbor", 1999, 10);

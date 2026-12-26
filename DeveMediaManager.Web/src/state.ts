@@ -1,4 +1,4 @@
-import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, effectScope, reactive, ref, type Ref, shallowRef, watch } from 'vue'
 import { api, type Feature, type Services, type SyncStatus } from './api'
 
 export const session = reactive({ loaded: false, setupRequired: false, username: null as string | null })
@@ -22,8 +22,8 @@ export async function loadSession() {
   const account = await api.account()
   if (account.username) {
     const [stored, list, status] = await Promise.all([api.preferences(), api.features(), api.syncStatus()])
-    storedPreferences = stored
-    for (const [key, value] of preferences) value.value = stored[key] ?? value.value
+    storedPreferences = { ...stored, ...takeUnsaved() }
+    for (const [key, value] of preferences) value.value = storedPreferences[key] ?? value.value
     for (const feature of list) features[feature.key] = feature
     Object.assign(sync, status)
     api.version().then((value) => (version.value = value.version), notifyError)
@@ -38,15 +38,33 @@ export async function saveFeature(key: string, enabled: boolean, minimumPercent 
   Object.assign(features[key]!, { enabled, minimumPercent })
 }
 
+/** The choices that the server hasn't confirmed yet, each with the timer of its save. */
 const unsaved = new Map<string, number>()
 
-function savePreference(key: string) {
-  clearTimeout(unsaved.get(key))
-  unsaved.delete(key)
-  api.savePreference(key, preferences.get(key)!.value).catch(notifyError)
+async function savePreference(key: string) {
+  const timer = unsaved.get(key)
+  clearTimeout(timer)
+  try {
+    await api.savePreference(key, preferences.get(key)!.value)
+  } catch (error) {
+    notifyError(error)
+  }
+  if (unsaved.get(key) === timer) unsaved.delete(key) // Otherwise it changed again in the meantime.
 }
 
-addEventListener('pagehide', () => [...unsaved.keys()].forEach(savePreference))
+// A page that opens right after this one can be faster than the last save, so it also gets what was not saved yet.
+const UNSAVED = 'unsaved-preferences'
+addEventListener('pagehide', () => {
+  if (unsaved.size === 0) return
+  sessionStorage.setItem(UNSAVED, JSON.stringify(Object.fromEntries([...unsaved.keys()].map((key) => [key, preferences.get(key)!.value]))))
+  for (const key of unsaved.keys()) void savePreference(key)
+})
+
+function takeUnsaved(): Record<string, unknown> {
+  const value = sessionStorage.getItem(UNSAVED)
+  sessionStorage.removeItem(UNSAVED)
+  return value ? JSON.parse(value) : {}
+}
 
 /** A choice in the UI that is stored on the server, so it is the same on every device. */
 export function usePreference<T>(key: string, fallback: T): Ref<T> {
@@ -55,13 +73,16 @@ export function usePreference<T>(key: string, fallback: T): Ref<T> {
 
   const preference = ref(storedPreferences[key] ?? fallback) as Ref<T>
   preferences.set(key, preference as Ref<unknown>)
-  watch(
-    preference,
-    () => {
-      clearTimeout(unsaved.get(key))
-      unsaved.set(key, window.setTimeout(savePreference, 400, key))
-    },
-    { deep: true },
+  // Detached: otherwise it would stop together with the page that was the first to use it.
+  effectScope(true).run(() =>
+    watch(
+      preference,
+      () => {
+        clearTimeout(unsaved.get(key))
+        unsaved.set(key, window.setTimeout(savePreference, 400, key))
+      },
+      { deep: true },
+    ),
   )
   return preference
 }

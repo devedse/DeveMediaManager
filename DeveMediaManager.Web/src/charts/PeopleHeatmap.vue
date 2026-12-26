@@ -111,7 +111,7 @@ async function move(event: KeyboardEvent) {
   align-items: center;
   display: grid;
   gap: 12px;
-  grid-template-columns: 110px 1fr 56px;
+  grid-template-columns: 140px 1fr 56px;
 }
 
 .name {
