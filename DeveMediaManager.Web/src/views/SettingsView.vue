@@ -5,7 +5,6 @@ import PageHeader from '@/components/PageHeader.vue'
 import { notify, notifyError } from '@/state'
 
 const settings = ref<AppSettings | null>(null)
-const version = ref('')
 const password = ref({ current: '', new: '', repeated: '' })
 const busy = ref<'settings' | 'password' | null>(null)
 
@@ -39,7 +38,6 @@ function changePassword() {
 }
 
 api.settings().then((value) => (settings.value = value), notifyError)
-api.version().then((value) => (version.value = value.version), notifyError)
 </script>
 
 <template>
@@ -60,7 +58,6 @@ api.version().then((value) => (version.value = value.version), notifyError)
         <v-btn type="submit" color="primary" :loading="busy === 'password'">Change password</v-btn>
       </form>
     </section>
-    <p class="small soft">DeveMediaManager {{ version }} · <a href="https://github.com/devedse/DeveMediaManager" target="_blank" rel="noopener">GitHub</a></p>
   </div>
 </template>
 
@@ -73,9 +70,5 @@ h2 {
   font-size: 1rem;
   font-weight: 600;
   margin-bottom: 18px;
-}
-
-a {
-  color: inherit;
 }
 </style>

@@ -11,6 +11,7 @@ const route = useRoute()
 const router = useRouter()
 const drawer = ref(mdAndUp.value)
 const isMessageOpen = ref(false)
+const version = ref('')
 
 const pages = [
   { to: '/', title: 'Overview', icon: mdiViewDashboardOutline },
@@ -26,6 +27,11 @@ const setup = [
 watch(mdAndUp, (isWide) => (drawer.value = isWide))
 watch(message, (value) => (isMessageOpen.value = value !== null))
 watch(() => session.username, watchSync, { immediate: true })
+watch(
+  () => session.username,
+  (username) => username && !version.value && api.version().then((value) => (version.value = value.version), notifyError),
+  { immediate: true },
+)
 
 async function logout() {
   try {
@@ -61,6 +67,7 @@ async function logout() {
           <v-list nav density="comfortable" bg-color="transparent">
             <v-list-item :prepend-icon="mdiLogout" title="Log out" :subtitle="session.username" rounded="lg" @click="logout" />
           </v-list>
+          <a v-if="version" :href="`https://github.com/devedse/DeveMediaManager/releases/tag/${version}`" target="_blank" rel="noopener" class="version small soft">Version {{ version }}</a>
         </template>
       </v-navigation-drawer>
     </template>
@@ -86,5 +93,17 @@ async function logout() {
   gap: 11px;
   padding: 20px 18px 12px;
   text-decoration: none;
+}
+
+.version {
+  display: block;
+  padding: 0 24px 14px;
+  text-decoration: none;
+}
+
+.version:hover,
+.version:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 </style>
