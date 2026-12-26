@@ -172,7 +172,7 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
 <style scoped>
 .drawer {
   background: var(--panel) !important;
-  max-width: 100vw;
+  max-width: 100%;
 }
 
 .body {
@@ -256,7 +256,16 @@ ul {
   }
 
   .top {
-    flex-direction: column;
+    gap: 16px;
+  }
+
+  .poster {
+    height: 126px;
+    width: 84px;
+  }
+
+  h2 {
+    font-size: 1.25rem;
   }
 }
 </style>
