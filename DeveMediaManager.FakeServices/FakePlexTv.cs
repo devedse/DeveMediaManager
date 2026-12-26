@@ -24,9 +24,17 @@ public static partial class FakeServiceEndpoints
 
         api.MapGet("/resources", (HttpContext http) => http.Request.Headers["X-Plex-Token"] != Secret ? Results.Unauthorized() : Results.Json(new object[]
         {
+            // An old installation with the same name, that still claims the address of the one that replaced it.
             new
             {
-                name = "Demo", provides = "server", owned = true, clientIdentifier = PlexServerId, productVersion = "1.43.0.10162-b67a664ef", connections = new object[]
+                name = "Demo", provides = "server", owned = true, clientIdentifier = "replaced", productVersion = "1.40.0.7998-c29d4c0c8", lastSeenAt = DateTime.UtcNow.AddDays(-200), connections = new object[]
+                {
+                    new { protocol = "http", address = "127.0.0.1", port = http.Request.Host.Port, uri = $"http://{http.Request.Host}/plex", local = true, relay = false }
+                }
+            },
+            new
+            {
+                name = "Demo", provides = "server", owned = true, clientIdentifier = PlexServerId, productVersion = "1.43.0.10162-b67a664ef", lastSeenAt = DateTime.UtcNow, connections = new object[]
                 {
                     new { protocol = "http", address = "127.0.0.1", port = http.Request.Host.Port, uri = $"http://{http.Request.Host}/plex", local = true, relay = false },
                     new { protocol = "https", address = "203.0.113.5", port = 32400, uri = "http://127.0.0.1:1", local = false, relay = false }

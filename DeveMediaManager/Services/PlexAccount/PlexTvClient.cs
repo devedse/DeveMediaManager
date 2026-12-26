@@ -10,7 +10,7 @@ namespace DeveMediaManager.Services.PlexAccount;
 public record PlexPin(long Id, string Code);
 
 /// <summary>A Plex server of the account that signed in, with the addresses that answer, the best one first.</summary>
-public record PlexServer(string Id, string Name, string? Version, IReadOnlyList<PlexAddress> Addresses);
+public record PlexServer(string Id, string Name, string? Version, DateTime? LastSeenAt, IReadOnlyList<PlexAddress> Addresses);
 
 public enum PlexAddressKind { Local, LocalSecure, Remote, Relay }
 
@@ -45,20 +45,22 @@ public sealed class PlexTvClient(ServiceHttp http, IDbContextFactory<AppDbContex
 
     /// <summary>
     /// The servers that this account owns; on those of someone else it can't see who watched what. Every address is tried
-    /// from here, because what works for a browser doesn't have to work from inside a container.
+    /// from here, because what works for a browser doesn't have to work from inside a container. Servers that answer come
+    /// first: Plex also keeps old installations in the account, often with the same name as the one that replaced them.
     /// </summary>
     public async Task<IReadOnlyList<PlexServer>> GetServersAsync(string token, CancellationToken ct)
     {
         using var request = await CreateRequestAsync(HttpMethod.Get, "/api/v2/resources?includeHttps=1&includeRelay=1", token, ct);
         var resources = ((JsonElement?)await http.SendJsonAsync(_plexTv, request, ct)).List(_plexTv, "list of servers");
         var servers = resources.Where(resource => resource.Text("provides")?.Split(',').Contains("server") == true && resource.Bool("owned") == true && resource.Text("clientIdentifier") is not null);
-        return await Task.WhenAll(servers.Select(async server =>
+        var found = await Task.WhenAll(servers.Select(async server =>
         {
             var id = server.Text("clientIdentifier")!;
             var tested = await Task.WhenAll(Candidates(server).Select(candidate => TryAsync(candidate.Url, candidate.Kind, id, ct)));
-            return new PlexServer(id, server.Text("name") ?? "Plex", server.Text("productVersion")?.Split('-')[0],
+            return new PlexServer(id, server.Text("name") ?? "Plex", server.Text("productVersion")?.Split('-')[0], server.Date("lastSeenAt"),
                 tested.OfType<PlexAddress>().OrderBy(address => address.Kind).ThenBy(address => address.Milliseconds).ToList());
         }));
+        return found.OrderByDescending(server => server.Addresses.Count > 0).ThenByDescending(server => server.LastSeenAt).ToList();
     }
 
     /// <summary>Ends the sign-in, so the token stops working.</summary>

@@ -217,8 +217,10 @@ public class ServiceTests
         Assert.IsTrue(await IsSignedInAsync());
 
         var servers = (await client.GetFromJsonAsync<List<PlexServer>>($"/api/plex/sign-in/{signIn.Id}/servers", TestApp.Json))!;
-        var server = servers.Single();
-        Assert.AreEqual("Demo", server.Name, "only servers of this account");
+        CollectionAssert.AreEqual(new[] { "Demo", "Demo" }, servers.Select(s => s.Name).ToList(), "only servers of this account");
+        Assert.IsEmpty(servers[1].Addresses, "an old installation, and another server has its address now");
+        Assert.IsNotNull(servers[1].LastSeenAt);
+        var server = servers[0]; // The one that answers comes first.
         Assert.AreEqual($"{app.FakeUrl}/plex", server.Addresses.Single().Url, "only addresses that answer");
 
         var saved = await ReadAsync(await client.PostAsJsonAsync("/api/services", new { type = "plex", url = server.Addresses[0].Url, plexSignIn = signIn.Id, serverId = server.Id }));

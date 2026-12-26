@@ -69,6 +69,17 @@ test('Plex is connected by signing in', async () => {
   const plex = await popup
   await plex.getByRole('button').click()
   await expect(page.getByText('Only addresses that work from here')).toBeVisible()
+
+  // The account also has an old installation with the same name. The one that answers is chosen, and an error about the other doesn't stay.
+  const problem = page.getByText("Demo doesn't answer at any address")
+  await expect(problem).toBeHidden()
+  await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
+  await page.getByRole('option', { name: /doesn't answer, last seen 6 months ago/ }).click()
+  await expect(problem).toBeVisible()
+  await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
+  await page.getByRole('option', { name: /1\.43\.0\.10162, answers/ }).click()
+  await expect(problem).toBeHidden()
+
   await page.getByRole('button', { name: 'Save changes' }).click()
   await message('Plex is connected')
   await expect(card('Plex').getByRole('button', { name: 'Choose another server or address' })).toBeVisible()

@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { api, type Connection, type PlexServer } from '@/api'
 import FormField from '@/components/FormField.vue'
 import ServiceLogo from '@/components/ServiceLogo.vue'
+import { formatAgo } from '@/format'
 
 /** Which Plex server to use: chosen from the account of the user, or entered by hand. */
 const props = defineProps<{ connection: Connection | null }>()
@@ -22,6 +23,8 @@ let timer = 0
 let attempt = 0
 
 const kinds = { Local: 'your network', LocalSecure: 'your network, encrypted', Remote: 'over the internet', Relay: 'through Plex, slow' }
+// Servers can have the same name: Plex keeps an old installation in the account after it was replaced.
+const choices = computed(() => servers.value?.map((item) => ({ value: item.id, title: item.name, subtitle: describe(item) })) ?? [])
 const server = computed(() => servers.value?.find((item) => item.id === serverId.value))
 const addresses = computed(() => server.value?.addresses.map((address) => ({ value: address.url, title: address.url, subtitle: `${kinds[address.kind]}, answers in ${address.milliseconds} ms` })) ?? [])
 
@@ -78,11 +81,20 @@ async function find(load: () => Promise<PlexServer[]>) {
   }
 }
 
+function describe(item: PlexServer) {
+  const version = item.version ? `Plex ${item.version}` : 'Plex'
+  if (item.addresses.length) return `${version}, answers`
+  return `${version}, doesn't answer${item.lastSeenAt ? `, last seen ${formatAgo(item.lastSeenAt)}` : ''}`
+}
+
 function choose(value: PlexServer) {
+  problem.value = ''
   serverId.value = value.id
   if (value.addresses.some((address) => address.url === url.value)) return
-  url.value = value.addresses[0]?.url ?? ''
-  if (!url.value) problem.value = `${value.name} doesn't answer at any address that this app can reach. Is it on?`
+  // Not read back from the model: that keeps its old value until the parent has updated.
+  const best = value.addresses[0]?.url ?? ''
+  url.value = best
+  if (!best) problem.value = `${value.name} doesn't answer at any address that this app can reach. Is it on?`
 }
 
 function fail(error: unknown) {
@@ -116,7 +128,7 @@ onBeforeUnmount(stop)
   <template v-else>
     <template v-if="servers?.length">
       <FormField v-slot="{ id }" label="Server">
-        <v-select :id="id" :model-value="serverId" :items="servers" item-title="name" item-value="id" @update:model-value="(id: string) => choose(servers!.find((item) => item.id === id)!)" />
+        <v-select :id="id" :model-value="serverId" :items="choices" item-props @update:model-value="(id: string) => choose(servers!.find((item) => item.id === id)!)" />
       </FormField>
       <FormField label="Address">
         <template #default="{ id }"><v-select :id="id" v-model="url" :items="addresses" item-props no-data-text="No address answers" /></template>

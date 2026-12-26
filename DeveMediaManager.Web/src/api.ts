@@ -59,6 +59,7 @@ export interface PlexServer {
   id: string
   name: string
   version: string | null
+  lastSeenAt: string | null
   addresses: { url: string; kind: 'Local' | 'LocalSecure' | 'Remote' | 'Relay'; milliseconds: number }[]
 }
 
