@@ -5,17 +5,33 @@ namespace DeveMediaManager.Services;
 public enum CredentialKind
 {
     ApiKey,
-    Token,
-    Login
+
+    /// <summary>Sign in with a Plex account and choose the server, or enter an address and a token by hand.</summary>
+    PlexSignIn,
+    Login,
+
+    /// <summary>A username and password, or an API key instead.</summary>
+    LoginOrApiKey
 }
 
-/// <summary>Describes a kind of service. The Services page is built from this, so a new service needs no UI changes.</summary>
-/// <param name="Key">Stored in the database, so it must never change.</param>
-/// <param name="KeyHelp">Where to find the API key or token.</param>
-public record ServiceDefinition(string Key, string Name, string Group, string Description, CredentialKind Credentials, string UrlExample, string? KeyHelp = null);
+/// <summary>Describes a kind of service. The Services pages are built from this, so a new service needs no UI changes.</summary>
+/// <param name="Key">Stored in the database and used in the address of its page, so it must never change.</param>
+/// <param name="Purpose">What it adds to this app.</param>
+/// <param name="KeyPath">The page of the service that shows the API key, below its own address.</param>
+/// <param name="KeyHelp">How to get to that page.</param>
+/// <param name="DocsUrl">The documentation of the service itself.</param>
+public record ServiceDefinition(string Key, string Name, string Group, string Purpose, CredentialKind Credentials, int DefaultPort, string DocsUrl, string? KeyPath = null, string? KeyHelp = null);
 
 /// <summary>A configured service with its credentials decrypted. Never send this to the browser.</summary>
-public record ServiceEndpoint(int Id, string Type, string Name, string Url, string? ApiKey, string? Username, string? Password);
+public record ServiceEndpoint(int Id, string Type, string Name, string Url, string? ApiKey, string? Username, string? Password, bool AcceptAnyCertificate = false, string? ServerId = null)
+{
+    /// <summary>True when the user asks for it, and false when the app does something by itself.</summary>
+    public bool IsTriedByUser { get; init; }
+}
+
+/// <param name="Description">What answered, e.g. "Sonarr 4.0.1".</param>
+/// <param name="ServerId">For a media server: its id, which stays the same when it moves to another address.</param>
+public record ServiceInfo(string Description, string? ServerId = null);
 
 /// <summary>
 /// A kind of service the app can connect to. To add one, implement this together with the source interfaces below for
@@ -25,51 +41,181 @@ public interface IServiceIntegration
 {
     ServiceDefinition Definition { get; }
 
-    /// <summary>Checks the address and the credentials. Returns what answered, e.g. "Sonarr 4.0.1".</summary>
+    /// <summary>Checks the address and the credentials.</summary>
     /// <exception cref="ServiceException">With a message for the user when it does not work.</exception>
-    Task<string> TestAsync(ServiceEndpoint service, CancellationToken ct);
+    Task<ServiceInfo> TestAsync(ServiceEndpoint service, CancellationToken ct);
+}
+
+/// <summary>Has a poster for each of its titles.</summary>
+public interface IPosterSource : IServiceIntegration
+{
+    Task<HttpResponseMessage> GetPosterAsync(ServiceEndpoint service, MediaItem item, CancellationToken ct);
 }
 
 /// <summary>Knows which movies or series exist and how big they are.</summary>
-public interface ILibrarySource : IServiceIntegration
+/// <remarks>All sources return everything of the kinds that are turned on, or throw: a partial answer would look as if the rest is gone.</remarks>
+public interface ILibrarySource : IPosterSource
 {
     MediaKind Kind { get; }
     Task<IReadOnlyList<LibraryEntry>> GetLibraryAsync(ServiceEndpoint service, CancellationToken ct);
-    Task<HttpResponseMessage> GetPosterAsync(ServiceEndpoint service, int externalId, CancellationToken ct);
+
+    /// <summary>The episodes of one series that are on disk. Only called for series.</summary>
+    Task<IReadOnlyList<EpisodeFile>> GetEpisodesAsync(ServiceEndpoint service, int externalId, CancellationToken ct);
 }
 
-/// <summary>Links the media server's own ids, which the watch history uses, to the ids of movie and TV databases.</summary>
-public interface IMediaServer : IServiceIntegration
+/// <summary>
+/// Links the ids that the watch history uses to those of movie and TV databases. It can also have titles that no
+/// <see cref="ILibrarySource"/> knows.
+/// </summary>
+public interface IMediaServer : IPosterSource
 {
-    Task<IReadOnlyList<MediaServerEntry>> GetItemsAsync(ServiceEndpoint service, CancellationToken ct);
+    Task<IReadOnlyList<MediaServerEntry>> GetItemsAsync(ServiceEndpoint service, IReadOnlySet<MediaKind> kinds, CancellationToken ct);
+    Task<IReadOnlyList<EpisodeFile>> GetEpisodesAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct);
 }
 
 /// <summary>Knows who watched what and when.</summary>
 public interface IWatchHistorySource : IServiceIntegration
 {
-    /// <param name="since">Only plays from this moment on; null for everything.</param>
-    Task<IReadOnlyList<PlayEntry>> GetPlaysAsync(ServiceEndpoint service, DateTime? since, CancellationToken ct);
+    /// <summary>Whether it knows how long and how far someone watched, and not only that something was watched. The most detailed source wins.</summary>
+    bool IsDetailed { get; }
+
+    Task<PlayHistory> GetPlaysAsync(ServiceEndpoint service, IReadOnlySet<MediaKind> kinds, CancellationToken ct);
 }
 
 /// <summary>Knows who asked for what.</summary>
 public interface IRequestSource : IServiceIntegration
 {
-    Task<IReadOnlyList<RequestEntry>> GetRequestsAsync(ServiceEndpoint service, CancellationToken ct);
+    Task<IReadOnlyList<RequestEntry>> GetRequestsAsync(ServiceEndpoint service, IReadOnlySet<MediaKind> kinds, CancellationToken ct);
 }
 
-public record LibraryEntry(int ExternalId, string Title, string SortTitle, int? Year, int? TmdbId, int? TvdbId, string? ImdbId, string? Path,
-    string? Quality, string? Status, long SizeBytes, DateTime? AddedAt, int EpisodeCount, int EpisodeFileCount, IReadOnlyList<LibrarySeason> Seasons);
+/// <summary>Downloads things. What it has is always asked live, because it changes by the minute.</summary>
+public interface IDownloadSource : IServiceIntegration
+{
+    Task<IReadOnlyList<DownloadEntry>> GetDownloadsAsync(ServiceEndpoint service, CancellationToken ct);
+}
 
+public record LibraryEntry(int ExternalId, string Title, string SortTitle)
+{
+    public int? Year { get; init; }
+    public int? TmdbId { get; init; }
+    public int? TvdbId { get; init; }
+    public string? ImdbId { get; init; }
+    public string? Path { get; init; }
+    public string? FileKey { get; init; }
+    public string? Quality { get; init; }
+    public string? Status { get; init; }
+    public string? Library { get; init; }
+    public long SizeBytes { get; init; }
+    public DateTime? AddedAt { get; init; }
+    public bool? Monitored { get; init; }
+    public IReadOnlyList<string> Genres { get; init; } = [];
+    public IReadOnlyList<string> Tags { get; init; } = [];
+    public IReadOnlyList<string> Languages { get; init; } = [];
+    public double? Rating { get; init; }
+    public int? RuntimeMinutes { get; init; }
+    public string? Certification { get; init; }
+    public string? Studio { get; init; }
+    public int? Resolution { get; init; }
+    public string? VideoCodec { get; init; }
+    public string? PosterVersion { get; init; }
+    public IReadOnlyList<LibrarySeason> Seasons { get; init; } = [];
+}
+
+/// <param name="EpisodeCount">All episodes, also the ones that are not on disk.</param>
 public record LibrarySeason(int SeasonNumber, long SizeBytes, int EpisodeCount, int EpisodeFileCount);
 
-public record MediaServerEntry(MediaKind Kind, string RatingKey, string Title, int? Year, int? TmdbId, int? TvdbId, string? ImdbId, DateTime? AddedAt);
+/// <summary>One episode on disk. When a file has more than one episode, the first one gets the size of the file.</summary>
+public record EpisodeFile(int SeasonNumber, int EpisodeNumber, long SizeBytes, string? Path, string? Quality, int? Resolution, string? VideoCodec, IReadOnlyList<string> Languages);
 
-/// <param name="UserName">How this service shows the person.</param>
-/// <param name="AccountName">The account in the media server, which connects the person to other services.</param>
-public record PlayEntry(long ExternalId, MediaKind Kind, string? RatingKey, string Title, int? Year, int? SeasonNumber, int? EpisodeNumber,
-    string? EpisodeTitle, string UserName, string? AccountName, DateTime WatchedAt, int DurationSeconds, int PercentComplete, bool Completed);
+public record MediaServerEntry(MediaKind Kind, string ServerId, string RatingKey, LibraryEntry Details);
 
-public record RequestEntry(MediaKind Kind, int? TmdbId, int? TvdbId, string UserName, string? AccountName, DateTime RequestedAt);
+/// <param name="ServerId">The media server that the ids of the plays belong to.</param>
+public record PlayHistory(string? ServerId, IReadOnlyList<PlayEntry> Plays);
+
+public record PlayEntry(long ExternalId, MediaKind Kind, string Title, DateTime WatchedAt)
+{
+    public string? RatingKey { get; init; }
+    public int? Year { get; init; }
+    public int? SeasonNumber { get; init; }
+    public int? EpisodeNumber { get; init; }
+    public string? EpisodeTitle { get; init; }
+    public DateTime? StartedAt { get; init; }
+
+    /// <summary>The same for plays that continue each other.</summary>
+    public long? GroupId { get; init; }
+
+    /// <summary>Who it was, the way this service shows it.</summary>
+    public required string UserName { get; init; }
+
+    /// <summary>The account in the media server, which connects the person to other services.</summary>
+    public long? AccountId { get; init; }
+    public string? AccountName { get; init; }
+    public int DurationSeconds { get; init; }
+    public int PercentComplete { get; init; }
+    public bool Completed { get; init; }
+
+    /// <summary>Someone marked it as watched, without playing it.</summary>
+    public bool IsMarked { get; init; }
+}
+
+public record RequestEntry(MediaKind Kind, int? TmdbId, int? TvdbId, DateTime RequestedAt, IReadOnlyList<int> Seasons, string UserName, long? AccountId, string? AccountName);
+
+public enum DownloadState
+{
+    Downloading,
+    Paused,
+    Seeding,
+    Finished,
+    Failed,
+
+    /// <summary>Someone, or the service itself, took it off the list before it was finished.</summary>
+    Removed
+}
+
+public record DownloadEntry(string ExternalId, string Name, long SizeBytes, DownloadState State)
+{
+    /// <summary>For a torrent: the host name of the tracker.</summary>
+    public string? Source { get; init; }
+    public string? Category { get; init; }
+    public string? Folder { get; init; }
+    public DateTime? AddedAt { get; init; }
+    public DateTime? FinishedAt { get; init; }
+    public double? Ratio { get; init; }
+    public long? UploadedBytes { get; init; }
+    public long? SeedingSeconds { get; init; }
+    public int Percent { get; init; }
+
+    /// <summary>The state in the words of the service.</summary>
+    public string? Detail { get; init; }
+}
+
+public enum ServiceProblem
+{
+    /// <summary>Nothing answered.</summary>
+    Unreachable,
+
+    /// <summary>The key, token or password was refused.</summary>
+    Refused,
+
+    /// <summary>Something else than this service answered.</summary>
+    WrongAddress,
+
+    /// <summary>The service points to another address.</summary>
+    Moved,
+    UntrustedCertificate,
+
+    /// <summary>It answered with an error, or with something that can't be right.</summary>
+    BadAnswer
+}
 
 /// <summary>A problem with a service, described for the user.</summary>
-public class ServiceException(string message, Exception? inner = null) : Exception(message, inner);
+public class ServiceException(ServiceProblem problem, string message, Exception? inner = null) : Exception(message, inner)
+{
+    public ServiceProblem Problem => problem;
+
+    /// <summary>The address that will probably work.</summary>
+    public string? SuggestedUrl { get; init; }
+
+    /// <summary>What the service itself said about it, when that was short.</summary>
+    public string? Answer { get; init; }
+}

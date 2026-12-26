@@ -1,0 +1,20 @@
+{
+ "version": "1.1",
+ "result": [
+  {
+   "NZBID": 4,
+   "Kind": "NZB",
+   "NZBName": "Huge.Paused.LAB",
+   "Category": "Series",
+   "Status": "PAUSED",
+   "DestDir": "/downloads/intermediate/Huge.Paused.LAB.#4",
+   "FinalDir": "",
+   "FileSizeLo": 2705032704,
+   "FileSizeHi": 1,
+   "RemainingSizeLo": 2705032704,
+   "RemainingSizeHi": 1,
+   "PausedSizeLo": 2705032704,
+   "PausedSizeHi": 1
+  }
+ ]
+}

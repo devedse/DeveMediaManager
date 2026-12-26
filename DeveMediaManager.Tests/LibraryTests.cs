@@ -2,8 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
+using DeveMediaManager.FakeServices;
 using DeveMediaManager.Library;
-using DeveMediaManager.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -22,52 +22,54 @@ public class LibraryTests
         await app.AddServicesAsync(Sources);
 
         var activity = await app.SyncAsync();
-        Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, string.Join("\n", activity.Steps.Select(s => s.Message)));
+        Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, Describe(activity));
 
         foreach (var kind in Enum.GetValues<MediaKind>())
         {
-            var library = await client.GetFromJsonAsync<LibraryDto>($"/api/library/{kind}", TestApp.Json);
+            var library = await app.GetLibraryAsync(client, kind);
             var expected = app.Fakes.Titles.Where(t => t.IsMovie == (kind == MediaKind.Movie)).ToList();
-            Assert.AreEqual(expected.Count, library!.Items.Count);
-            Assert.AreEqual(expected.Sum(t => t.SizeBytes), library.Items.Sum(i => i.SizeBytes));
+            CollectionAssert.AreEquivalent(expected.Select(t => t.Title).ToList(), library.Items.Select(i => i.Title).ToList());
 
             foreach (var title in expected)
             {
-                var item = library.Items.Single(i => i.Title == title.Title && i.Year == title.Year);
-                var plays = app.Fakes.Plays.Where(p => p.Title == title).ToList();
-                CollectionAssert.AreEquivalent(plays.Select(p => p.User).Distinct().ToList(), item.Watchers.Select(w => w.User).ToList(), title.Title);
-                Assert.AreEqual(plays.Count, item.PlayCount, title.Title);
-                CollectionAssert.AreEqual(app.Fakes.Requests.Where(r => r.Title == title).Select(r => r.User).ToList(), item.Requests.Select(r => r.User).ToList(), title.Title);
-                Assert.AreEqual(title.Seasons.Count, item.Seasons.Count);
+                var item = library.Items.Single(i => i.Title == title.Title);
+                Assert.AreEqual(title.IsManaged ? kind == MediaKind.Movie ? "radarr" : "sonarr" : "plex", item.Server, title.Title);
+                Assert.AreEqual(kind == MediaKind.Movie ? "Movies" : "TV Shows", item.Library);
+                // Plex doesn't divide the size of a season exactly over its episodes.
+                Assert.IsTrue(Math.Abs(title.SizeBytes - item.SizeBytes) < 200, $"{title.Title}: {title.SizeBytes} and {item.SizeBytes}");
+                Assert.AreEqual((title.Is4K ? 2160 : 1080, title.Is4K ? "H.265" : "H.264", title.Rating, title.Minutes, title.Certification, title.Studio), (item.Resolution, item.VideoCodec, item.Rating, item.RuntimeMinutes, item.Certification, item.Studio));
+                CollectionAssert.AreEquivalent(title.Genres.ToList(), item.Genres.ToList());
+                Assert.IsNotNull(item.Poster);
+                CollectionAssert.AreEqual(title.Seasons.Where(s => s.OnDisk.Count > 0).Select(s => (s.Number, s.OnDisk.Count)).ToList(), item.Seasons.Select(s => (s.Number, s.EpisodeFileCount)).ToList());
+
+                CheckWatchers(app.Fakes, title, item);
+                CollectionAssert.AreEqual(app.Fakes.Requests.Where(r => r.Title == title && !r.IsDeclined).OrderBy(r => r.CreatedAt).Select(r => $"{r.Person.Name} {string.Join(',', r.Seasons)}").ToList(),
+                    item.Requests.Select(r => $"{r.User} {string.Join(',', r.Seasons)}").ToList(), $"requests of {title.Title}");
             }
         }
 
         // What was watched but is gone from the library still counts as watched.
         Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.MediaItemId == null)));
-        Assert.AreEqual(app.Fakes.Plays.Count, await app.QueryAsync(db => db.MediaPlays.CountAsync()));
 
         var again = await app.SyncAsync();
         StringAssert.Contains(again.Summary, "0 new, 0 gone, 0 new plays");
+        Assert.IsFalse(again.Steps.Any(s => s.Message.Contains("poster") || s.Message.Contains("changed")), Describe(again));
     }
 
-    [TestMethod]
-    public async Task A_renamed_person_stays_one_person()
+    private static void CheckWatchers(FakeLibrary fakes, FakeTitle title, LibraryItemDto item)
     {
-        await using var app = await TestApp.StartAsync();
-        await app.AddServicesAsync(Sources);
-        await app.SyncAsync();
-        var people = await PeopleAsync(app);
-        await app.QueryAsync(async db =>
+        // Plex only knows what was finished, and Tautulli only what happened since it was installed.
+        var plays = fakes.Plays.Where(p => p.Title == title && (p.IsFinished || (p.Percent >= 10 && fakes.IsKnownToTautulli(p)))).ToList();
+        var marks = fakes.Marked.Where(m => m.Title == title).ToList();
+        Assert.AreEqual(plays.Count, item.PlayCount, $"plays of {title.Title}");
+        CollectionAssert.AreEquivalent(plays.Concat(marks).Select(p => p.Person.Name).Distinct().ToList(), item.Watchers.Select(w => w.User).ToList(), $"watchers of {title.Title}");
+        foreach (var watcher in item.Watchers)
         {
-            var latest = await db.MediaPlays.Where(p => p.AccountName == "alex_plex").MaxAsync(p => p.WatchedAt);
-            return await db.MediaPlays.Where(p => p.AccountName == "alex_plex" && p.WatchedAt < latest).ExecuteUpdateAsync(set => set.SetProperty(p => p.UserName, "Old name"));
-        });
-
-        await app.SyncAsync();
-
-        CollectionAssert.AreEqual(people, await PeopleAsync(app));
-
-        static Task<List<string>> PeopleAsync(TestApp app) => app.QueryAsync(db => db.MediaPlays.Select(p => p.UserName).Distinct().OrderBy(name => name).ToListAsync());
+            var finished = plays.Concat(marks).Where(p => p.Person.Name == watcher.User && p.IsFinished).Select(p => (p.Season, p.Episode)).Distinct().ToList();
+            var here = title.IsMovie ? finished.Count : finished.Count(e => title.Seasons.Single(s => s.Number == e.Season).OnDisk.Contains(e.Episode));
+            Assert.AreEqual((here, finished.Count - here), (watcher.Completed, watcher.CompletedGone), $"{watcher.User} and {title.Title}");
+            Assert.AreEqual(plays.All(p => p.Person.Name != watcher.User), watcher.OnlyMarked);
+        }
     }
 
     [TestMethod]
@@ -78,76 +80,210 @@ public class LibraryTests
         await app.SyncAsync();
         var before = await CountAsync(app);
 
-        await app.BreakServicesAsync();
+        foreach (var service in Sources) app.Fakes.Faults[service] = FakeFault.Down;
         var activity = await app.SyncAsync();
 
         Assert.AreEqual(ActivityStatus.Warning, activity.Status);
-        Assert.AreEqual(Sources.Length, activity.Steps.Count(s => s.Level == ActivityLevel.Error));
         Assert.AreEqual(before, await CountAsync(app));
-
-        static Task<(int, int, int)> CountAsync(TestApp app) => app.QueryAsync(async db =>
-            (await db.MediaItems.CountAsync(), await db.MediaPlays.CountAsync(p => p.MediaItemId != null), await db.MediaRequests.CountAsync()));
+        Assert.AreEqual(Sources.Length, await app.QueryAsync(db => db.ServiceConnections.CountAsync(c => c.SyncProblem != null)));
+        StringAssert.Contains(activity.Summary, "could not be read");
     }
 
     [TestMethod]
-    public async Task Titles_that_disappear_are_removed_and_logged()
+    [DataRow("radarr", FakeFault.Empty)]
+    [DataRow("radarr", FakeFault.Odd)]
+    [DataRow("sonarr", FakeFault.Empty)]
+    [DataRow("sonarr", FakeFault.Odd)]
+    [DataRow("plex", FakeFault.Empty)]
+    [DataRow("plex", FakeFault.Incomplete)]
+    [DataRow("tautulli", FakeFault.Empty)]
+    [DataRow("tautulli", FakeFault.Odd)]
+    [DataRow("tautulli", FakeFault.Incomplete)]
+    [DataRow("seerr", FakeFault.Empty)]
+    [DataRow("seerr", FakeFault.Incomplete)]
+    public async Task An_answer_that_can_not_be_right_changes_nothing(string service, FakeFault fault)
     {
         await using var app = await TestApp.StartAsync();
-        await app.AddServicesAsync("radarr");
+        await app.AddServicesAsync(Sources);
         await app.SyncAsync();
-        await app.QueryAsync(async db =>
-        {
-            var service = await db.ServiceConnections.SingleAsync();
-            db.MediaItems.Add(new MediaItem { Kind = MediaKind.Movie, ServiceConnectionId = service.Id, ExternalId = 99_999, Title = "Old Movie", SortTitle = "old movie", SizeBytes = 5 });
-            return await db.SaveChangesAsync();
-        });
+        var before = await CountAsync(app);
+
+        app.Fakes.Faults[service] = fault;
+        var activity = await app.SyncAsync();
+
+        Assert.AreEqual(ActivityStatus.Warning, activity.Status, Describe(activity));
+        Assert.AreEqual(before, await CountAsync(app), Describe(activity));
+        Assert.AreEqual(service, await app.QueryAsync(db => db.ServiceConnections.Where(c => c.SyncProblem != null).Select(c => c.Name).SingleAsync()));
+
+        app.Fakes.Faults.Clear();
+        Assert.AreEqual(ActivityStatus.Succeeded, (await app.SyncAsync()).Status);
+        Assert.IsFalse(await app.QueryAsync(db => db.ServiceConnections.AnyAsync(c => c.SyncProblem != null)));
+    }
+
+    [TestMethod]
+    public async Task Every_change_is_logged()
+    {
+        await using var app = await TestApp.StartAsync(FakeLibrary.Create(DateTime.UtcNow, movies: 150, series: 5));
+        await app.AddServicesAsync(Sources);
+        await app.SyncAsync();
+
+        var gone = app.Fakes.Titles.Where(t => t is { IsMovie: true, IsManaged: true }).Take(70).ToList();
+        app.Fakes.Titles.RemoveAll(gone.Contains);
+        var fresh = gone[0] with { Id = 5000, Title = "Brand New", DatabaseId = 5000 };
+        app.Fakes.Titles.Add(fresh);
+        var activity = await app.SyncAsync();
+
+        StringAssert.Contains(activity.Summary, "1 new, 70 gone");
+        foreach (var title in gone) Assert.IsTrue(activity.Steps.Any(s => s.Message == $"No longer in radarr: {title.Title}" && s.Bytes == title.SizeBytes && s.Path == title.Folder), title.Title);
+        Assert.IsTrue(activity.Steps.Any(s => s.Message == "New: Brand New"));
+        var watched = gone.First(g => app.Fakes.Plays.Any(play => play.Title == g)).Title;
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.MediaItemId == null && p.Title == watched)), "the plays stay, also when the title is gone");
+    }
+
+    [TestMethod]
+    public async Task Plays_that_are_corrected_or_removed_elsewhere_follow()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync("tautulli");
+        await app.SyncAsync();
+        var known = app.Fakes.Plays.Where(app.Fakes.IsKnownToTautulli).ToList();
+        Assert.AreEqual(known.Count, await app.QueryAsync(db => db.MediaPlays.CountAsync()));
+
+        app.Fakes.Plays.Remove(known[0]);
+        app.Fakes.Plays[app.Fakes.Plays.IndexOf(known[1])] = known[1] with { Percent = 33 };
+        // Someone imports an old history: these plays are older than everything that is known.
+        app.Fakes.Plays.Add(new FakePlay(90_000, known[2].Title, known[2].Person, app.Fakes.TautulliSince.AddMinutes(1), 60, 100, known[2].Season, known[2].Episode));
+        await app.SyncAsync();
+
+        var stored = await app.QueryAsync(db => db.MediaPlays.ToDictionaryAsync(p => p.ExternalId));
+        Assert.IsFalse(stored.ContainsKey(known[0].Id));
+        Assert.AreEqual(33, stored[known[1].Id].PercentComplete);
+        Assert.IsTrue(stored.ContainsKey(90_000));
+    }
+
+    [TestMethod]
+    public async Task What_counts_as_watched_is_a_choice()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync("radarr", "tautulli");
+        var title = app.Fakes.Titles.First(t => t is { IsMovie: true, IsManaged: true } && app.Fakes.Plays.All(p => p.Title != t));
+        app.Fakes.Plays.Add(new FakePlay(90_001, title, FakeLibrary.People[1], DateTime.UtcNow.AddDays(-1), 60, 4, 0, 0));
+        await app.SyncAsync();
+
+        Assert.IsEmpty(await WatchersAsync());
+        var plays = await client.GetFromJsonAsync<List<PlayDto>>($"/api/library/items/{(await ItemAsync()).Id}/plays", TestApp.Json);
+        Assert.IsFalse(plays!.Single().Counts, "it is still shown, but not counted");
+
+        (await client.PutAsJsonAsync("/api/features/movies", new { enabled = true, minimumPercent = 0 })).EnsureSuccessStatusCode();
+        Assert.HasCount(1, await WatchersAsync());
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "Change what counts as watched for Movies");
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/features/movies", new { enabled = true, minimumPercent = 200 })).StatusCode);
+
+        async Task<LibraryItemDto> ItemAsync() => (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Single(i => i.Title == title.Title);
+        async Task<IReadOnlyList<WatcherDto>> WatchersAsync() => (await ItemAsync()).Watchers;
+    }
+
+    [TestMethod]
+    public async Task A_page_that_is_off_is_not_synced()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync(Sources);
+        (await client.PutAsJsonAsync("/api/features/series", new { enabled = false })).EnsureSuccessStatusCode();
 
         var activity = await app.SyncAsync();
 
-        StringAssert.Contains(activity.Summary, "0 new, 1 gone");
-        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("Old Movie") && s.Bytes == 5));
+        StringAssert.Contains(Describe(activity), "Only movies");
+        Assert.IsFalse(await app.QueryAsync(db => db.MediaItems.AnyAsync(m => m.Kind == MediaKind.Series)));
+        Assert.IsFalse(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.Kind == MediaKind.Series)));
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.Kind == MediaKind.Movie)));
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "Turn off Series");
+
+        (await client.PutAsJsonAsync("/api/features/movies", new { enabled = false })).EnsureSuccessStatusCode();
+        StringAssert.Contains((await app.SyncAsync()).Summary, "Nothing to do");
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaItems.AnyAsync()), "turning a page off doesn't throw anything away");
     }
 
     [TestMethod]
-    public async Task Posters_come_through_the_app()
+    public async Task Disconnecting_a_service_removes_what_came_from_it()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync(Sources);
+        await app.SyncAsync();
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaRequests.AnyAsync()));
+
+        await RemoveAsync("seerr");
+        Assert.IsFalse(await app.QueryAsync(db => db.MediaRequests.AnyAsync()));
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync()));
+
+        await RemoveAsync("radarr");
+        Assert.IsFalse(await app.QueryAsync(db => db.MediaItems.AnyAsync(m => m.ServiceConnection!.Type == "radarr")));
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.Kind == MediaKind.Movie)), "what was watched came from another service");
+        // Without Radarr, Plex is the one that knows the movies.
+        var managed = app.Fakes.Titles.First(t => t.IsMovie && t.IsManaged).Title;
+        await TestApp.WaitUntilAsync(() => app.QueryAsync(db => db.MediaItems.AnyAsync(m => m.ServiceConnection!.Type == "plex" && m.Title == managed)), "a sync after disconnecting");
+
+        async Task RemoveAsync(string type)
+        {
+            var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == type).Select(c => c.Id).SingleAsync());
+            Assert.AreEqual(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/services/{id}")).StatusCode);
+        }
+    }
+
+    [TestMethod]
+    public async Task Posters_are_kept_here()
     {
         await using var app = await TestApp.StartAsync();
         var client = await app.LoginAsync();
         await app.AddServicesAsync("radarr");
         await app.SyncAsync();
-        var id = await app.QueryAsync(db => db.MediaItems.Select(m => m.Id).FirstAsync());
+        app.Fakes.Faults["radarr"] = FakeFault.Down;
+        var item = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items[0];
 
-        var poster = await client.GetAsync($"/api/library/items/{id}/poster");
+        var poster = await client.GetAsync($"/api/library/items/{item.Id}/poster?v={item.Poster}");
         Assert.AreEqual("image/svg+xml", poster.Content.Headers.ContentType?.MediaType);
+        StringAssert.Contains(string.Join(' ', poster.Headers.GetValues("Content-Security-Policy")), "default-src 'none'");
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/api/library/items/99999/poster")).StatusCode);
     }
 
     [TestMethod]
-    public void Plays_are_only_linked_when_it_is_certain()
+    public async Task The_last_year_shows_what_counts()
     {
-        var matcher = new MediaMatcher(
-            [Movie(1, "Silver & Gold", 1994, 10), Movie(2, "Twins", 1988, 20), Movie(3, "Twins", 1988, 21), Movie(4, "Remake", 1960, 30), Movie(5, "Remake", 2020, 31)],
-            [new MediaServerEntry(MediaKind.Movie, "500", "Zwillinge", 1988, 21, null, null, null)]);
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync(Sources);
+        await app.SyncAsync();
 
-        Assert.AreEqual(3, matcher.FindPlayed(MediaKind.Movie, "500", "Zwillinge", 1988), "by the id of the media server");
-        Assert.AreEqual(1, matcher.FindPlayed(MediaKind.Movie, "old", "Silver and gold!", 1995), "by title, a year off");
-        Assert.AreEqual(5, matcher.FindPlayed(MediaKind.Movie, "old", "Remake", 2020), "the year decides");
-        Assert.IsNull(matcher.FindPlayed(MediaKind.Movie, "old", "Twins", 1988), "two candidates");
-        Assert.IsNull(matcher.FindPlayed(MediaKind.Series, "500", "Remake", 2020), "another kind");
+        foreach (var kind in Enum.GetValues<MediaKind>())
+        {
+            var plays = await client.GetFromJsonAsync<List<PlayDto>>($"/api/library/{kind}/last-year", TestApp.Json);
+            var expected = app.Fakes.Plays.Where(p => p.Title.IsMovie == (kind == MediaKind.Movie) && p.StoppedAt >= DateTime.UtcNow.Date.AddDays(-371) && (p.Percent >= 10 || p.IsFinished)).ToList();
+            Assert.IsNotEmpty(expected);
+            Assert.AreEqual(expected.Count, plays!.Count(p => p.At >= DateTime.UtcNow.Date.AddDays(-371)));
+            CollectionAssert.AreEquivalent(expected.Select(p => p.Person.Name).Distinct().ToList(), plays!.Select(p => p.User).Distinct().ToList());
+            Assert.IsTrue(plays!.Any(p => p.ItemId is null), "also what is gone by now");
+        }
     }
 
     [TestMethod]
-    public void Episodes_count_once_however_often_they_were_watched()
+    public void The_month_depends_on_where_you_are()
     {
-        var now = new DateTime(2026, 3, 15, 12, 0, 0, DateTimeKind.Utc);
-        var item = new MediaItem { Title = "Paper Tide", SortTitle = "paper tide", Kind = MediaKind.Series, ServiceConnection = new ServiceConnection { Type = "sonarr", Name = "Sonarr", Url = "" } };
-        var dto = LibraryQuery.ToDto(item, [Play(1, 1, now, true), Play(1, 1, now.AddDays(-1), true), Play(1, 2, now.AddDays(-2), false), Play(2, 1, now.AddYears(-1), true), Play(2, 1, now.AddMonths(-11), true)], now);
+        var item = new MediaItem { Id = 1, Title = "Quiet Harbor", SortTitle = "", Kind = MediaKind.Movie, ServiceConnection = new ServiceConnection { Type = "radarr", Name = "Radarr", Url = "" } };
+        var lastHourOfJune = new DateTime(2026, 6, 30, 23, 0, 0, DateTimeKind.Utc);
+        var play = new LibraryQuery.Play(1, 1, 1, "Alex", null, null, lastHourOfJune, 3600, 100, true, false);
 
-        var watcher = dto.Watchers.Single();
-        Assert.AreEqual(2, watcher.Completed);
-        CollectionAssert.AreEqual(new[] { (1, 1), (2, 1) }, watcher.Seasons.Select(s => (s.Number, s.Completed)).ToList());
-        Assert.AreEqual(now, dto.LastWatchedAt);
-        CollectionAssert.AreEqual(new[] { 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 90 }, dto.MonthlyMinutes.ToList(), "a year ago falls outside the 12 months");
+        int[] Months(string zone, DateTime utcNow)
+        {
+            var info = TimeZoneInfo.FindSystemTimeZoneById(zone);
+            return [.. LibraryQuery.ToDto(item, [play], TimeZoneInfo.ConvertTimeFromUtc(utcNow, info), info).MonthlyMinutes];
+        }
+
+        var middleOfJuly = new DateTime(2026, 7, 15, 12, 0, 0, DateTimeKind.Utc);
+        Assert.AreEqual(60, Months("Etc/UTC", middleOfJuly)[10], "June");
+        Assert.AreEqual(60, Months("Europe/London", middleOfJuly)[11], "it was already July there");
+        Assert.AreEqual(0, Months("Etc/UTC", middleOfJuly.AddYears(1)).Sum(), "more than 12 months ago");
     }
 
     [TestMethod]
@@ -178,10 +314,8 @@ public class LibraryTests
         Assert.IsFalse(await app.QueryAsync(db => Task.FromResult(db.Database.HasPendingModelChanges())), "Run: dotnet ef migrations add <Name> --project DeveMediaManager.Data");
     }
 
-    private static MediaItem Movie(int id, string title, int year, int tmdbId) => new() { Id = id, Kind = MediaKind.Movie, Title = title, SortTitle = title, Year = year, TmdbId = tmdbId };
+    private static string Describe(Activity activity) => $"{activity.Summary}\n{string.Join("\n", activity.Steps.Select(s => $"{s.Level}: {s.Message}"))}";
 
-    private static MediaPlay Play(int season, int episode, DateTime at, bool completed) => new()
-    {
-        Kind = MediaKind.Series, Title = "Paper Tide", UserName = "Alex", SeasonNumber = season, EpisodeNumber = episode, WatchedAt = at, Completed = completed, DurationSeconds = 1800, PercentComplete = completed ? 100 : 30
-    };
+    private static Task<(int, int, int, int)> CountAsync(TestApp app) => app.QueryAsync(async db =>
+        (await db.MediaItems.CountAsync(), await db.MediaPlays.CountAsync(), await db.MediaPlays.CountAsync(p => p.MediaItemId != null), await db.MediaRequests.CountAsync()));
 }

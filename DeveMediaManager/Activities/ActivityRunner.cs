@@ -11,6 +11,8 @@ public record ActivityStart(ActivityKind Kind, string Title, string Reason, stri
     public const string Schedule = "Schedule";
 }
 
+public record ActivityLine(string Message, string? Path = null, long? Bytes = null);
+
 /// <summary>The log of one running activity. Every line is stored right away, so the UI can follow along.</summary>
 public interface IActivityLog
 {
@@ -18,6 +20,9 @@ public interface IActivityLog
     Task InfoAsync(string message, string? path = null, long? bytes = null);
     Task WarnAsync(string message, string? path = null, long? bytes = null);
     Task ErrorAsync(string message, string? path = null, long? bytes = null);
+
+    /// <summary>Adds many lines at once.</summary>
+    Task InfoAsync(IEnumerable<ActivityLine> lines);
 
     /// <summary>One sentence with the result, shown in the activity list.</summary>
     void Summarize(string summary);
@@ -36,7 +41,7 @@ public interface IActivityRunner
     Task<long> RunAsync(ActivityStart start, Func<IActivityLog, Task> work);
 
     /// <summary>Records something that already happened, such as a changed setting.</summary>
-    Task RecordAsync(ActivityStart start, string summary);
+    Task<long> RecordAsync(ActivityStart start, string summary, ActivityStatus status = ActivityStatus.Succeeded);
 }
 
 public sealed class ActivityRunner(IDbContextFactory<AppDbContext> dbFactory, TimeProvider time) : IActivityRunner
@@ -75,11 +80,15 @@ public sealed class ActivityRunner(IDbContextFactory<AppDbContext> dbFactory, Ti
         return activity.Id;
     }
 
-    public Task RecordAsync(ActivityStart start, string summary) => RunAsync(start, log =>
+    public async Task<long> RecordAsync(ActivityStart start, string summary, ActivityStatus status)
     {
-        log.Summarize(summary);
-        return Task.CompletedTask;
-    });
+        var now = time.GetUtcNow().UtcDateTime;
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var activity = new Activity { Kind = start.Kind, Status = status, Title = start.Title, Reason = start.Reason, TriggeredBy = start.TriggeredBy, StartedAt = now, FinishedAt = now, Summary = summary };
+        db.Activities.Add(activity);
+        await db.SaveChangesAsync();
+        return activity.Id;
+    }
 
     private async Task FinishAsync(long id, ActivityStatus status, string? summary)
     {
@@ -102,19 +111,19 @@ public sealed class ActivityRunner(IDbContextFactory<AppDbContext> dbFactory, Ti
         public Task WarnAsync(string message, string? path, long? bytes) => AddAsync(ActivityLevel.Warning, message, path, bytes);
         public Task ErrorAsync(string message, string? path = null, long? bytes = null) => AddAsync(ActivityLevel.Error, message, path, bytes);
 
-        private async Task AddAsync(ActivityLevel level, string message, string? path, long? bytes)
+        public Task InfoAsync(IEnumerable<ActivityLine> lines) => AddAsync(ActivityLevel.Info, lines);
+
+        private Task AddAsync(ActivityLevel level, string message, string? path, long? bytes)
         {
             HasProblems |= level != ActivityLevel.Info;
+            return AddAsync(level, [new ActivityLine(message, path, bytes)]);
+        }
+
+        private async Task AddAsync(ActivityLevel level, IEnumerable<ActivityLine> lines)
+        {
+            var now = time.GetUtcNow().UtcDateTime;
             await using var db = await dbFactory.CreateDbContextAsync();
-            db.ActivitySteps.Add(new ActivityStep
-            {
-                ActivityId = activityId,
-                At = time.GetUtcNow().UtcDateTime,
-                Level = level,
-                Message = message,
-                Path = path,
-                Bytes = bytes
-            });
+            db.ActivitySteps.AddRange(lines.Select(line => new ActivityStep { ActivityId = activityId, At = now, Level = level, Message = line.Message, Path = line.Path, Bytes = line.Bytes }));
             await db.SaveChangesAsync();
         }
     }

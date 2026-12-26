@@ -1,0 +1,211 @@
+{
+ "MediaContainer": {
+  "size": 6,
+  "Metadata": [
+   {
+    "ratingKey": "13",
+    "type": "episode",
+    "title": "A Lantern",
+    "titleSort": "Lantern",
+    "year": 1962,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "audienceRating": 8.0,
+    "thumb": "/library/metadata/13/thumb/1798251655",
+    "duration": 15023,
+    "addedAt": 1798251332,
+    "originallyAvailableAt": "1962-09-26",
+    "parentIndex": 1,
+    "index": 1,
+    "grandparentRatingKey": "11",
+    "grandparentTitle": "The Winter Parade",
+    "Media": [
+     {
+      "id": 18,
+      "duration": 15023,
+      "height": 1080,
+      "width": 1920,
+      "videoCodec": "h264",
+      "videoResolution": "1080",
+      "Part": [
+       {
+        "id": 18,
+        "file": "/data/shows/The Winter Parade (1962)/Season 01/The Winter Parade (1962) - S01E01 1080p.mkv",
+        "size": 27465625
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "ratingKey": "14",
+    "type": "episode",
+    "title": "Two Lanterns",
+    "year": 1962,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "audienceRating": 7.8,
+    "thumb": "/library/metadata/14/thumb/1798251656",
+    "duration": 15023,
+    "addedAt": 1798251334,
+    "originallyAvailableAt": "1962-10-03",
+    "parentIndex": 1,
+    "index": 2,
+    "grandparentRatingKey": "11",
+    "grandparentTitle": "The Winter Parade",
+    "Media": [
+     {
+      "id": 19,
+      "duration": 15023,
+      "height": 1080,
+      "width": 1920,
+      "videoCodec": "h264",
+      "videoResolution": "1080",
+      "Part": [
+       {
+        "id": 19,
+        "file": "/data/shows/The Winter Parade (1962)/Season 01/The Winter Parade (1962) - S01E02 1080p.mkv",
+        "size": 27465625
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "ratingKey": "15",
+    "type": "episode",
+    "title": "Three Lanterns",
+    "year": 1962,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "audienceRating": 9.0,
+    "thumb": "/library/metadata/15/thumb/1798251656",
+    "duration": 15023,
+    "addedAt": 1798251336,
+    "originallyAvailableAt": "1962-10-10",
+    "parentIndex": 1,
+    "index": 3,
+    "grandparentRatingKey": "11",
+    "grandparentTitle": "The Winter Parade",
+    "Media": [
+     {
+      "id": 20,
+      "duration": 15023,
+      "height": 1080,
+      "width": 1920,
+      "videoCodec": "h264",
+      "videoResolution": "1080",
+      "Part": [
+       {
+        "id": 20,
+        "file": "/data/shows/The Winter Parade (1962)/Season 01/The Winter Parade (1962) - S01E03E04 1080p.mkv",
+        "size": 27465625
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "ratingKey": "16",
+    "type": "episode",
+    "title": "Four Lanterns",
+    "titleSort": "Four Lanterns Sort",
+    "year": 1962,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "audienceRating": 9.0,
+    "thumb": "/library/metadata/16/thumb/1798251657",
+    "duration": 15023,
+    "addedAt": 1798251336,
+    "originallyAvailableAt": "1962-10-17",
+    "parentIndex": 1,
+    "index": 4,
+    "grandparentRatingKey": "11",
+    "grandparentTitle": "The Winter Parade",
+    "Media": [
+     {
+      "id": 21,
+      "duration": 15023,
+      "height": 1080,
+      "width": 1920,
+      "videoCodec": "h264",
+      "videoResolution": "1080",
+      "Part": [
+       {
+        "id": 21,
+        "file": "/data/shows/The Winter Parade (1962)/Season 01/The Winter Parade (1962) - S01E03E04 1080p.mkv",
+        "size": 27465625
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "ratingKey": "18",
+    "type": "episode",
+    "title": "A Kite",
+    "year": 1963,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "thumb": "/library/metadata/18/thumb/1798251654",
+    "duration": 15023,
+    "addedAt": 1798251337,
+    "originallyAvailableAt": "1963-09-25",
+    "parentIndex": 2,
+    "index": 1,
+    "grandparentRatingKey": "11",
+    "grandparentTitle": "The Winter Parade",
+    "Media": [
+     {
+      "id": 22,
+      "duration": 15023,
+      "height": 720,
+      "width": 1280,
+      "videoCodec": "h264",
+      "videoResolution": "720",
+      "Part": [
+       {
+        "id": 22,
+        "file": "/data/shows/The Winter Parade (1962)/Season 02/The Winter Parade (1962) - S02E01 720p.mkv",
+        "size": 12188570
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "ratingKey": "19",
+    "type": "episode",
+    "title": "Two Kites",
+    "year": 1963,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "thumb": "/library/metadata/19/thumb/1798251655",
+    "duration": 15023,
+    "addedAt": 1798251338,
+    "originallyAvailableAt": "1963-10-02",
+    "parentIndex": 2,
+    "index": 2,
+    "grandparentRatingKey": "11",
+    "grandparentTitle": "The Winter Parade",
+    "Media": [
+     {
+      "id": 23,
+      "duration": 15023,
+      "height": 720,
+      "width": 1280,
+      "videoCodec": "h264",
+      "videoResolution": "720",
+      "Part": [
+       {
+        "id": 23,
+        "file": "/data/shows/The Winter Parade (1962)/Season 02/The Winter Parade (1962) - S02E02 720p.mkv",
+        "size": 12188570
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

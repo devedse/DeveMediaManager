@@ -1,0 +1,230 @@
+{
+ "pageInfo": {
+  "pages": 1,
+  "pageSize": 100,
+  "results": 7,
+  "page": 1
+ },
+ "results": [
+  {
+   "id": 7,
+   "status": 1,
+   "createdAt": "2026-12-26T02:34:57.000Z",
+   "updatedAt": "2026-12-26T02:34:57.000Z",
+   "type": "movie",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 0,
+   "media": {
+    "id": 7,
+    "mediaType": "movie",
+    "tmdbId": 22596,
+    "tvdbId": null,
+    "imdbId": null,
+    "status": 2
+   },
+   "seasons": [],
+   "requestedBy": {
+    "id": 3,
+    "displayName": "localuser",
+    "email": "local@example.invalid",
+    "username": "localuser",
+    "plexUsername": null,
+    "plexId": null,
+    "jellyfinUsername": null,
+    "userType": 2
+   }
+  },
+  {
+   "id": 6,
+   "status": 5,
+   "createdAt": "2026-12-26T02:34:21.000Z",
+   "updatedAt": "2026-12-26T02:34:34.000Z",
+   "type": "movie",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 0,
+   "media": {
+    "id": 5,
+    "mediaType": "movie",
+    "tmdbId": 4808,
+    "tvdbId": null,
+    "imdbId": null,
+    "status": 5
+   },
+   "seasons": [],
+   "requestedBy": {
+    "id": 1,
+    "displayName": "plexowner",
+    "email": "owner@example.invalid",
+    "username": null,
+    "plexUsername": "plexowner",
+    "plexId": 1001,
+    "jellyfinUsername": null,
+    "userType": 1
+   }
+  },
+  {
+   "id": 5,
+   "status": 5,
+   "createdAt": "2026-12-26T02:34:21.000Z",
+   "updatedAt": "2026-12-26T02:34:34.000Z",
+   "type": "movie",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 0,
+   "media": {
+    "id": 4,
+    "mediaType": "movie",
+    "tmdbId": 10331,
+    "tvdbId": null,
+    "imdbId": null,
+    "status": 5
+   },
+   "seasons": [],
+   "requestedBy": {
+    "id": 3,
+    "displayName": "localuser",
+    "email": "local@example.invalid",
+    "username": "localuser",
+    "plexUsername": null,
+    "plexId": null,
+    "jellyfinUsername": null,
+    "userType": 2
+   }
+  },
+  {
+   "id": 4,
+   "status": 3,
+   "createdAt": "2026-12-26T02:34:21.000Z",
+   "updatedAt": "2026-12-26T02:34:21.000Z",
+   "type": "movie",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 0,
+   "media": {
+    "id": 3,
+    "mediaType": "movie",
+    "tmdbId": 961,
+    "tvdbId": null,
+    "imdbId": null,
+    "status": 1
+   },
+   "seasons": [],
+   "requestedBy": {
+    "id": 3,
+    "displayName": "localuser",
+    "email": "local@example.invalid",
+    "username": "localuser",
+    "plexUsername": null,
+    "plexId": null,
+    "jellyfinUsername": null,
+    "userType": 2
+   }
+  },
+  {
+   "id": 3,
+   "status": 2,
+   "createdAt": "2026-12-26T02:34:21.000Z",
+   "updatedAt": "2026-12-26T02:34:21.000Z",
+   "type": "tv",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 1,
+   "media": {
+    "id": 2,
+    "mediaType": "tv",
+    "tmdbId": 1930,
+    "tvdbId": 71471,
+    "imdbId": null,
+    "status": 4
+   },
+   "seasons": [
+    {
+     "id": 3,
+     "seasonNumber": 3,
+     "status": 2
+    }
+   ],
+   "requestedBy": {
+    "id": 2,
+    "displayName": "Anna Display",
+    "email": "anna@example.invalid",
+    "username": "Anna Display",
+    "plexUsername": "anna_plex",
+    "plexId": 2001,
+    "jellyfinUsername": null,
+    "userType": 1
+   }
+  },
+  {
+   "id": 2,
+   "status": 2,
+   "createdAt": "2026-12-26T02:34:21.000Z",
+   "updatedAt": "2026-12-26T02:34:21.000Z",
+   "type": "tv",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 2,
+   "media": {
+    "id": 2,
+    "mediaType": "tv",
+    "tmdbId": 1930,
+    "tvdbId": 71471,
+    "imdbId": null,
+    "status": 4
+   },
+   "seasons": [
+    {
+     "id": 1,
+     "seasonNumber": 1,
+     "status": 2
+    },
+    {
+     "id": 2,
+     "seasonNumber": 2,
+     "status": 2
+    }
+   ],
+   "requestedBy": {
+    "id": 2,
+    "displayName": "Anna Display",
+    "email": "anna@example.invalid",
+    "username": "Anna Display",
+    "plexUsername": "anna_plex",
+    "plexId": 2001,
+    "jellyfinUsername": null,
+    "userType": 1
+   }
+  },
+  {
+   "id": 1,
+   "status": 5,
+   "createdAt": "2026-12-26T02:34:20.000Z",
+   "updatedAt": "2026-12-26T02:34:34.000Z",
+   "type": "movie",
+   "is4k": false,
+   "isAutoRequest": false,
+   "seasonCount": 0,
+   "media": {
+    "id": 1,
+    "mediaType": "movie",
+    "tmdbId": 653,
+    "tvdbId": null,
+    "imdbId": null,
+    "status": 5
+   },
+   "seasons": [],
+   "requestedBy": {
+    "id": 2,
+    "displayName": "Anna Display",
+    "email": "anna@example.invalid",
+    "username": "Anna Display",
+    "plexUsername": "anna_plex",
+    "plexId": 2001,
+    "jellyfinUsername": null,
+    "userType": 1
+   }
+  }
+ ]
+}

@@ -17,6 +17,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<MediaSeason> MediaSeasons => Set<MediaSeason>();
     public DbSet<MediaPlay> MediaPlays => Set<MediaPlay>();
     public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();
+    public DbSet<MediaPoster> MediaPosters => Set<MediaPoster>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -38,6 +39,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<UserPreference>().HasKey(p => new { p.UserId, p.Key });
         modelBuilder.Entity<UserPreference>().HasOne<AppUser>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<FeatureSetting>().HasKey(f => f.Key);
+        modelBuilder.Entity<FeatureSetting>().Property(f => f.MinimumPercent).HasDefaultValue(FeatureSetting.DefaultMinimumPercent).HasSentinel(-1);
         modelBuilder.Entity<AppSetting>().HasKey(s => s.Key);
         modelBuilder.Entity<MediaItem>(item =>
         {
@@ -45,6 +47,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             item.HasOne(m => m.ServiceConnection).WithMany().HasForeignKey(m => m.ServiceConnectionId).OnDelete(DeleteBehavior.Cascade);
             item.HasMany(m => m.Seasons).WithOne().HasForeignKey(s => s.MediaItemId).OnDelete(DeleteBehavior.Cascade);
             item.HasMany(m => m.Requests).WithOne().HasForeignKey(r => r.MediaItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MediaRequest>().HasOne<ServiceConnection>().WithMany().HasForeignKey(r => r.ServiceConnectionId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<MediaPoster>(poster =>
+        {
+            poster.HasKey(p => p.MediaItemId);
+            poster.Property(p => p.MediaItemId).ValueGeneratedNever();
+            poster.HasOne<MediaItem>().WithOne().HasForeignKey<MediaPoster>(p => p.MediaItemId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<MediaPlay>(play =>
         {

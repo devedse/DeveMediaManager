@@ -34,13 +34,39 @@ public class ServiceConnection
     public DateTime? CheckedAt { get; set; }
     public bool? CheckSucceeded { get; set; }
     public string? CheckMessage { get; set; }
+
+    /// <summary>Since when it has not answered. Only set after it failed twice in a row, so a restart is not reported as a problem.</summary>
+    public DateTime? DownSince { get; set; }
+
+    /// <summary>When everything this service knows was last copied successfully.</summary>
+    public DateTime? SyncedAt { get; set; }
+
+    /// <summary>Why the last sync could not copy everything from this service. Null when it could.</summary>
+    public string? SyncProblem { get; set; }
+
+    /// <summary>Accept a certificate that nobody vouches for, such as a self-signed one.</summary>
+    public bool AcceptAnyCertificate { get; set; }
+
+    /// <summary>For a media server, and for a service that watches one: the id of that server.</summary>
+    public string? ServerId { get; set; }
+
+    /// <summary>The server was chosen from the list of the account, so a new address can be looked up when the old one stops working.</summary>
+    public bool FollowsServer { get; set; }
+
+    /// <summary>The token belongs to this app's own sign-in, so it can be ended when the service is disconnected.</summary>
+    public bool HasOwnSignIn { get; set; }
 }
 
 /// <summary>Whether a feature is on. Features without a row use the default from their definition.</summary>
 public class FeatureSetting
 {
+    public const int DefaultMinimumPercent = 10;
+
     public required string Key { get; set; }
     public bool Enabled { get; set; }
+
+    /// <summary>Someone who stopped before this point only had a look, and does not count as having watched it.</summary>
+    public int MinimumPercent { get; set; } = DefaultMinimumPercent;
 }
 
 public class AppSetting

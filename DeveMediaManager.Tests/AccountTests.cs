@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using DeveMediaManager.Accounts;
+using DeveMediaManager.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DeveMediaManager.Tests;
@@ -25,7 +27,7 @@ public class AccountTests
     }
 
     [TestMethod]
-    public async Task First_visitor_creates_the_only_account()
+    public async Task First_visitor_creates_the_first_account()
     {
         await using var app = await TestApp.StartAsync();
         var client = await app.LoginAsync();
@@ -63,5 +65,68 @@ public class AccountTests
         (await client.PutAsJsonAsync("/api/preferences/columns.movies", new[] { "size" })).EnsureSuccessStatusCode();
 
         Assert.AreEqual("""{"columns.movies":["size"]}""", await client.GetStringAsync("/api/preferences"));
+    }
+
+    [TestMethod]
+    public async Task Logins_are_logged_without_what_was_typed()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.LoginAsync();
+        var client = app.CreateClient();
+        await TryAsync("demo", "wrong");
+        await TryAsync("my-secret-password", "wrong");
+        await TryAsync("demo", "wrong again");
+
+        var failed = await app.QueryAsync(db => db.Activities.Where(a => a.Title == "Failed login").ToListAsync());
+        Assert.HasCount(1, failed, "attempts that belong together are one entry");
+        StringAssert.Contains(failed[0].Summary, "3 failed attempts");
+        Assert.AreEqual(ActivityStatus.Warning, failed[0].Status);
+        Assert.IsFalse(await app.QueryAsync(db => db.Activities.AnyAsync(a => a.Summary!.Contains("my-secret-password"))));
+
+        await TryAsync("demo", TestApp.Password);
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "Log in");
+        await TryAsync("demo", "wrong");
+        Assert.AreEqual(2, (await app.ActivityTitlesAsync()).Count(t => t == "Failed login"), "after a login that worked, it starts over");
+
+        Task<HttpResponseMessage> TryAsync(string username, string password) => client.PostAsJsonAsync("/api/account/login", new { username, password });
+    }
+
+    [TestMethod]
+    public async Task Accounts_can_be_added_and_removed()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        var added = await (await client.PostAsJsonAsync("/api/account/users", new { username = "second", password = "second-password" })).Content.ReadFromJsonAsync<AccountEndpoints.UserDto>();
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/account/users", new { username = "SECOND", password = "second-password" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/account/users", new { username = "third", password = "short" })).StatusCode);
+
+        var second = app.CreateClient();
+        (await second.PostAsJsonAsync("/api/account/login", new { username = "second", password = "second-password" })).EnsureSuccessStatusCode();
+        var users = (await second.GetFromJsonAsync<List<AccountEndpoints.UserDto>>("/api/account/users"))!;
+        CollectionAssert.AreEqual(new[] { ("demo", false), ("second", true) }, users.Select(u => (u.Username, u.IsYou)).ToList());
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await second.DeleteAsync($"/api/account/users/{added!.Id}")).StatusCode, "not your own");
+
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/account/users/{added.Id}")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await second.GetAsync("/api/settings")).StatusCode, "logged out right away");
+    }
+
+    [TestMethod]
+    public async Task A_forgotten_password_can_be_reset()
+    {
+        await using var app = await TestApp.StartAsync();
+        Assert.AreEqual(1, await PasswordReset.RunAsync(app.Services, null, TextWriter.Null), "there is no account yet");
+        var client = await app.LoginAsync();
+
+        var output = new StringWriter();
+        Assert.AreEqual(1, await PasswordReset.RunAsync(app.Services, "nobody", output));
+        StringAssert.Contains(output.ToString(), "demo");
+
+        output = new StringWriter();
+        Assert.AreEqual(0, await PasswordReset.RunAsync(app.Services, null, output));
+        var password = output.ToString().Split("is: ")[1].Split(["\r", "\n"], StringSplitOptions.None)[0];
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/settings")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/account/login", new { username = "demo", password = TestApp.Password })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.PostAsJsonAsync("/api/account/login", new { username = "demo", password })).StatusCode);
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "Reset password");
     }
 }

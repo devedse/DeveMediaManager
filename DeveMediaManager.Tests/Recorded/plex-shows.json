@@ -1,0 +1,76 @@
+{
+ "MediaContainer": {
+  "size": 2,
+  "Metadata": [
+   {
+    "ratingKey": "11",
+    "type": "show",
+    "title": "The Winter Parade",
+    "titleSort": "Winter Parade",
+    "year": 1962,
+    "contentRating": "TV-G",
+    "studio": "McCadden Productions",
+    "audienceRating": 6.9,
+    "thumb": "/library/metadata/11/thumb/1798251652",
+    "duration": 1500000,
+    "addedAt": 1798251645,
+    "originallyAvailableAt": "1962-09-26",
+    "leafCount": 6,
+    "childCount": 2,
+    "index": 1,
+    "Genre": [
+     {
+      "tag": "Comedy"
+     },
+     {
+      "tag": "Family"
+     }
+    ],
+    "Guid": [
+     {
+      "id": "imdb://tt0055662"
+     },
+     {
+      "id": "tmdb://1930"
+     },
+     {
+      "id": "tvdb://71471"
+     }
+    ]
+   },
+   {
+    "ratingKey": "21",
+    "type": "show",
+    "title": "The Glass Garden",
+    "titleSort": "Glass Garden",
+    "year": 1962,
+    "contentRating": "TV-PG",
+    "studio": "Paramount Television",
+    "audienceRating": 7.0,
+    "thumb": "/library/metadata/21/thumb/1798251656",
+    "duration": 1800000,
+    "addedAt": 1798251649,
+    "originallyAvailableAt": "1962-10-01",
+    "leafCount": 2,
+    "childCount": 2,
+    "index": 1,
+    "Genre": [
+     {
+      "tag": "Comedy"
+     }
+    ],
+    "Guid": [
+     {
+      "id": "imdb://tt0055686"
+     },
+     {
+      "id": "tmdb://2144"
+     },
+     {
+      "id": "tvdb://70695"
+     }
+    ]
+   }
+  ]
+ }
+}

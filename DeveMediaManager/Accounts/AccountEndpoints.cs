@@ -22,6 +22,7 @@ public static class AccountEndpoints
     public record AccountStatus(bool SetupRequired, string? Username);
     public record Credentials(string Username, string Password);
     public record PasswordChange(string CurrentPassword, string NewPassword);
+    public record UserDto(int Id, string Username, bool IsYou);
 
     public static void MapAccountEndpoints(this RouteGroupBuilder api)
     {
@@ -33,15 +34,13 @@ public static class AccountEndpoints
         group.MapPost("/setup", async (Credentials credentials, AppDbContext db, HttpContext http, IActivityRunner activities) =>
         {
             var username = credentials.Username?.Trim() ?? "";
-            if (username.Length == 0) return Problem("Choose a username.");
-            if ((credentials.Password?.Length ?? 0) < MinimumPasswordLength) return Problem($"Use at least {MinimumPasswordLength} characters for the password.");
+            if (FindProblem(username, credentials.Password) is { } problem) return Problem(problem);
 
             await SetupLock.WaitAsync();
             try
             {
                 if (await db.Users.AnyAsync()) return Problem("There is already an account. Log in instead.");
-                var user = new AppUser { Username = username, PasswordHash = "", SecurityStamp = NewStamp() };
-                user.PasswordHash = Hasher.HashPassword(user, credentials.Password!);
+                var user = Create(username, credentials.Password!);
                 db.Users.Add(user);
                 await db.SaveChangesAsync();
                 await SignInAsync(http, user);
@@ -55,14 +54,18 @@ public static class AccountEndpoints
             return Results.NoContent();
         }).AllowAnonymous().RequireRateLimiting(LoginRateLimit);
 
-        group.MapPost("/login", async (Credentials credentials, AppDbContext db, HttpContext http) =>
+        group.MapPost("/login", async (Credentials credentials, AppDbContext db, HttpContext http, LoginLog log) =>
         {
-            var username = credentials.Username?.Trim() ?? "";
-            var user = await db.Users.FirstOrDefaultAsync(u => u.Username == username);
+            var user = (await db.Users.ToListAsync()).Find(credentials.Username);
             var result = Hasher.VerifyHashedPassword(user!, user?.PasswordHash ?? UnusedHash, credentials.Password ?? "");
-            if (user is null || result == PasswordVerificationResult.Failed) return Problem("That username and password don't match.");
+            if (user is null || result == PasswordVerificationResult.Failed)
+            {
+                await log.FailedAsync(user?.Username, http.Connection.RemoteIpAddress);
+                return Problem("That username and password don't match.");
+            }
 
             await SignInAsync(http, user);
+            await log.SucceededAsync(user.Username, http.Connection.RemoteIpAddress);
             return Results.NoContent();
         }).AllowAnonymous().RequireRateLimiting(LoginRateLimit);
 
@@ -76,16 +79,66 @@ public static class AccountEndpoints
         {
             var user = await db.Users.SingleAsync(u => u.Id == http.User.UserId());
             if (Hasher.VerifyHashedPassword(user, user.PasswordHash, change.CurrentPassword ?? "") == PasswordVerificationResult.Failed) return Problem("The current password is not correct.");
-            if ((change.NewPassword?.Length ?? 0) < MinimumPasswordLength) return Problem($"Use at least {MinimumPasswordLength} characters for the password.");
+            if (FindProblem(user.Username, change.NewPassword) is { } problem) return Problem(problem);
 
-            user.PasswordHash = Hasher.HashPassword(user, change.NewPassword!);
-            user.SecurityStamp = NewStamp();
+            SetPassword(user, change.NewPassword!);
             await db.SaveChangesAsync();
             await SignInAsync(http, user);
             await activities.RecordAsync(new(ActivityKind.Account, "Change password", "Changed on the Settings page", user.Username), "Password changed; other sessions were logged out");
             return Results.NoContent();
         }).RequireRateLimiting(LoginRateLimit);
+
+        // Everyone with an account can do everything, so also add and remove accounts.
+        group.MapGet("/users", async (AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
+            (await db.Users.AsNoTracking().OrderBy(u => u.Id).ToListAsync(ct)).Select(u => new UserDto(u.Id, u.Username, u.Id == user.UserId())));
+
+        group.MapPost("/users", async (Credentials credentials, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities) =>
+        {
+            var username = credentials.Username?.Trim() ?? "";
+            if (FindProblem(username, credentials.Password) is { } problem) return Problem(problem);
+            if ((await db.Users.AsNoTracking().ToListAsync()).Find(username) is not null) return Problem($"There is already an account called {username}.");
+
+            var added = Create(username, credentials.Password!);
+            db.Users.Add(added);
+            await db.SaveChangesAsync();
+            await activities.RecordAsync(new(ActivityKind.Account, "Add account", "Added on the Settings page", user.UserName()), $"{username} can log in now");
+            return Results.Ok(new UserDto(added.Id, added.Username, false));
+        });
+
+        group.MapDelete("/users/{id:int}", async (int id, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities) =>
+        {
+            // That also means that there is always one left.
+            if (id == user.UserId()) return Problem("You can't remove your own account. Let someone else do that.");
+            if (await db.Users.FindAsync(id) is not { } removed) return Results.NotFound();
+            await db.UserPreferences.Where(p => p.UserId == id).ExecuteDeleteAsync();
+            db.Users.Remove(removed);
+            await db.SaveChangesAsync();
+            await activities.RecordAsync(new(ActivityKind.Account, "Remove account", "Removed on the Settings page", user.UserName()), $"{removed.Username} can't log in anymore");
+            return Results.NoContent();
+        });
     }
+
+    /// <summary>Upper and lower case make no difference in a username.</summary>
+    internal static AppUser? Find(this IReadOnlyList<AppUser> users, string? username) => users.FirstOrDefault(u => u.Username.Equals(username?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Also ends every session of this user.</summary>
+    internal static void SetPassword(AppUser user, string password)
+    {
+        user.PasswordHash = Hasher.HashPassword(user, password);
+        user.SecurityStamp = NewStamp();
+    }
+
+    private static AppUser Create(string username, string password)
+    {
+        var user = new AppUser { Username = username, PasswordHash = "", SecurityStamp = "" };
+        SetPassword(user, password);
+        return user;
+    }
+
+    private static string? FindProblem(string username, string? password) =>
+        username.Length == 0 ? "Choose a username."
+        : username.Length > 50 ? "Choose a shorter username."
+        : (password?.Length ?? 0) < MinimumPasswordLength ? $"Use at least {MinimumPasswordLength} characters for the password." : null;
 
     public static int UserId(this ClaimsPrincipal user) => int.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 

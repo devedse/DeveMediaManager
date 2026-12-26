@@ -1,0 +1,157 @@
+{
+ "MediaContainer": {
+  "size": 3,
+  "Metadata": [
+   {
+    "ratingKey": "1",
+    "type": "movie",
+    "title": "Copper Signal",
+    "year": 1963,
+    "contentRating": "Not Rated",
+    "studio": "Tall Pine",
+    "audienceRating": 9.2,
+    "rating": 9.5,
+    "thumb": "/library/metadata/1/thumb/1798251643",
+    "duration": 20006,
+    "addedAt": 1798251635,
+    "originallyAvailableAt": "1963-12-01",
+    "Media": [
+     {
+      "id": 1,
+      "duration": 20006,
+      "height": 720,
+      "width": 1280,
+      "videoCodec": "h264",
+      "videoResolution": "720",
+      "Part": [
+       {
+        "id": 1,
+        "file": "/data/films/Copper Signal (1963)/Copper Signal (1963) 720p.mkv",
+        "size": 16619922
+       }
+      ]
+     }
+    ],
+    "Genre": [
+     {
+      "tag": "Comedy"
+     },
+     {
+      "tag": "Mystery"
+     }
+    ],
+    "Guid": [
+     {
+      "id": "imdb://tt0056923"
+     },
+     {
+      "id": "tmdb://4808"
+     },
+     {
+      "id": "tvdb://9280"
+     }
+    ]
+   },
+   {
+    "ratingKey": "2",
+    "type": "movie",
+    "title": "Quiet Harbor",
+    "year": 1968,
+    "contentRating": "Not Rated",
+    "studio": "Northlight",
+    "audienceRating": 8.7,
+    "rating": 9.5,
+    "thumb": "/library/metadata/2/thumb/1798251645",
+    "duration": 20023,
+    "addedAt": 1798251321,
+    "originallyAvailableAt": "1968-10-04",
+    "Media": [
+     {
+      "id": 2,
+      "duration": 20023,
+      "height": 1080,
+      "width": 1920,
+      "videoCodec": "h264",
+      "videoResolution": "1080",
+      "Part": [
+       {
+        "id": 2,
+        "file": "/data/films/Quiet Harbor (1968)/Quiet Harbor (1968) 1080p.mkv",
+        "size": 36856152
+       }
+      ]
+     }
+    ],
+    "Genre": [
+     {
+      "tag": "Horror"
+     },
+     {
+      "tag": "Thriller"
+     }
+    ],
+    "Guid": [
+     {
+      "id": "imdb://tt0063350"
+     },
+     {
+      "id": "tmdb://10331"
+     },
+     {
+      "id": "tvdb://1831"
+     }
+    ]
+   },
+   {
+    "ratingKey": "3",
+    "type": "movie",
+    "title": "Paper Orchard",
+    "year": 1922,
+    "contentRating": "Not Rated",
+    "studio": "Blue Kettle",
+    "audienceRating": 8.7,
+    "rating": 9.7,
+    "thumb": "/library/metadata/3/thumb/1798251648",
+    "duration": 10006,
+    "addedAt": 1798251329,
+    "originallyAvailableAt": "1922-05-18",
+    "Media": [
+     {
+      "id": 3,
+      "duration": 10006,
+      "height": 2160,
+      "width": 3840,
+      "videoCodec": "hevc",
+      "videoResolution": "4k",
+      "Part": [
+       {
+        "id": 3,
+        "file": "/data/films/Paper Orchard (1922)/Paper Orchard (1922) 2160p.mkv",
+        "size": 15614225
+       }
+      ]
+     }
+    ],
+    "Genre": [
+     {
+      "tag": "Fantasy"
+     },
+     {
+      "tag": "Horror"
+     }
+    ],
+    "Guid": [
+     {
+      "id": "imdb://tt0013442"
+     },
+     {
+      "id": "tmdb://653"
+     },
+     {
+      "id": "tvdb://5097"
+     }
+    ]
+   }
+  ]
+ }
+}

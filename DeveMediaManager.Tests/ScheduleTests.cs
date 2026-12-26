@@ -1,0 +1,74 @@
+using System.Net.Http.Json;
+using DeveMediaManager.Activities;
+using DeveMediaManager.Data;
+using DeveMediaManager.FakeServices;
+using DeveMediaManager.Library;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DeveMediaManager.Tests;
+
+[TestClass]
+public class ScheduleTests
+{
+    [TestMethod]
+    public async Task A_sync_runs_when_the_last_one_is_long_enough_ago()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        Assert.IsNull(await FindDueAsync(app), "without services there is nothing to do");
+
+        await app.AddServicesAsync("radarr");
+        await app.SyncAsync();
+        Assert.IsNull(await FindDueAsync(app));
+
+        (await client.PutAsJsonAsync("/api/settings", new { syncIntervalHours = 12, keepActivityDays = 30 })).EnsureSuccessStatusCode();
+        app.Clock.Advance(TimeSpan.FromHours(11));
+        Assert.IsNull(await FindDueAsync(app));
+        app.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.AreEqual("Runs every 12 hours", (await FindDueAsync(app))?.Reason);
+    }
+
+    [TestMethod]
+    public async Task After_a_problem_the_next_sync_comes_sooner()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync("radarr", "seerr");
+        app.Fakes.Faults["seerr"] = FakeFault.Incomplete;
+        await app.SyncAsync();
+
+        app.Clock.Advance(TimeSpan.FromMinutes(59));
+        Assert.IsNull(await FindDueAsync(app));
+        app.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.AreEqual("Not everything could be read the last time", (await FindDueAsync(app))?.Reason);
+    }
+
+    [TestMethod]
+    public async Task The_schedule_really_starts_a_sync()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync("radarr");
+        await app.SyncAsync();
+        // The worker looks every minute.
+        await TestApp.WaitUntilAsync(async () =>
+        {
+            app.Clock.Advance(TimeSpan.FromHours(7));
+            return await app.QueryAsync(db => db.Activities.AnyAsync(a => a.TriggeredBy == ActivityStart.Schedule && a.Kind == ActivityKind.Sync && a.Status == ActivityStatus.Succeeded));
+        }, "a sync by the schedule");
+    }
+
+    [TestMethod]
+    public async Task Old_activity_is_cleaned_up_and_that_is_logged()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        (await client.PutAsJsonAsync("/api/settings", new { syncIntervalHours = 24, keepActivityDays = 7 })).EnsureSuccessStatusCode();
+        app.Clock.Advance(TimeSpan.FromDays(8));
+        await FindDueAsync(app);
+
+        await TestApp.WaitUntilAsync(async () => (await app.ActivityTitlesAsync()) is ["Clean up the log"], "only the line about the clean-up is left");
+        StringAssert.Contains(await app.QueryAsync(db => db.Activities.Select(a => a.Summary).SingleAsync()), "2 old entries");
+    }
+
+    private static Task<SyncWorker.SyncRequest?> FindDueAsync(TestApp app) => app.Services.GetRequiredService<SyncWorker>().FindDueAsync(CancellationToken.None);
+}

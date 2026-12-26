@@ -9,80 +9,124 @@ using Microsoft.EntityFrameworkCore;
 namespace DeveMediaManager.Library;
 
 /// <summary>
-/// Copies everything the pages need from the services into the local database. When a service can't be reached, what it
-/// provided last time stays, so a short outage never makes it look like nobody watched anything.
+/// Copies everything the pages need from the services into the local database. When a service can't be reached, or gives
+/// an answer that can't be right, what it provided last time stays: a problem elsewhere must never make it look as if
+/// titles are gone or as if nobody watched them.
 /// </summary>
-public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProvider time)
+public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceChecker checker, PosterStore posters, TimeProvider time)
 {
     public const string SyncedAtSetting = "LibrarySyncedAt";
-    private const int MaximumListedTitles = 50;
+    public const string AttemptedAtSetting = "LibraryAttemptedAt";
+    private const int EpisodeRequestsAtOnce = 6;
+
+    /// <summary>From this number of plays on, losing most of them at once is seen as a mistake.</summary>
+    private const int ManyPlays = 20;
+
+    private readonly Dictionary<int, string> _problems = [];
+    private readonly Dictionary<int, DateTime?> _ownAddedDates = [];
+    private readonly HashSet<MediaKind> _incompleteKinds = [];
 
     public async Task RunAsync(IActivityLog log, CancellationToken ct)
     {
-        var changes = await SyncLibrariesAsync(log, ct);
-        var (serverItems, serversComplete) = await LoadMediaServersAsync(log, ct);
-        var matcher = new MediaMatcher(await db.MediaItems.ToListAsync(ct), serverItems);
-        matcher.ApplyAddedDates();
-        await db.SaveChangesAsync(ct);
+        await db.SetSettingAsync(AttemptedAtSetting, Now());
+        var kinds = new HashSet<MediaKind>();
+        if (await db.IsEnabledAsync(FeatureCatalog.Movies, ct)) kinds.Add(MediaKind.Movie);
+        if (await db.IsEnabledAsync(FeatureCatalog.Series, ct)) kinds.Add(MediaKind.Series);
+        if (kinds.Count == 0)
+        {
+            log.Summarize("Nothing to do: the Movies and Series pages are both turned off.");
+            return;
+        }
 
-        var newPlays = await SyncPlaysAsync(log, ct);
-        await MatchPlaysAsync(matcher, serversComplete, log, ct);
-        await SyncRequestsAsync(matcher, await UnifyNamesAsync(ct), log, ct);
+        if (kinds.Count == 1) await log.InfoAsync($"Only {(kinds.Contains(MediaKind.Movie) ? "movies" : "series")}, because the other page is turned off");
+        await checker.CheckAllAsync(ct);
 
-        await db.SetSettingAsync(SyncedAtSetting, time.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
-        var total = await db.MediaItems.SumAsync(m => m.SizeBytes, ct);
-        var count = await db.MediaItems.CountAsync(ct);
-        log.Summarize($"{Count(count, "title")}, {Size(total)}. {changes.Added} new, {changes.Removed} gone, {Count(newPlays, "new play")}.");
+        var (added, removed) = await SyncLibrariesAsync(kinds, log, ct);
+        var servers = await SyncMediaServersAsync(kinds, log, ct);
+        added += servers.Added;
+        removed += servers.Removed;
+        var newPlays = await SyncPlaysAsync(kinds, log, ct);
+        await SyncRequestsAsync(kinds, log, ct);
+        await MatchPlaysAsync(kinds, servers, log, ct);
+
+        var detailedSources = (await services.GetAsync<IWatchHistorySource>(ct)).Where(s => s.Integration.IsDetailed).Select(s => s.Connection.Id).ToHashSet();
+        await People.UnifyAsync(db, detailedSources, ct);
+        await MarkDuplicatesAsync(detailedSources, log, ct);
+        await FinishAsync(ct);
+
+        var total = await db.MediaItems.Where(m => kinds.Contains(m.Kind)).SumAsync(m => m.SizeBytes, ct);
+        var count = await db.MediaItems.CountAsync(m => kinds.Contains(m.Kind), ct);
+        var failed = _problems.Count == 0 ? "" : $" {string.Join(" and ", await db.ServiceConnections.Where(c => _problems.Keys.Contains(c.Id)).Select(c => c.Name).ToListAsync(ct))} could not be read.";
+        log.Summarize($"{Count(count, "title")}, {Size(total)}. {added} new, {removed} gone, {Count(newPlays, "new play")}.{failed}");
+        await posters.FetchMissingAsync(log, ct);
     }
 
-    private async Task<(int Added, int Removed)> SyncLibrariesAsync(IActivityLog log, CancellationToken ct)
+    private async Task<(int Added, int Removed)> SyncLibrariesAsync(HashSet<MediaKind> kinds, IActivityLog log, CancellationToken ct)
     {
         int added = 0, removed = 0;
-        var sources = await services.GetAsync<ILibrarySource>(ct);
-        if (sources.Count == 0) await log.WarnAsync("No library is connected yet. Add Radarr or Sonarr on the Services page.");
-
-        foreach (var (source, service) in sources)
+        foreach (var source in await services.GetAsync<ILibrarySource>(ct))
         {
-            if (!await db.IsEnabledAsync(source.Kind == MediaKind.Movie ? FeatureCatalog.Movies : FeatureCatalog.Series, ct))
+            var (kind, name, id) = (source.Integration.Kind, source.Connection.Name, source.Connection.Id);
+            if (!kinds.Contains(kind)) continue;
+
+            var existing = await db.MediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == id).ToDictionaryAsync(m => m.ExternalId, ct);
+            var entries = await ReadAsync(source, log, "The titles from the last sync stay.", async service =>
             {
-                await log.InfoAsync($"{service.Name}: skipped, because its page is turned off");
+                var onDisk = (await source.Integration.GetLibraryAsync(service, ct)).Where(e => e.SizeBytes > 0).DistinctBy(e => e.ExternalId).ToDictionary(e => e.ExternalId);
+                return onDisk.Count > 0 || existing.Count == 0 ? onDisk : throw SuddenlyEmpty(name, Titles(existing.Count, kind));
+            });
+            if (entries is null)
+            {
+                _incompleteKinds.Add(kind);
                 continue;
             }
 
-            if (await TryAsync(log, () => source.GetLibraryAsync(service, ct), "The titles from the last sync stay.") is not { } all) continue;
-
-            var entries = all.Where(e => e.SizeBytes > 0).DistinctBy(e => e.ExternalId).ToDictionary(e => e.ExternalId);
-            var existing = await db.MediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == service.Id).ToDictionaryAsync(m => m.ExternalId, ct);
-            var isFirstSync = existing.Count == 0;
-            var gone = existing.Values.Where(m => !entries.ContainsKey(m.ExternalId)).ToList();
-            var fresh = entries.Values.Where(e => !existing.ContainsKey(e.ExternalId)).ToList();
-
-            foreach (var entry in entries.Values)
-            {
-                if (!existing.TryGetValue(entry.ExternalId, out var item))
-                {
-                    item = new MediaItem { Kind = source.Kind, ServiceConnectionId = service.Id, ExternalId = entry.ExternalId, Title = entry.Title, SortTitle = entry.SortTitle };
-                    db.MediaItems.Add(item);
-                }
-
-                Copy(entry, item);
-            }
-
-            db.MediaItems.RemoveRange(gone);
-            await db.SaveChangesAsync(ct);
-
-            await log.InfoAsync($"{service.Name}: {Count(entries.Count, source.Kind == MediaKind.Movie ? "movie" : "series", source.Kind == MediaKind.Movie ? "movies" : "series")} on disk", bytes: entries.Values.Sum(e => e.SizeBytes));
-            if (!isFirstSync)
-            {
-                foreach (var entry in fresh.Take(MaximumListedTitles)) await log.InfoAsync($"New: {entry.Title}", entry.Path, entry.SizeBytes);
-                foreach (var item in gone.Take(MaximumListedTitles)) await log.InfoAsync($"No longer in {service.Name}: {item.Title}", item.Path, item.SizeBytes);
-            }
-
+            var (fresh, gone) = await StoreAsync(entries.Values, existing, kind, id, ct);
+            await log.InfoAsync($"{name}: {Titles(entries.Count, kind)} on disk", bytes: entries.Values.Sum(e => e.SizeBytes));
+            await LogChangesAsync(log, name, existing.Count == 0, fresh, gone);
+            if (kind == MediaKind.Series) await SyncEpisodesAsync(source, log, ct);
             added += fresh.Count;
             removed += gone.Count;
+            db.ChangeTracker.Clear();
         }
 
         return (added, removed);
+    }
+
+    private async Task<(List<LibraryEntry> Fresh, List<MediaItem> Gone)> StoreAsync(IReadOnlyCollection<LibraryEntry> entries, Dictionary<int, MediaItem> existing, MediaKind kind, int connectionId, CancellationToken ct)
+    {
+        var fresh = new List<LibraryEntry>();
+        var stored = new List<(MediaItem Item, DateTime? AddedAt)>();
+        foreach (var entry in entries)
+        {
+            if (!existing.TryGetValue(entry.ExternalId, out var item))
+            {
+                item = new MediaItem { Kind = kind, ServiceConnectionId = connectionId, ExternalId = entry.ExternalId, Title = entry.Title, SortTitle = entry.SortTitle };
+                db.MediaItems.Add(item);
+                fresh.Add(entry);
+            }
+
+            Copy(entry, item);
+            stored.Add((item, entry.AddedAt));
+        }
+
+        var ids = entries.Select(e => e.ExternalId).ToHashSet();
+        var gone = existing.Values.Where(m => !ids.Contains(m.ExternalId)).ToList();
+        db.MediaItems.RemoveRange(gone);
+        await db.SaveChangesAsync(ct);
+        foreach (var (item, addedAt) in stored) _ownAddedDates[item.Id] = addedAt;
+        return (fresh, gone);
+    }
+
+    private static async Task LogChangesAsync(IActivityLog log, string name, bool isFirstSync, List<LibraryEntry> fresh, List<MediaItem> gone)
+    {
+        if (isFirstSync)
+        {
+            if (fresh.Count > 0) await log.InfoAsync($"This is the first time {name} was read, so the titles are not listed one by one");
+            return;
+        }
+
+        await log.InfoAsync(fresh.Select(entry => new ActivityLine($"New: {entry.Title}", entry.Path, entry.SizeBytes)).Concat(gone.Select(item => new ActivityLine($"No longer in {name}: {item.Title}", item.Path, item.SizeBytes))));
     }
 
     private static void Copy(LibraryEntry entry, MediaItem item)
@@ -94,13 +138,29 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProv
         item.TvdbId = entry.TvdbId;
         item.ImdbId = entry.ImdbId;
         item.Path = entry.Path;
-        item.Quality = entry.Quality;
+        item.FileKey = entry.FileKey;
         item.Status = entry.Status;
         item.SizeBytes = entry.SizeBytes;
-        item.AddedAt = entry.AddedAt;
-        item.EpisodeCount = entry.EpisodeCount;
-        item.EpisodeFileCount = entry.EpisodeFileCount;
+        item.AddedAt ??= entry.AddedAt; // See ApplyServerDetails.
+        item.Monitored = entry.Monitored;
+        item.Genres = [.. entry.Genres];
+        item.Tags = [.. entry.Tags];
+        item.Rating = entry.Rating;
+        item.RuntimeMinutes = entry.RuntimeMinutes;
+        item.Certification = entry.Certification;
+        item.Studio = entry.Studio;
+        item.PosterVersion = entry.PosterVersion;
+        if (item.Kind == MediaKind.Movie)
+        {
+            item.Quality = entry.Quality;
+            item.Resolution = entry.Resolution;
+            item.VideoCodec = entry.VideoCodec;
+            item.Languages = [.. entry.Languages];
+            return;
+        }
 
+        item.EpisodeCount = entry.Seasons.Sum(s => s.EpisodeCount);
+        item.EpisodeFileCount = entry.Seasons.Sum(s => s.EpisodeFileCount);
         item.Seasons.RemoveAll(s => entry.Seasons.All(e => e.SeasonNumber != s.SeasonNumber));
         foreach (var season in entry.Seasons)
         {
@@ -112,139 +172,405 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProv
         }
     }
 
-    private async Task<(List<MediaServerEntry> Items, bool Complete)> LoadMediaServersAsync(IActivityLog log, CancellationToken ct)
+    /// <summary>Which episodes are on disk takes a request per series, so it is only asked for series that changed.</summary>
+    private async Task SyncEpisodesAsync(ConfiguredService<ILibrarySource> source, IActivityLog log, CancellationToken ct)
     {
-        var items = new List<MediaServerEntry>();
-        var servers = await services.GetAsync<IMediaServer>(ct);
-        var complete = servers.Count > 0;
-        foreach (var (server, service) in servers)
-        {
-            if (await TryAsync(log, () => server.GetItemsAsync(service, ct), "Plays stay linked as they were.") is { } found)
-            {
-                items.AddRange(found);
-                await log.InfoAsync($"{service.Name}: {Count(found.Count, "title")}");
-            }
-            else
-            {
-                complete = false;
-            }
-        }
+        static string Version(MediaItem item) => string.Join(' ', item.Seasons.Where(s => s.EpisodeFileCount > 0).OrderBy(s => s.SeasonNumber).Select(s => $"{s.SeasonNumber}:{s.EpisodeFileCount}:{s.SizeBytes}"));
 
-        return (items, complete);
+        var changed = (await db.MediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == source.Connection.Id).ToListAsync(ct)).Where(m => m.EpisodesVersion != Version(m)).ToList();
+        await ReadAsync(source, log, "Which episodes are on disk may be a bit behind for some series.", async service =>
+        {
+            foreach (var chunk in changed.Chunk(EpisodeRequestsAtOnce))
+            {
+                var results = await Task.WhenAll(chunk.Select(async item => (item, Episodes: await source.Integration.GetEpisodesAsync(service, item.ExternalId, ct))));
+                foreach (var (item, episodes) in results)
+                {
+                    foreach (var season in item.Seasons) season.EpisodesOnDisk = EpisodesOf(episodes, season.SeasonNumber);
+                    ApplyVideoDetails(item, episodes);
+                    item.EpisodesVersion = Version(item);
+                }
+
+                await db.SaveChangesAsync(ct);
+            }
+
+            return changed;
+        });
     }
 
-    private async Task<int> SyncPlaysAsync(IActivityLog log, CancellationToken ct)
+    private static List<int> EpisodesOf(IEnumerable<EpisodeFile> episodes, int season) => episodes.Where(e => e.SeasonNumber == season).Select(e => e.EpisodeNumber).Distinct().Order().ToList();
+
+    /// <summary>A series can have episodes of different qualities. What most of them have is what counts.</summary>
+    private static void ApplyVideoDetails(MediaItem item, IReadOnlyList<EpisodeFile> episodes)
+    {
+        T? Most<T>(Func<EpisodeFile, T?> select) => episodes.Select(select).Where(value => value is not null).GroupBy(value => value).OrderByDescending(group => group.Count()).Select(group => group.Key).FirstOrDefault();
+        item.Quality = Most(e => e.Quality);
+        item.Resolution = Most(e => e.Resolution);
+        item.VideoCodec = Most(e => e.VideoCodec);
+        item.Languages = episodes.SelectMany(e => e.Languages).Distinct().Order().ToList();
+    }
+
+    /// <param name="ItemOf">Which title in the library belongs to an id of a media server.</param>
+    /// <param name="Titles">What the media servers call the titles.</param>
+    /// <param name="Complete">The media servers that could be read.</param>
+    private sealed record ServerResult(Dictionary<(string ServerId, string RatingKey), int> ItemOf, List<(int ItemId, string Title, int? Year)> Titles, HashSet<string> Complete, int Added, int Removed);
+
+    /// <summary>
+    /// Connects what is in the media servers to the titles of Radarr and Sonarr. What those don't know, such as movies that
+    /// were copied there by hand, comes into the library from the media server itself.
+    /// </summary>
+    private async Task<ServerResult> SyncMediaServersAsync(HashSet<MediaKind> kinds, IActivityLog log, CancellationToken ct)
+    {
+        var result = new ServerResult([], [], [], 0, 0);
+        var managers = (await services.GetAsync<ILibrarySource>(ct)).Select(s => s.Connection.Id).ToHashSet();
+        var details = new List<(int ItemId, LibraryEntry Entry)>();
+        var servers = await services.GetAsync<IMediaServer>(ct);
+        foreach (var server in servers)
+        {
+            var (name, id) = (server.Connection.Name, server.Connection.Id);
+            var matcher = new MediaMatcher(await db.MediaItems.AsNoTracking().Where(m => managers.Contains(m.ServiceConnectionId)).ToListAsync(ct));
+            var own = await db.MediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == id && kinds.Contains(m.Kind)).ToListAsync(ct);
+            var read = await ReadAsync(server, log, "Plays stay linked to the titles they were linked to.", async service =>
+            {
+                var entries = await server.Integration.GetItemsAsync(service, kinds, ct);
+                if (entries.Count == 0 && own.Count > 0) throw SuddenlyEmpty(name, Titles(own.Count, null));
+                var unknown = new List<(MediaServerEntry Entry, IReadOnlyList<EpisodeFile> Episodes)>();
+                foreach (var entry in entries)
+                {
+                    var known = matcher.FindAll(entry.Kind, entry.Details);
+                    if (known.Count == 0 && entry.Kind == MediaKind.Series)
+                    {
+                        var episodes = (await server.Integration.GetEpisodesAsync(service, entry.RatingKey, ct)).Where(e => e.SizeBytes > 0).ToList();
+                        known = matcher.FindByFolder(episodes) is { } sameFolder ? [sameFolder] : [];
+                        if (known.Count == 0) unknown.Add((entry, episodes));
+                    }
+                    else if (known.Count == 0)
+                    {
+                        unknown.Add((entry, []));
+                    }
+
+                    if (known.Count > 0) result.ItemOf[(entry.ServerId, entry.RatingKey)] = known[0].Id;
+                    details.AddRange(known.Select(item => (item.Id, entry.Details)));
+                    result.Titles.AddRange(known.Select(item => (item.Id, entry.Details.Title, entry.Details.Year)));
+                }
+
+                return new { All = entries, Unknown = unknown };
+            });
+            if (read is null) continue;
+
+            var serverId = read.All.Select(e => e.ServerId).FirstOrDefault() ?? server.Connection.ServerId ?? "";
+            result.Complete.Add(serverId);
+            await log.InfoAsync($"{name}: {Titles(read.All.Count, null)}");
+
+            foreach (var kind in kinds)
+            {
+                var existing = own.Where(m => m.Kind == kind).ToDictionary(m => m.ExternalId);
+                // Without all of Radarr and Sonarr there is no telling what they don't know.
+                if (!_incompleteKinds.Contains(kind))
+                {
+                    var unknown = read.Unknown.Where(u => u.Entry.Kind == kind).Select(u => (u.Entry, u.Episodes, Library: kind == MediaKind.Movie ? u.Entry.Details : WithSeasons(u.Entry.Details, u.Episodes)))
+                        .Where(u => u.Library.SizeBytes > 0).DistinctBy(u => u.Library.ExternalId).ToList();
+                    var (fresh, gone) = await StoreAsync([.. unknown.Select(u => u.Library)], existing, kind, id, ct);
+                    var stored = await db.MediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == id && m.Kind == kind).ToDictionaryAsync(m => m.ExternalId, ct);
+                    foreach (var (entry, episodes, library) in unknown)
+                    {
+                        var item = stored[library.ExternalId];
+                        item.Library = library.Library;
+                        item.AddedAt = library.AddedAt;
+                        if (kind != MediaKind.Series) continue;
+                        foreach (var season in item.Seasons) season.EpisodesOnDisk = EpisodesOf(episodes, season.SeasonNumber);
+                        ApplyVideoDetails(item, episodes);
+                    }
+
+                    await db.SaveChangesAsync(ct);
+                    if (unknown.Count > 0) await log.InfoAsync($"{name}: {Titles(unknown.Count, kind)} of these {(unknown.Count == 1 ? "is" : "are")} not in {(kind == MediaKind.Movie ? "Radarr" : "Sonarr")}", bytes: unknown.Sum(u => u.Library.SizeBytes));
+                    var stillThere = read.All.Where(e => e.Kind == kind).Select(e => e.Details.ExternalId).ToHashSet();
+                    await LogChangesAsync(log, name, existing.Count == 0, fresh, gone.Where(m => !stillThere.Contains(m.ExternalId)).ToList());
+                    result = result with { Added = result.Added + fresh.Count, Removed = result.Removed + gone.Count(m => !stillThere.Contains(m.ExternalId)) };
+                }
+
+                foreach (var item in await db.MediaItems.AsNoTracking().Where(m => m.ServiceConnectionId == id && m.Kind == kind).Select(m => new { m.Id, m.ExternalId }).ToListAsync(ct))
+                    result.ItemOf.TryAdd((serverId, item.ExternalId.ToString(CultureInfo.InvariantCulture)), item.Id);
+            }
+
+            db.ChangeTracker.Clear();
+        }
+
+        if (servers.All(server => !_problems.ContainsKey(server.Connection.Id))) await ApplyServerDetailsAsync(managers, details, ct);
+        return result;
+    }
+
+    /// <summary>The media server knows best since when something is there: the date of Radarr changes with every upgrade.</summary>
+    private async Task ApplyServerDetailsAsync(HashSet<int> managers, List<(int ItemId, LibraryEntry Entry)> details, CancellationToken ct)
+    {
+        var detailsOf = details.ToLookup(d => d.ItemId, d => d.Entry);
+        foreach (var item in await db.MediaItems.Where(m => managers.Contains(m.ServiceConnectionId)).ToListAsync(ct))
+        {
+            if (!_ownAddedDates.TryGetValue(item.Id, out var ownDate)) continue; // Not read this time.
+            item.AddedAt = detailsOf[item.Id].Min(e => e.AddedAt) ?? ownDate;
+            item.Library = detailsOf[item.Id].Select(e => e.Library).FirstOrDefault();
+        }
+
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+    }
+
+    private static LibraryEntry WithSeasons(LibraryEntry entry, IReadOnlyList<EpisodeFile> episodes) => entry with
+    {
+        SizeBytes = FileSizes(episodes),
+        Path = episodes.Select(e => e.Path).FirstOrDefault() is { } file ? SeriesFolder(file) : null,
+        Seasons = episodes.GroupBy(e => e.SeasonNumber).Select(season => new LibrarySeason(season.Key, FileSizes(season), season.Select(e => e.EpisodeNumber).Distinct().Count(), season.Select(e => e.EpisodeNumber).Distinct().Count())).ToList()
+    };
+
+    /// <summary>A file with two episodes is listed twice, each time with its full size.</summary>
+    private static long FileSizes(IEnumerable<EpisodeFile> episodes) => episodes.DistinctBy(e => e.Path).Sum(e => e.SizeBytes);
+
+    /// <summary>The folder of the file, or the one above it when that is a folder of one season.</summary>
+    private static string SeriesFolder(string file)
+    {
+        var folder = file[..Math.Max(0, file.LastIndexOfAny(['/', '\\']))];
+        var name = MediaNames.LastFolder(folder) ?? "";
+        return name.StartsWith("season", StringComparison.Ordinal) || name.StartsWith("specials", StringComparison.Ordinal) ? folder[..Math.Max(0, folder.LastIndexOfAny(['/', '\\']))] : folder;
+    }
+
+    private async Task<int> SyncPlaysAsync(HashSet<MediaKind> kinds, IActivityLog log, CancellationToken ct)
     {
         var total = 0;
-        foreach (var (source, service) in await services.GetAsync<IWatchHistorySource>(ct))
+        foreach (var source in await services.GetAsync<IWatchHistorySource>(ct))
         {
-            var latest = await db.MediaPlays.Where(p => p.ServiceConnectionId == service.Id).MaxAsync(p => (DateTime?)p.WatchedAt, ct);
-            // Two days of overlap, because a play is only added once it ends and the service may use another time zone.
-            if (await TryAsync(log, () => source.GetPlaysAsync(service, latest?.AddDays(-2), ct), "The watch history from the last sync stays.") is not { } plays) continue;
-
-            var from = latest?.AddDays(-4) ?? DateTime.MinValue;
-            var known = await db.MediaPlays.Where(p => p.ServiceConnectionId == service.Id && p.WatchedAt >= from).Select(p => p.ExternalId).ToHashSetAsync(ct);
-            var fresh = plays.DistinctBy(p => p.ExternalId).Where(p => !known.Contains(p.ExternalId)).ToList();
-            db.MediaPlays.AddRange(fresh.Select(p => new MediaPlay
+            var (name, id) = (source.Connection.Name, source.Connection.Id);
+            // Everything is compared every time, because plays can also be corrected, imported or removed afterwards.
+            var stored = (await db.MediaPlays.AsNoTracking().Where(p => p.ServiceConnectionId == id && kinds.Contains(p.Kind)).ToListAsync(ct)).ToDictionary(p => p.ExternalId);
+            var history = await ReadAsync(source, log, "The watch history from the last sync stays.", async service =>
             {
-                ServiceConnectionId = service.Id,
-                ExternalId = p.ExternalId,
-                Kind = p.Kind,
-                RatingKey = p.RatingKey,
-                Title = p.Title,
-                Year = p.Year,
-                SeasonNumber = p.SeasonNumber,
-                EpisodeNumber = p.EpisodeNumber,
-                EpisodeTitle = p.EpisodeTitle,
-                UserName = p.UserName,
-                AccountName = p.AccountName,
-                WatchedAt = p.WatchedAt,
-                DurationSeconds = p.DurationSeconds,
-                PercentComplete = p.PercentComplete,
-                Completed = p.Completed
-            }));
+                var found = await source.Integration.GetPlaysAsync(service, kinds, ct);
+                var foundById = found.Plays.ToDictionary(p => p.ExternalId);
+                var lost = stored.Values.Count(p => !foundById.TryGetValue(p.ExternalId, out var same) || same.WatchedAt != p.WatchedAt);
+                if (stored.Count >= ManyPlays && lost > stored.Count / 2)
+                    throw new ServiceException(ServiceProblem.BadAnswer, $"{lost.ToString("N0", CultureInfo.InvariantCulture)} of the {Count(stored.Count, "play")} we know are suddenly gone from {name}. If you started over there, disconnect it here and connect it again.");
+                return found;
+            });
+            if (history is null) continue;
+
+            if (history.ServerId is not null) await db.ServiceConnections.Where(c => c.Id == id).ExecuteUpdateAsync(set => set.SetProperty(c => c.ServerId, history.ServerId), ct);
+            int fresh = 0, changed = 0;
+            foreach (var entry in history.Plays)
+            {
+                if (!stored.Remove(entry.ExternalId, out var play))
+                {
+                    play = new MediaPlay { ServiceConnectionId = id, ExternalId = entry.ExternalId, Title = entry.Title, UserName = entry.UserName, Person = entry.UserName };
+                    Copy(entry, play);
+                    db.MediaPlays.Add(play);
+                    fresh++;
+                }
+                else if (ToEntry(play) != entry)
+                {
+                    db.MediaPlays.Attach(play);
+                    Copy(entry, play);
+                    changed++;
+                }
+            }
+
             await db.SaveChangesAsync(ct);
             db.ChangeTracker.Clear();
-            await log.InfoAsync($"{service.Name}: {Count(fresh.Count, "new play")}");
-            total += fresh.Count;
+            foreach (var gone in stored.Values.Select(p => p.Id).Chunk(500)) await db.MediaPlays.Where(p => gone.Contains(p.Id)).ExecuteDeleteAsync(ct);
+
+            await log.InfoAsync($"{name}: {Count(history.Plays.Count, "play")}, {fresh} new{(changed > 0 ? $", {changed} changed" : "")}{(stored.Count > 0 ? $", {stored.Count} removed there" : "")}");
+            total += fresh;
         }
 
         return total;
     }
 
-    private async Task MatchPlaysAsync(MediaMatcher matcher, bool serversComplete, IActivityLog log, CancellationToken ct)
+    private static PlayEntry ToEntry(MediaPlay play) => new(play.ExternalId, play.Kind, play.Title, play.WatchedAt)
     {
-        var groups = await db.MediaPlays.GroupBy(p => new { p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId })
-            .Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+        RatingKey = play.RatingKey,
+        Year = play.Year,
+        SeasonNumber = play.SeasonNumber,
+        EpisodeNumber = play.EpisodeNumber,
+        EpisodeTitle = play.EpisodeTitle,
+        StartedAt = play.StartedAt,
+        GroupId = play.GroupId,
+        UserName = play.UserName,
+        AccountId = play.AccountId,
+        AccountName = play.AccountName,
+        DurationSeconds = play.DurationSeconds,
+        PercentComplete = play.PercentComplete,
+        Completed = play.Completed,
+        IsMarked = play.IsMarked
+    };
+
+    private static void Copy(PlayEntry entry, MediaPlay play)
+    {
+        play.Kind = entry.Kind;
+        play.RatingKey = entry.RatingKey;
+        play.Title = entry.Title;
+        play.Year = entry.Year;
+        play.SeasonNumber = entry.SeasonNumber;
+        play.EpisodeNumber = entry.EpisodeNumber;
+        play.EpisodeTitle = entry.EpisodeTitle;
+        play.StartedAt = entry.StartedAt;
+        play.GroupId = entry.GroupId;
+        play.UserName = entry.UserName;
+        play.AccountId = entry.AccountId;
+        play.AccountName = entry.AccountName;
+        play.WatchedAt = entry.WatchedAt;
+        play.DurationSeconds = entry.DurationSeconds;
+        play.PercentComplete = entry.PercentComplete;
+        play.Completed = entry.Completed;
+        play.IsMarked = entry.IsMarked;
+    }
+
+    private async Task MatchPlaysAsync(HashSet<MediaKind> kinds, ServerResult servers, IActivityLog log, CancellationToken ct)
+    {
+        var matcher = new MediaMatcher(await db.MediaItems.AsNoTracking().Where(m => kinds.Contains(m.Kind)).ToListAsync(ct), servers.Titles);
+        var serverOf = await GetServersAsync(ct);
+        var groups = (await db.MediaPlays.Where(p => kinds.Contains(p.Kind)).Select(p => new { p.Id, p.ServiceConnectionId, p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId }).ToListAsync(ct))
+            .GroupBy(p => new { p.ServiceConnectionId, p.Kind, p.RatingKey, p.Title, p.Year, p.MediaItemId }, p => p.Id);
         var unmatched = 0;
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         foreach (var group in groups)
         {
             var key = group.Key;
+            var server = serverOf.GetValueOrDefault(key.ServiceConnectionId);
+            int? match;
+            if (key.RatingKey is not null && server is not null && servers.ItemOf.TryGetValue((server, key.RatingKey), out var item)) match = item;
             // Without the media server only the title is left to go by, so an earlier match is the better one.
-            var match = key.MediaItemId is not null && !serversComplete ? key.MediaItemId : matcher.FindPlayed(key.Kind, key.RatingKey, key.Title, key.Year);
-            if (match is null) unmatched += group.Count;
-            if (match == key.MediaItemId) continue;
+            else if (key.MediaItemId is not null && (server is null || !servers.Complete.Contains(server))) match = key.MediaItemId;
+            // The title also finds plays from before the media server gave the item a new id.
+            else match = matcher.FindByTitle(key.Kind, key.Title, key.Year)?.Id;
 
-            await db.MediaPlays.Where(p => p.Kind == key.Kind && p.RatingKey == key.RatingKey && p.Title == key.Title && p.Year == key.Year)
-                .ExecuteUpdateAsync(set => set.SetProperty(p => p.MediaItemId, match), ct);
+            if (match is null) unmatched += group.Count();
+            if (match == key.MediaItemId) continue;
+            foreach (var ids in group.Chunk(500)) await db.MediaPlays.Where(p => ids.Contains(p.Id)).ExecuteUpdateAsync(set => set.SetProperty(p => p.MediaItemId, match), ct);
         }
 
-        if (groups.Count > 0) await log.InfoAsync($"{Count(groups.Sum(g => g.Count), "play")} in total, {unmatched} of them of titles that aren't in the library anymore");
+        await transaction.CommitAsync(ct);
+        if (unmatched > 0) await log.InfoAsync($"{Count(unmatched, "play")} of titles that are not in your library");
     }
 
     /// <summary>
-    /// Services show the same person under different names, and names change. Without this, someone could seem to have
-    /// never watched what they requested. Returns the name to use for every account: the one of the latest play.
+    /// A media server keeps its own list of what was watched, next to the more detailed one of a service that watches it.
+    /// Both are read, because the media server also knows what happened before the other service was there, but every play
+    /// has to count once.
     /// </summary>
-    private async Task<Dictionary<string, string>> UnifyNamesAsync(CancellationToken ct)
+    private async Task MarkDuplicatesAsync(HashSet<int> detailedSources, IActivityLog log, CancellationToken ct)
     {
-        var used = await db.MediaPlays.Where(p => p.AccountName != null).GroupBy(p => new { p.AccountName, p.UserName })
-            .Select(g => new { AccountName = g.Key.AccountName!, g.Key.UserName, Last = g.Max(p => p.WatchedAt) }).ToListAsync(ct);
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var account in used.OrderByDescending(u => u.Last))
+        var margin = TimeSpan.FromMinutes(15);
+        var serverOf = await GetServersAsync(ct);
+        var plays = await db.MediaPlays.AsNoTracking().Select(p => new { p.Id, p.ServiceConnectionId, p.Person, p.Kind, p.MediaItemId, p.Title, p.SeasonNumber, p.EpisodeNumber, p.StartedAt, p.WatchedAt, HasAccount = p.AccountId != null, p.IsDuplicate }).ToListAsync(ct);
+        var changes = new List<(long Id, bool IsDuplicate)>();
+        foreach (var server in plays.GroupBy(p => serverOf.GetValueOrDefault(p.ServiceConnectionId) ?? $"service {p.ServiceConnectionId}"))
         {
-            if (names.TryAdd(account.AccountName, account.UserName) || names[account.AccountName] == account.UserName) continue;
-            var name = names[account.AccountName];
-            await db.MediaPlays.Where(p => p.AccountName == account.AccountName && p.UserName == account.UserName).ExecuteUpdateAsync(set => set.SetProperty(p => p.UserName, name), ct);
+            var known = new Dictionary<object, List<(string Person, bool HasAccount, DateTime From, DateTime To)>>();
+            foreach (var source in server.GroupBy(p => p.ServiceConnectionId).OrderByDescending(s => detailedSources.Contains(s.Key)).ThenBy(s => s.Key))
+            {
+                var own = new List<(object Key, string Person, bool HasAccount, DateTime From, DateTime To)>();
+                foreach (var play in source)
+                {
+                    var key = (play.Kind, play.MediaItemId?.ToString(CultureInfo.InvariantCulture) ?? MediaMatcher.Normalize(play.Title), play.SeasonNumber, play.EpisodeNumber);
+                    // Someone the media server lets in without logging in is "Local" in one service, and the owner in the other.
+                    var isDuplicate = known.TryGetValue(key, out var others)
+                        && others.Any(o => (o.Person == play.Person || (!o.HasAccount && !play.HasAccount)) && play.WatchedAt >= o.From - margin && play.WatchedAt <= o.To + margin);
+                    if (isDuplicate != play.IsDuplicate) changes.Add((play.Id, isDuplicate));
+                    if (!isDuplicate) own.Add((key, play.Person, play.HasAccount, play.StartedAt ?? play.WatchedAt, play.WatchedAt));
+                }
+
+                foreach (var (key, person, hasAccount, from, to) in own)
+                {
+                    if (!known.TryGetValue(key, out var times)) known[key] = times = [];
+                    times.Add((person, hasAccount, from, to));
+                }
+            }
         }
 
-        return names;
+        foreach (var group in changes.GroupBy(c => c.IsDuplicate))
+            foreach (var ids in group.Select(c => c.Id).Chunk(500)) await db.MediaPlays.Where(p => ids.Contains(p.Id)).ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDuplicate, group.Key), ct);
+
+        var duplicates = await db.MediaPlays.CountAsync(p => p.IsDuplicate, ct);
+        if (duplicates > 0) await log.InfoAsync($"{Count(duplicates, "play")} known from two services, counted once");
     }
 
-    private async Task SyncRequestsAsync(MediaMatcher matcher, Dictionary<string, string> names, IActivityLog log, CancellationToken ct)
+    /// <summary>The media server behind every service. A service that doesn't say so must be about the only one there is.</summary>
+    private async Task<Dictionary<int, string>> GetServersAsync(CancellationToken ct)
+    {
+        var servers = (await services.GetAsync<IMediaServer>(ct)).Select(s => s.Connection.ServerId).OfType<string>().Distinct().ToList();
+        return (await db.ServiceConnections.AsNoTracking().ToListAsync(ct)).Select(c => (c.Id, Server: c.ServerId ?? (servers.Count == 1 ? servers[0] : null))).Where(c => c.Server is not null).ToDictionary(c => c.Id, c => c.Server!);
+    }
+
+    private async Task SyncRequestsAsync(HashSet<MediaKind> kinds, IActivityLog log, CancellationToken ct)
     {
         var sources = await services.GetAsync<IRequestSource>(ct);
         if (sources.Count == 0) return;
 
-        var requests = new List<RequestEntry>();
-        foreach (var (source, service) in sources)
+        var matcher = new MediaMatcher(await db.MediaItems.AsNoTracking().Where(m => kinds.Contains(m.Kind)).ToListAsync(ct));
+        foreach (var source in sources)
         {
-            // All or nothing: the requests are replaced as a whole.
-            if (await TryAsync(log, () => source.GetRequestsAsync(service, ct), "The requests from the last sync stay.") is not { } found) return;
-            requests.AddRange(found);
-            await log.InfoAsync($"{service.Name}: {Count(found.Count, "request")}");
-        }
+            var (name, id) = (source.Connection.Name, source.Connection.Id);
+            var stored = db.MediaRequests.Where(r => r.ServiceConnectionId == id && db.MediaItems.Any(m => m.Id == r.MediaItemId && kinds.Contains(m.Kind)));
+            var before = await stored.CountAsync(ct);
+            var requests = await ReadAsync(source, log, "The requests from the last sync stay.", async service =>
+                await source.Integration.GetRequestsAsync(service, kinds, ct) is { } found && (found.Count > 0 || before == 0) ? found : throw SuddenlyEmpty(name, Count(before, "request")));
+            if (requests is null) continue;
 
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await db.MediaRequests.ExecuteDeleteAsync(ct);
-        db.MediaRequests.AddRange(requests.OrderBy(r => r.RequestedAt).SelectMany(r => matcher.FindAll(r.Kind, r.TmdbId, r.TvdbId, null)
-            .Select(item => new MediaRequest { MediaItemId = item.Id, UserName = names.GetValueOrDefault(r.AccountName ?? r.UserName, r.UserName), RequestedAt = r.RequestedAt })));
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            await stored.ExecuteDeleteAsync(ct);
+            db.MediaRequests.AddRange(requests.OrderBy(r => r.RequestedAt).SelectMany(r => matcher.FindAll(r.Kind, r.TmdbId, r.TvdbId, null).Select(item => new MediaRequest
+            {
+                ServiceConnectionId = id,
+                MediaItemId = item.Id,
+                UserName = r.UserName,
+                AccountId = r.AccountId,
+                AccountName = r.AccountName,
+                Person = r.UserName,
+                RequestedAt = r.RequestedAt,
+                Seasons = [.. r.Seasons]
+            })));
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            db.ChangeTracker.Clear();
+            await log.InfoAsync($"{name}: {Count(requests.Count, "request")}");
+        }
     }
 
-    private static async Task<T?> TryAsync<T>(IActivityLog log, Func<Task<T>> load, string consequence) where T : class
+    private async Task FinishAsync(CancellationToken ct)
     {
+        var now = time.GetUtcNow().UtcDateTime;
+        foreach (var connection in (await db.ServiceConnections.ToListAsync(ct)).Where(c => services.FindIntegration(c.Type) is ILibrarySource or IMediaServer or IWatchHistorySource or IRequestSource))
+        {
+            connection.SyncProblem = _problems.GetValueOrDefault(connection.Id);
+            if (connection.SyncProblem is null) connection.SyncedAt = now;
+        }
+
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        if (_problems.Count == 0) await db.SetSettingAsync(SyncedAtSetting, Now());
+    }
+
+    /// <summary>Reads from a service. Returns null when that fails, after logging what is wrong and what that means.</summary>
+    private async Task<TResult?> ReadAsync<TSource, TResult>(ConfiguredService<TSource> source, IActivityLog log, string consequence, Func<ServiceEndpoint, Task<TResult>> read) where TSource : IServiceIntegration where TResult : class
+    {
+        var connection = source.Connection;
         try
         {
-            return await load();
+            if (connection.CheckSucceeded == false) throw new ServiceException(ServiceProblem.Unreachable, connection.CheckMessage ?? $"{connection.Name} doesn't work.");
+            return await read(services.ToEndpoint(connection));
         }
         catch (ServiceException ex)
         {
-            await log.ErrorAsync($"{ex.Message} {consequence}");
+            db.ChangeTracker.Clear();
+            var isKnown = _problems.TryGetValue(connection.Id, out var known) && known == ex.Message;
+            _problems[connection.Id] = ex.Message;
+            await log.ErrorAsync(isKnown ? $"{connection.Name}: {consequence}" : $"{ex.Message} {consequence}");
             return null;
         }
     }
+
+    private static ServiceException SuddenlyEmpty(string name, string before) =>
+        new(ServiceProblem.BadAnswer, $"{name} says that it has nothing at all, while there were {before} last time. That is probably a mistake. If it really is empty now, disconnect it here and connect it again.");
+
+    private string Now() => time.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+
+    private static string Titles(int count, MediaKind? kind) => kind switch { MediaKind.Movie => Count(count, "movie"), MediaKind.Series => Count(count, "series", "series"), _ => Count(count, "title") };
 
     private static string Count(int count, string one, string? many = null) => $"{count.ToString("N0", CultureInfo.InvariantCulture)} {(count == 1 ? one : many ?? one + "s")}";
 

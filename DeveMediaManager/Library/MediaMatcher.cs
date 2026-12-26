@@ -1,50 +1,53 @@
+using System.Text.RegularExpressions;
 using DeveMediaManager.Data;
 using DeveMediaManager.Services;
 
 namespace DeveMediaManager.Library;
 
-/// <summary>Finds the library item that a play or a request is about.</summary>
-public sealed class MediaMatcher
+/// <summary>Finds the titles in the library that another service is talking about.</summary>
+/// <param name="otherTitles">What a media server calls the items, which can be something else, such as the title in another country.</param>
+public sealed partial class MediaMatcher(IReadOnlyCollection<MediaItem> items, IEnumerable<(int ItemId, string Title, int? Year)>? otherTitles = null)
 {
-    private readonly ILookup<(MediaKind, string), MediaItem> _byDatabaseId;
-    private readonly ILookup<(MediaKind, string), MediaItem> _byTitle;
-    private readonly Dictionary<string, MediaItem> _byRatingKey = [];
-    private readonly IReadOnlyList<MediaServerEntry> _serverItems;
+    private readonly ILookup<(MediaKind, string), MediaItem> _byDatabaseId =
+        items.SelectMany(item => DatabaseIds(item.TmdbId, item.TvdbId, item.ImdbId).Select(id => (Key: (item.Kind, id), item))).ToLookup(p => p.Key, p => p.item);
 
-    public MediaMatcher(IReadOnlyCollection<MediaItem> items, IReadOnlyList<MediaServerEntry> serverItems)
-    {
-        _serverItems = serverItems;
-        _byDatabaseId = items.SelectMany(item => DatabaseIds(item.TmdbId, item.TvdbId, item.ImdbId).Select(id => (Key: (item.Kind, id), item))).ToLookup(p => p.Key, p => p.item);
-        _byTitle = items.ToLookup(item => (item.Kind, Normalize(item.Title)));
-        foreach (var entry in serverItems)
-        {
-            var match = FindAll(entry.Kind, entry.TmdbId, entry.TvdbId, entry.ImdbId).FirstOrDefault() ?? FindByTitle(entry.Kind, entry.Title, entry.Year);
-            if (match is not null) _byRatingKey.TryAdd(entry.RatingKey, match);
-        }
-    }
+    private readonly ILookup<(MediaKind, string), (int? Year, MediaItem Item)> _byTitle = Titles(items, otherTitles ?? []).Distinct().ToLookup(title => (title.Item.Kind, title.Name), title => (title.Year, title.Item));
+
+    private readonly ILookup<string, MediaItem> _byFile = items.Where(item => item is { Kind: MediaKind.Movie, FileKey: not null }).ToLookup(item => item.FileKey!);
+
+    private readonly ILookup<string, MediaItem> _byFolder = items.Where(item => item.Kind == MediaKind.Series && MediaNames.LastFolder(item.Path) is not null).ToLookup(item => MediaNames.LastFolder(item.Path)!);
 
     /// <summary>Every item with one of these ids. There can be more than one, e.g. with a second Radarr for 4K.</summary>
-    public IEnumerable<MediaItem> FindAll(MediaKind kind, int? tmdbId, int? tvdbId, string? imdbId) =>
-        DatabaseIds(tmdbId, tvdbId, imdbId).SelectMany(id => _byDatabaseId[(kind, id)]).Distinct();
+    public IReadOnlyList<MediaItem> FindAll(MediaKind kind, int? tmdbId, int? tvdbId, string? imdbId) =>
+        DatabaseIds(tmdbId, tvdbId, imdbId).SelectMany(id => _byDatabaseId[(kind, id)]).Distinct().ToList();
 
-    /// <summary>The title is the fallback for plays from before the media server gave the item a new id.</summary>
-    public int? FindPlayed(MediaKind kind, string? ratingKey, string title, int? year) =>
-        (ratingKey is not null && _byRatingKey.TryGetValue(ratingKey, out var item) && item.Kind == kind ? item : FindByTitle(kind, title, year))?.Id;
-
-    /// <summary>The media server knows best since when something is there: Radarr's date changes with every upgrade.</summary>
-    public void ApplyAddedDates()
+    /// <summary>
+    /// The items a title in a media server stands for. The file is the best proof, because it also tells two copies of a
+    /// movie apart. Without one of the ids, the title and the year have to do.
+    /// </summary>
+    public IReadOnlyList<MediaItem> FindAll(MediaKind kind, LibraryEntry entry)
     {
-        foreach (var entry in _serverItems.Where(e => e.AddedAt is not null))
-        {
-            if (_byRatingKey.TryGetValue(entry.RatingKey, out var item)) item.AddedAt = entry.AddedAt;
-        }
+        if (kind == MediaKind.Movie && entry.FileKey is not null && _byFile[entry.FileKey].ToList() is { Count: > 0 } sameFile) return sameFile;
+        if (FindAll(kind, entry.TmdbId, entry.TvdbId, entry.ImdbId) is { Count: > 0 } sameId) return sameId;
+        return FindByTitle(kind, entry.Title, entry.Year) is { } sameTitle ? [sameTitle] : [];
     }
 
-    private MediaItem? FindByTitle(MediaKind kind, string title, int? year)
+    /// <summary>The series that has one of these files in its folder.</summary>
+    public MediaItem? FindByFolder(IEnumerable<EpisodeFile> episodes) =>
+        episodes.SelectMany(episode => episode.Path?.ToLowerInvariant().Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).SkipLast(1) ?? []).Distinct().SelectMany(folder => _byFolder[folder]).FirstOrDefault();
+
+    public MediaItem? FindByTitle(MediaKind kind, string title, int? year)
     {
-        var candidates = _byTitle[(kind, Normalize(title))].Where(item => year is null || item.Year is null || Math.Abs(item.Year.Value - year.Value) <= 1).ToList();
+        var candidates = _byTitle[(kind, Normalize(title))].Where(known => year is null || known.Year is null || Math.Abs(known.Year.Value - year.Value) <= 1).Select(known => known.Item).ToList();
         // Two different titles with the same name: better no match than the wrong one.
         return candidates.Select(c => (c.TmdbId, c.TvdbId)).Distinct().Count() == 1 ? candidates[0] : null;
+    }
+
+    private static IEnumerable<(string Name, int? Year, MediaItem Item)> Titles(IReadOnlyCollection<MediaItem> items, IEnumerable<(int ItemId, string Title, int? Year)> otherTitles)
+    {
+        var byId = items.ToDictionary(item => item.Id);
+        return items.Select(item => (Normalize(item.Title), item.Year, item))
+            .Concat(otherTitles.Where(other => byId.ContainsKey(other.ItemId)).Select(other => (Normalize(other.Title), other.Year, byId[other.ItemId])));
     }
 
     private static IEnumerable<string> DatabaseIds(int? tmdbId, int? tvdbId, string? imdbId)
@@ -54,5 +57,25 @@ public sealed class MediaMatcher
         if (imdbId is not null) yield return imdbId;
     }
 
-    private static string Normalize(string title) => string.Concat(title.ToLowerInvariant().Replace("&", "and").Where(char.IsLetterOrDigit));
+    /// <summary>Makes titles equal that are only written in another way, such as "The Example (2011)" and "Example", or "Part II" and "Part Two".</summary>
+    internal static string Normalize(string title)
+    {
+        var words = Words().Matches(YearAtTheEnd().Replace(title.Replace("&", " and ").Replace("'", "").Replace("’", ""), "").ToLowerInvariant()).Select(word => Numbers.GetValueOrDefault(word.Value, word.Value)).ToList();
+        if (words.Count > 1 && words[0] is "the" or "a" or "an") words.RemoveAt(0);
+        var text = string.Concat(words);
+        return text.Length > 0 ? text : title; // Some titles have no letters or digits at all.
+    }
+
+    /// <summary>Without 1 and 10, because "I", "X" and "one" are too often something else.</summary>
+    private static readonly Dictionary<string, string> Numbers = new()
+    {
+        ["ii"] = "2", ["iii"] = "3", ["iv"] = "4", ["vi"] = "6", ["vii"] = "7", ["viii"] = "8", ["ix"] = "9",
+        ["two"] = "2", ["three"] = "3", ["four"] = "4", ["five"] = "5", ["six"] = "6", ["seven"] = "7", ["eight"] = "8", ["nine"] = "9"
+    };
+
+    [GeneratedRegex(@"[\p{L}\p{N}]+")]
+    private static partial Regex Words();
+
+    [GeneratedRegex(@"\s*\((19|20)\d\d\)\s*$")]
+    private static partial Regex YearAtTheEnd();
 }

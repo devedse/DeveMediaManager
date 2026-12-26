@@ -1,0 +1,183 @@
+[
+ {
+  "id": 1,
+  "title": "The Winter Parade",
+  "sortTitle": "winter parade",
+  "year": 1962,
+  "tvdbId": 71471,
+  "tmdbId": 1930,
+  "imdbId": "tt0055662",
+  "path": "/tv/The Winter Parade (1962)",
+  "status": "ended",
+  "added": "2026-12-26T02:18:43Z",
+  "monitored": true,
+  "genres": [
+   "Comedy",
+   "Family"
+  ],
+  "tags": [
+   1
+  ],
+  "runtime": 25,
+  "certification": "TV-G",
+  "network": "Channel Nine",
+  "ratings": {
+   "votes": 12729,
+   "value": 7.3
+  },
+  "statistics": {
+   "seasonCount": 9,
+   "episodeFileCount": 6,
+   "episodeCount": 274,
+   "totalEpisodeCount": 286,
+   "sizeOnDisk": 106774015,
+   "releaseGroups": [],
+   "percentOfEpisodes": 2.18978102189781
+  },
+  "images": [
+   {
+    "coverType": "banner",
+    "url": "/MediaCover/1/banner.jpg?lastWrite=639338483255782864"
+   },
+   {
+    "coverType": "poster",
+    "url": "/MediaCover/1/poster.jpg?lastWrite=639338483259615090"
+   },
+   {
+    "coverType": "fanart",
+    "url": "/MediaCover/1/fanart.jpg?lastWrite=639338483263239820"
+   }
+  ],
+  "seasons": [
+   {
+    "seasonNumber": 0,
+    "monitored": false,
+    "statistics": {
+     "episodeFileCount": 0,
+     "episodeCount": 0,
+     "totalEpisodeCount": 12,
+     "sizeOnDisk": 0,
+     "releaseGroups": [],
+     "percentOfEpisodes": 0
+    }
+   },
+   {
+    "seasonNumber": 1,
+    "monitored": true,
+    "statistics": {
+     "previousAiring": "1963-05-29T23:30:00Z",
+     "episodeFileCount": 4,
+     "episodeCount": 36,
+     "totalEpisodeCount": 36,
+     "sizeOnDisk": 82396875,
+     "releaseGroups": [],
+     "percentOfEpisodes": 11.11111111111111
+    }
+   },
+   {
+    "seasonNumber": 2,
+    "monitored": true,
+    "statistics": {
+     "previousAiring": "1964-06-10T23:30:00Z",
+     "episodeFileCount": 2,
+     "episodeCount": 36,
+     "totalEpisodeCount": 36,
+     "sizeOnDisk": 24377140,
+     "releaseGroups": [],
+     "percentOfEpisodes": 5.555555555555555
+    }
+   }
+  ]
+ },
+ {
+  "id": 2,
+  "title": "The Glass Garden",
+  "sortTitle": "glass garden",
+  "year": 1962,
+  "tvdbId": 70695,
+  "tmdbId": 2144,
+  "imdbId": "tt0055686",
+  "path": "/tv/The Glass Garden (1962)",
+  "status": "ended",
+  "added": "2026-12-26T02:18:50Z",
+  "monitored": true,
+  "genres": [
+   "Comedy"
+  ],
+  "tags": [],
+  "runtime": 25,
+  "certification": "TV-PG",
+  "network": "Channel Nine",
+  "ratings": {
+   "votes": 3629,
+   "value": 7.2
+  },
+  "statistics": {
+   "seasonCount": 6,
+   "episodeFileCount": 2,
+   "episodeCount": 156,
+   "totalEpisodeCount": 196,
+   "sizeOnDisk": 54931250,
+   "releaseGroups": [],
+   "percentOfEpisodes": 1.2820512820512822
+  },
+  "images": [
+   {
+    "coverType": "banner",
+    "url": "/MediaCover/2/banner.jpg?lastWrite=639338483323030196"
+   },
+   {
+    "coverType": "poster",
+    "url": "/MediaCover/2/poster.jpg?lastWrite=639338483327596918"
+   },
+   {
+    "coverType": "fanart",
+    "url": "/MediaCover/2/fanart.jpg?lastWrite=639338483332282761"
+   },
+   {
+    "coverType": "clearlogo",
+    "url": "/MediaCover/2/clearlogo.png?lastWrite=639338483336325733"
+   }
+  ],
+  "seasons": [
+   {
+    "seasonNumber": 0,
+    "monitored": false,
+    "statistics": {
+     "episodeFileCount": 0,
+     "episodeCount": 0,
+     "totalEpisodeCount": 40,
+     "sizeOnDisk": 0,
+     "releaseGroups": [],
+     "percentOfEpisodes": 0
+    }
+   },
+   {
+    "seasonNumber": 1,
+    "monitored": true,
+    "statistics": {
+     "previousAiring": "1963-04-30T00:30:00Z",
+     "episodeFileCount": 1,
+     "episodeCount": 30,
+     "totalEpisodeCount": 30,
+     "sizeOnDisk": 27465625,
+     "releaseGroups": [],
+     "percentOfEpisodes": 3.3333333333333335
+    }
+   },
+   {
+    "seasonNumber": 2,
+    "monitored": true,
+    "statistics": {
+     "previousAiring": "1964-04-28T00:30:00Z",
+     "episodeFileCount": 1,
+     "episodeCount": 28,
+     "totalEpisodeCount": 28,
+     "sizeOnDisk": 27465625,
+     "releaseGroups": [],
+     "percentOfEpisodes": 3.5714285714285716
+    }
+   }
+  ]
+ }
+]

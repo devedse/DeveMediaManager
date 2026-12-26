@@ -1,10 +1,20 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using DeveMediaManager.Data;
+using DeveMediaManager.Downloads;
 using DeveMediaManager.FakeServices;
 using DeveMediaManager.Services;
-using DeveMediaManager.Services.Integrations;
+using DeveMediaManager.Services.Import;
+using DeveMediaManager.Services.PlexAccount;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace DeveMediaManager.Tests;
 
@@ -21,41 +31,98 @@ public class ServiceTests
 
         foreach (var type in definitions)
         {
-            var saved = await (await app.ConnectAsync(client, type)).Content.ReadFromJsonAsync<ServiceEndpoints.ConnectionDto>();
-            Assert.IsTrue(saved!.CheckSucceeded, $"{type}: {saved.CheckMessage}");
+            var saved = await ReadAsync(await app.ConnectAsync(client, type));
+            Assert.IsTrue(saved.CheckSucceeded, $"{type}: {saved.CheckMessage}");
         }
 
-        var names = (await client.GetFromJsonAsync<JsonElement>("/api/services")).GetProperty("connections")[0].EnumerateObject().Select(p => p.Name).ToList();
+        var answer = await client.GetStringAsync("/api/services");
+        Assert.IsFalse(answer.Contains(FakeServiceEndpoints.Secret + "\"") && answer.Contains("apiKey\":"), answer);
+        var names = JsonDocument.Parse(answer).RootElement.GetProperty("connections")[0].EnumerateObject().Select(p => p.Name).ToList();
         Assert.IsFalse(names.Any(n => n is "apiKey" or "password" || n.StartsWith("encrypted")), string.Join(", ", names));
         var stored = await app.QueryAsync(db => db.ServiceConnections.ToListAsync());
         Assert.IsFalse(stored.Any(c => c.EncryptedApiKey == FakeServiceEndpoints.Secret || c.EncryptedPassword == FakeServiceEndpoints.Secret));
     }
 
     [TestMethod]
-    [DataRow("sonarr", "/sonarr", "wrong", "did not accept")]
+    public async Task There_can_be_more_than_one_of_everything()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await ReadAsync(await app.ConnectAsync(client, "radarr"));
+
+        var twice = await app.ConnectAsync(client, "radarr");
+        Assert.AreEqual(HttpStatusCode.BadRequest, twice.StatusCode);
+        StringAssert.Contains(await twice.Content.ReadAsStringAsync(), "already connected as Radarr");
+
+        var second = await ReadAsync(await client.PostAsJsonAsync("/api/services", new { type = "radarr", url = "http://127.0.0.1:1", apiKey = "demo" }));
+        Assert.AreEqual("Radarr 2", second.Name, "names have to tell them apart");
+        Assert.IsFalse(second.CheckSucceeded, "it is saved, although it doesn't answer");
+        var renamed = await client.PutAsJsonAsync($"/api/services/{second.Id}", new { type = "radarr", name = "radarr", url = second.Url });
+        Assert.AreEqual(HttpStatusCode.BadRequest, renamed.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow("sonarr", "/sonarr", "wrong", "did not accept the key")]
     [DataRow("sonarr", "/radarr", "demo", "This is the address of Radarr")]
     [DataRow("sonarr", "", "demo", "it isn't")]
-    [DataRow("tautulli", "/tautulli", "wrong", "Invalid apikey")]
-    [DataRow("qbittorrent", "/qbittorrent", "wrong", "did not accept")]
-    [DataRow("nzbget", "/nzbget", "wrong", "did not accept")]
+    [DataRow("plex", "/plex", "wrong", "did not accept the key")]
+    [DataRow("plex", "/sonarr", "demo", "it isn't")]
+    [DataRow("tautulli", "/tautulli", "wrong", "did not accept the key")]
+    [DataRow("seerr", "/seerr", "wrong", "did not accept the key")]
+    [DataRow("qbittorrent", "/qbittorrent", "wrong", "did not accept the username")]
+    [DataRow("nzbget", "/nzbget", "wrong", "did not accept the username")]
     [DataRow("sonarr", "/sonarr", "", "Enter the API key")]
+    [DataRow("plex", "/plex", "", "Sign in with Plex")]
     public async Task A_failed_test_says_what_is_wrong(string type, string path, string secret, string expected)
     {
         await using var app = await TestApp.StartAsync();
         var client = await app.LoginAsync();
-        var response = await client.PostAsJsonAsync("/api/services/test", new { type, url = app.FakeUrl + path, apiKey = secret, username = secret, password = secret });
-        var result = await response.Content.ReadFromJsonAsync<ServiceEndpoints.TestResult>();
-        Assert.IsFalse(result!.Succeeded);
+        var isLogin = type is "qbittorrent" or "nzbget";
+        var result = await TestAsync(client, new { type, url = app.FakeUrl + path, apiKey = isLogin ? null : secret, username = secret, password = secret });
+        Assert.IsFalse(result.Succeeded);
         StringAssert.Contains(result.Message, expected);
     }
 
     [TestMethod]
-    public async Task An_address_where_nothing_listens_is_recognized()
+    [DataRow("", "Enter the address")]
+    [DataRow("ftp://somewhere", "not an address")]
+    [DataRow("http://user:secret@127.0.0.1:1", "without a username")]
+    [DataRow("http://127.0.0.1:1/?key=5", "without anything after")]
+    [DataRow("127.0.0.1:1", "nothing is listening")]
+    [DataRow("http://this-does-not-exist.invalid", "can't be reached")]
+    public async Task Odd_addresses_are_explained(string url, string expected)
     {
         await using var app = await TestApp.StartAsync();
+        StringAssert.Contains((await TestAsync(await app.LoginAsync(), new { type = "sonarr", url, apiKey = "demo" })).Message, expected);
+    }
+
+    [TestMethod]
+    public async Task A_missing_base_path_is_suggested()
+    {
+        await using var app = await TestApp.StartAsync();
+        app.Fakes.Faults["sonarr"] = FakeFault.Moved;
+        var result = await TestAsync(await app.LoginAsync(), new { type = "sonarr", url = $"{app.FakeUrl}/sonarr", apiKey = "demo" });
+        Assert.AreEqual((ServiceProblem.Moved, $"{app.FakeUrl}/new/sonarr"), (result.Problem, result.SuggestedUrl));
+    }
+
+    [TestMethod]
+    public async Task A_self_signed_certificate_can_be_accepted()
+    {
+        using var key = RSA.Create(2048);
+        using var created = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        using var certificate = X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pfx), null);
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+        await using var secure = builder.Build();
+        secure.MapGet("/api/v3/system/status", () => new { appName = "Radarr", version = "6.0" });
+        await secure.StartAsync();
+
+        await using var app = await TestApp.StartAsync();
         var client = await app.LoginAsync();
-        var response = await client.PostAsJsonAsync("/api/services/test", new { type = "sonarr", url = "http://127.0.0.1:1", apiKey = "demo" });
-        StringAssert.Contains((await response.Content.ReadFromJsonAsync<ServiceEndpoints.TestResult>())!.Message, "nothing is listening");
+        var url = secure.Urls.Single();
+        Assert.AreEqual(ServiceProblem.UntrustedCertificate, (await TestAsync(client, new { type = "radarr", url, apiKey = "demo" })).Problem);
+        Assert.IsTrue((await TestAsync(client, new { type = "radarr", url, apiKey = "demo", acceptAnyCertificate = true })).Succeeded);
     }
 
     [TestMethod]
@@ -63,30 +130,166 @@ public class ServiceTests
     {
         await using var app = await TestApp.StartAsync();
         var client = await app.LoginAsync();
-        var saved = await (await app.ConnectAsync(client, "radarr")).Content.ReadFromJsonAsync<ServiceEndpoints.ConnectionDto>();
+        var saved = await ReadAsync(await app.ConnectAsync(client, "radarr"));
 
-        var response = await client.PutAsJsonAsync($"/api/services/{saved!.Id}", new { type = "radarr", name = "Movies in 4K", url = saved.Url });
-        var changed = await response.Content.ReadFromJsonAsync<ServiceEndpoints.ConnectionDto>();
+        var changed = await ReadAsync(await client.PutAsJsonAsync($"/api/services/{saved.Id}", new { type = "radarr", name = "Movies in 4K", url = saved.Url }));
 
-        Assert.AreEqual("Movies in 4K", changed!.Name);
+        Assert.AreEqual("Movies in 4K", changed.Name);
         Assert.IsTrue(changed.CheckSucceeded, changed.CheckMessage);
     }
 
     [TestMethod]
-    public void Tautulli_rows_with_empty_values_are_understood()
+    public async Task A_service_that_goes_down_is_noticed_and_so_is_its_return()
     {
-        PlayEntry? Parse(string json) => TautulliIntegration.Parse(JsonDocument.Parse(json).RootElement);
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync("radarr");
+        await CheckAsync(app);
+        app.Fakes.Faults["radarr"] = FakeFault.Down;
 
-        var movie = Parse("""{"row_id":7,"media_type":"movie","rating_key":123,"title":"Quiet Harbor","year":1999,"friendly_name":"Alex","user":"alex_plex","stopped":1750000000,"play_duration":60,"percent_complete":40,"watched_status":0.5,"grandparent_rating_key":"","media_index":""}""");
-        Assert.AreEqual((7L, MediaKind.Movie, "123", "Quiet Harbor", 1999, "Alex", "alex_plex", false),
-            (movie!.ExternalId, movie.Kind, movie.RatingKey, movie.Title, movie.Year, movie.UserName, movie.AccountName, movie.Completed));
-        Assert.IsNull(movie.SeasonNumber);
+        await CheckAsync(app);
+        CollectionAssert.DoesNotContain(await app.ActivityTitlesAsync(), "radarr stopped working", "a restart is not worth a line in the log");
+        await CheckAsync(app);
+        await CheckAsync(app);
+        Assert.AreEqual(1, (await app.ActivityTitlesAsync()).Count(t => t == "radarr stopped working"));
+        Assert.IsNotNull(await app.QueryAsync(db => db.ServiceConnections.Select(c => c.DownSince).SingleAsync()));
 
-        var episode = Parse("""{"row_id":8,"media_type":"episode","rating_key":9,"grandparent_rating_key":5,"grandparent_title":"Paper Tide","title":"Pilot","year":2020,"parent_media_index":"2","media_index":3,"friendly_name":"Kim","stopped":1750000000,"percent_complete":97,"watched_status":1}""");
-        Assert.AreEqual(("5", "Paper Tide", 2, 3, "Pilot", true), (episode!.RatingKey, episode.Title, episode.SeasonNumber, episode.EpisodeNumber, episode.EpisodeTitle, episode.Completed));
-        Assert.IsNull(episode.Year, "the year of an episode is not the year of its series");
+        app.Fakes.Faults.Clear();
+        await CheckAsync(app);
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "radarr works again");
+        await TestApp.WaitUntilAsync(() => app.QueryAsync(db => db.MediaItems.AnyAsync()), "a sync when a service is back");
+    }
 
-        Assert.IsNull(Parse("""{"row_id":null,"media_type":"movie","title":"Playing right now","stopped":1750000000}"""));
-        Assert.IsNull(Parse("""{"row_id":9,"media_type":"track","title":"Music","stopped":1750000000}"""));
+    /// <summary>qBittorrent blocks an address after five failed logins.</summary>
+    [TestMethod]
+    public async Task A_refused_password_is_not_tried_again_by_itself()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        var refused = app.Services.GetRequiredService<RefusedLogins>();
+        var saved = await ReadAsync(await client.PostAsJsonAsync("/api/services", new { type = "qbittorrent", url = $"{app.FakeUrl}/qbittorrent", username = "demo", password = "wrong" }));
+        Assert.IsFalse(saved.CheckSucceeded);
+        var endpoint = new ServiceEndpoint(0, "qbittorrent", "", saved.Url, null, "demo", "wrong");
+        Assert.IsNotNull(refused.Find(endpoint));
+
+        // Would the app try the login, it would hear something else now.
+        app.Fakes.Faults["qbittorrent"] = FakeFault.Down;
+        await CheckAsync(app);
+        StringAssert.Contains(await app.QueryAsync(db => db.ServiceConnections.Select(c => c.CheckMessage).SingleAsync()), "did not accept the username");
+        StringAssert.Contains((await client.GetFromJsonAsync<DownloadEndpoints.DownloadsDto>("/api/downloads", TestApp.Json))!.Clients.Single().Problem, "did not accept the username");
+
+        // The user may try again.
+        StringAssert.Contains((await TestAsync(client, new { type = "qbittorrent", url = saved.Url, username = "demo", password = "wrong" })).Message, "isn't available right now");
+        app.Fakes.Faults.Clear();
+        Assert.IsTrue((await ReadAsync(await client.PutAsJsonAsync($"/api/services/{saved.Id}", new { type = "qbittorrent", url = saved.Url, username = "demo", password = "demo" }))).CheckSucceeded);
+    }
+
+    [TestMethod]
+    public async Task Downloads_come_from_all_clients()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync("qbittorrent", "nzbget");
+
+        var text = await client.GetStringAsync("/api/downloads");
+        Assert.IsFalse(text.Contains("personal-key"), "the address of a tracker has the personal key of the user in it");
+        var all = JsonSerializer.Deserialize<DownloadEndpoints.DownloadsDto>(text, TestApp.Json)!;
+        Assert.AreEqual(app.Fakes.Torrents.Count + app.Fakes.Usenet.Count + 1, all.Downloads.Count);
+        CollectionAssert.AreEquivalent(app.Fakes.Torrents.Select(t => t.Tracker).Distinct().ToList(), all.Downloads.Select(d => d.Source).OfType<string>().Distinct().ToList());
+
+        app.Fakes.Faults["nzbget"] = FakeFault.Down;
+        var some = (await client.GetFromJsonAsync<DownloadEndpoints.DownloadsDto>("/api/downloads", TestApp.Json))!;
+        Assert.AreEqual(app.Fakes.Torrents.Count, some.Downloads.Count);
+        CollectionAssert.AreEqual(new[] { false, true }, some.Clients.Select(c => c.Problem is not null).ToList());
+    }
+
+    [TestMethod]
+    public async Task Plex_is_connected_by_signing_in()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        var signIn = (await (await client.PostAsync("/api/plex/sign-in", null)).Content.ReadFromJsonAsync<PlexEndpoints.SignInDto>())!;
+        StringAssert.StartsWith(signIn.Url, $"{app.FakeUrl}/plextv/auth#?clientID=");
+        Assert.IsFalse(await IsSignedInAsync());
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync($"/api/plex/sign-in/{signIn.Id}/servers")).StatusCode);
+
+        using var plex = new HttpClient();
+        await plex.PostAsync($"{app.FakeUrl}/plextv/approve?code={signIn.Url.Split("&code=")[1].Split('&')[0]}", null);
+        Assert.IsTrue(await IsSignedInAsync());
+
+        var servers = (await client.GetFromJsonAsync<List<PlexServer>>($"/api/plex/sign-in/{signIn.Id}/servers", TestApp.Json))!;
+        var server = servers.Single();
+        Assert.AreEqual("Demo", server.Name, "only servers of this account");
+        Assert.AreEqual($"{app.FakeUrl}/plex", server.Addresses.Single().Url, "only addresses that answer");
+
+        var saved = await ReadAsync(await client.PostAsJsonAsync("/api/services", new { type = "plex", url = server.Addresses[0].Url, plexSignIn = signIn.Id, serverId = server.Id }));
+        Assert.IsTrue(saved.CheckSucceeded, saved.CheckMessage);
+        Assert.IsTrue(saved.FollowsServer);
+
+        // The server gets another address, and the app finds it again.
+        await app.QueryAsync(db => db.ServiceConnections.ExecuteUpdateAsync(set => set.SetProperty(c => c.Url, "http://127.0.0.1:1")));
+        await CheckAsync(app);
+        Assert.AreEqual(server.Addresses[0].Url, await app.QueryAsync(db => db.ServiceConnections.Select(c => c.Url).SingleAsync()));
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "New address for Plex");
+
+        async Task<bool> IsSignedInAsync() => (await client.GetFromJsonAsync<PlexEndpoints.SignInStatusDto>($"/api/plex/sign-in/{signIn.Id}"))!.SignedIn;
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Settings_come_over_from_Maintainerr(bool byAddress)
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await ReadAsync(await app.ConnectAsync(client, "tautulli"));
+
+        var response = byAddress
+            ? await client.PostAsJsonAsync("/api/import/maintainerr/address", new { url = $"{app.FakeUrl}/maintainerr/" })
+            : await client.PostAsync("/api/import/maintainerr/file", new ByteArrayContent(FakeMaintainerr.CreateBackup(app.FakeUrl, FakeServiceEndpoints.Secret)));
+        response.EnsureSuccessStatusCode();
+        var found = (await response.Content.ReadFromJsonAsync<ImportEndpoints.FoundDto>())!;
+        CollectionAssert.AreEqual(new[] { "seerr", "radarr", "radarr", "sonarr", "tautulli", "qbittorrent" }, found.Services.Select(s => s.Type).ToList());
+        Assert.AreEqual("Tautulli", found.Services.Single(s => s.Type == "tautulli").ConnectedAs);
+        Assert.IsFalse((await response.Content.ReadAsStringAsync()).Contains($"\"{FakeServiceEndpoints.Secret}\""), "the keys stay on the server");
+
+        var results = (await (await client.PostAsJsonAsync($"/api/import/maintainerr/{found.Id}", new { services = new[] { 0, 1, 2, 3, 5 } })).Content.ReadFromJsonAsync<List<ImportEndpoints.ImportedDto>>())!;
+        CollectionAssert.AreEqual(new[] { true, true, false, true, true }, results.Select(r => r.Succeeded).ToList());
+        CollectionAssert.AreEquivalent(new[] { "Tautulli", "Seerr", "Radarr", "Radarr 4K", "Sonarr", "qBittorrent" }, await app.QueryAsync(db => db.ServiceConnections.Select(c => c.Name).ToListAsync()));
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/import/maintainerr/{found.Id}", new { services = new[] { 0 } })).StatusCode, "once");
+        await TestApp.WaitUntilAsync(() => app.QueryAsync(db => db.Activities.AnyAsync(a => a.Reason == "Services were imported from Maintainerr" && a.Status == ActivityStatus.Warning)), "one sync, with a warning about the Radarr that doesn't answer");
+    }
+
+    [TestMethod]
+    public async Task Another_file_is_not_an_import()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        var database = await File.ReadAllBytesAsync(typeof(ServiceTests).Assembly.Location);
+        StringAssert.Contains(await SendAsync(database), "isn't a database");
+        "SQLite format 3\0"u8.CopyTo(database);
+        StringAssert.Contains(await SendAsync(database), "database");
+
+        async Task<string> SendAsync(byte[] file)
+        {
+            var response = await client.PostAsync("/api/import/maintainerr/file", new ByteArrayContent(file));
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+            return await response.Content.ReadAsStringAsync();
+        }
+    }
+
+    /// <summary>Checks all services, a few minutes after the last time.</summary>
+    private static Task CheckAsync(TestApp app)
+    {
+        app.Clock.Advance(TimeSpan.FromMinutes(2));
+        return app.Services.GetRequiredService<ServiceMonitor>().CheckAsync(CancellationToken.None);
+    }
+
+    private static async Task<ServiceEndpoints.TestDto> TestAsync(HttpClient client, object input) =>
+        (await (await client.PostAsJsonAsync("/api/services/test", input)).Content.ReadFromJsonAsync<ServiceEndpoints.TestDto>(TestApp.Json))!;
+
+    private static async Task<ServiceEndpoints.ConnectionDto> ReadAsync(HttpResponseMessage response)
+    {
+        Assert.IsTrue(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<ServiceEndpoints.ConnectionDto>(TestApp.Json))!;
     }
 }

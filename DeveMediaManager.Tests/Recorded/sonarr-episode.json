@@ -1,0 +1,92 @@
+[
+ {
+  "id": 13,
+  "seriesId": 1,
+  "seasonNumber": 1,
+  "episodeNumber": 1,
+  "title": "A Lantern",
+  "hasFile": true,
+  "episodeFileId": 1,
+  "monitored": true
+ },
+ {
+  "id": 14,
+  "seriesId": 1,
+  "seasonNumber": 1,
+  "episodeNumber": 2,
+  "title": "Two Lanterns",
+  "hasFile": true,
+  "episodeFileId": 5,
+  "monitored": true
+ },
+ {
+  "id": 15,
+  "seriesId": 1,
+  "seasonNumber": 1,
+  "episodeNumber": 3,
+  "title": "Three Lanterns",
+  "hasFile": true,
+  "episodeFileId": 7,
+  "monitored": true
+ },
+ {
+  "id": 16,
+  "seriesId": 1,
+  "seasonNumber": 1,
+  "episodeNumber": 4,
+  "title": "Four Lanterns",
+  "hasFile": true,
+  "episodeFileId": 7,
+  "monitored": true
+ },
+ {
+  "id": 49,
+  "seriesId": 1,
+  "seasonNumber": 2,
+  "episodeNumber": 1,
+  "title": "A Kite",
+  "hasFile": true,
+  "episodeFileId": 4,
+  "monitored": true
+ },
+ {
+  "id": 50,
+  "seriesId": 1,
+  "seasonNumber": 2,
+  "episodeNumber": 2,
+  "title": "Two Kites",
+  "hasFile": true,
+  "episodeFileId": 6,
+  "monitored": true
+ },
+ {
+  "id": 1,
+  "seriesId": 1,
+  "seasonNumber": 0,
+  "episodeNumber": 1,
+  "title": "Unaired Pilot",
+  "hasFile": false,
+  "episodeFileId": 0,
+  "monitored": false
+ },
+ {
+  "id": 2,
+  "seriesId": 1,
+  "seasonNumber": 0,
+  "episodeNumber": 2,
+  "title": "The Return of the Winter Parade",
+  "hasFile": false,
+  "episodeFileId": 0,
+  "monitored": false
+ },
+ {
+  "id": 3,
+  "seriesId": 1,
+  "seasonNumber": 0,
+  "episodeNumber": 3,
+  "title": "The Legend Of The Winter Parade",
+  "hasFile": false,
+  "episodeFileId": 0,
+  "monitored": false
+ }
+]

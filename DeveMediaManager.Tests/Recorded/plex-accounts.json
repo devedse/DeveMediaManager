@@ -1,0 +1,19 @@
+{
+ "MediaContainer": {
+  "size": 2,
+  "Account": [
+   {
+    "id": 1,
+    "key": "/accounts/1",
+    "name": "Administrator",
+    "defaultAudioLanguage": "en"
+   },
+   {
+    "id": 555001,
+    "key": "/accounts/555001",
+    "name": "lab_friend",
+    "defaultAudioLanguage": "en"
+   }
+  ]
+ }
+}

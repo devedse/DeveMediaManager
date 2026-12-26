@@ -15,7 +15,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226015040_AccountNames";
+    public override string LastMigrationId => "20261226024214_CompleteLibrary";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -149,6 +149,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("Enabled")
                     .HasColumnType("INTEGER");
 
+                b.Property<int>("MinimumPercent")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(10);
+
                 b.HasKey("Key");
 
                 b.ToTable("FeatureSettings");
@@ -163,14 +168,27 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("AddedAt")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Certification")
+                    .HasColumnType("TEXT");
+
                 b.Property<int>("EpisodeCount")
                     .HasColumnType("INTEGER");
 
                 b.Property<int>("EpisodeFileCount")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("EpisodesVersion")
+                    .HasColumnType("TEXT");
+
                 b.Property<int>("ExternalId")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("FileKey")
+                    .HasColumnType("TEXT");
+
+                b.PrimitiveCollection<string>("Genres")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("ImdbId")
                     .HasColumnType("TEXT");
@@ -179,11 +197,33 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT");
 
+                b.PrimitiveCollection<string>("Languages")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Library")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool?>("Monitored")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Path")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PosterVersion")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Quality")
                     .HasColumnType("TEXT");
+
+                b.Property<double?>("Rating")
+                    .HasColumnType("REAL");
+
+                b.Property<int?>("Resolution")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("RuntimeMinutes")
+                    .HasColumnType("INTEGER");
 
                 b.Property<int>("ServiceConnectionId")
                     .HasColumnType("INTEGER");
@@ -198,6 +238,13 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Status")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Studio")
+                    .HasColumnType("TEXT");
+
+                b.PrimitiveCollection<string>("Tags")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Title")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -207,6 +254,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int?>("TvdbId")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("VideoCodec")
+                    .HasColumnType("TEXT");
 
                 b.Property<int?>("Year")
                     .HasColumnType("INTEGER");
@@ -223,6 +273,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
             {
                 b.Property<long>("Id")
                     .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("AccountId")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("AccountName")
@@ -243,6 +296,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("ExternalId")
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("GroupId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IsDuplicate")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IsMarked")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Kind")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -253,6 +315,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("PercentComplete")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("Person")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("RatingKey")
                     .HasColumnType("TEXT");
 
@@ -261,6 +327,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("ServiceConnectionId")
                     .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("StartedAt")
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Title")
                     .IsRequired()
@@ -288,17 +357,56 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("MediaPlays");
             });
 
+        modelBuilder.Entity("DeveMediaManager.Data.MediaPoster", b =>
+            {
+                b.Property<int>("MediaItemId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte[]>("Bytes")
+                    .IsRequired()
+                    .HasColumnType("BLOB");
+
+                b.Property<string>("ContentType")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Version")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("MediaItemId");
+
+                b.ToTable("MediaPosters");
+            });
+
         modelBuilder.Entity("DeveMediaManager.Data.MediaRequest", b =>
             {
                 b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("AccountId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("AccountName")
+                    .HasColumnType("TEXT");
+
                 b.Property<int>("MediaItemId")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("Person")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("RequestedAt")
                     .HasColumnType("TEXT");
+
+                b.PrimitiveCollection<string>("Seasons")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ServiceConnectionId")
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("UserName")
                     .IsRequired()
@@ -307,6 +415,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("MediaItemId");
+
+                b.HasIndex("ServiceConnectionId");
 
                 b.ToTable("MediaRequests");
             });
@@ -322,6 +432,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("EpisodeFileCount")
                     .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("EpisodesOnDisk")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
 
                 b.Property<int>("MediaItemId")
                     .HasColumnType("INTEGER");
@@ -345,6 +459,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("AcceptAnyCertificate")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("CheckMessage")
                     .HasColumnType("TEXT");
 
@@ -354,14 +471,32 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("CheckedAt")
                     .HasColumnType("TEXT");
 
+                b.Property<DateTime?>("DownSince")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("EncryptedApiKey")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("EncryptedPassword")
                     .HasColumnType("TEXT");
 
+                b.Property<bool>("FollowsServer")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("HasOwnSignIn")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Name")
                     .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ServerId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SyncProblem")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("SyncedAt")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Type")
@@ -431,11 +566,26 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("DeveMediaManager.Data.MediaPoster", b =>
+            {
+                b.HasOne("DeveMediaManager.Data.MediaItem", null)
+                    .WithOne()
+                    .HasForeignKey("DeveMediaManager.Data.MediaPoster", "MediaItemId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("DeveMediaManager.Data.MediaRequest", b =>
             {
                 b.HasOne("DeveMediaManager.Data.MediaItem", null)
                     .WithMany("Requests")
                     .HasForeignKey("MediaItemId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("DeveMediaManager.Data.ServiceConnection", null)
+                    .WithMany()
+                    .HasForeignKey("ServiceConnectionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

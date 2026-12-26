@@ -4,10 +4,13 @@ using System.Threading.RateLimiting;
 using DeveMediaManager.Accounts;
 using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
+using DeveMediaManager.Downloads;
 using DeveMediaManager.Features;
 using DeveMediaManager.Infrastructure;
 using DeveMediaManager.Library;
 using DeveMediaManager.Services;
+using DeveMediaManager.Services.Import;
+using DeveMediaManager.Services.PlexAccount;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -17,9 +20,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 
 var configDirectory = Path.GetFullPath(builder.Configuration["ConfigDirectory"] ?? Path.Combine(builder.Environment.ContentRootPath, "config"));
+// The keys that the stored API keys are encrypted with. Keep them somewhere else, and a copy of the configuration folder alone is of no use to anyone.
+var keysDirectory = Path.GetFullPath(builder.Configuration["KeysDirectory"] ?? Path.Combine(configDirectory, "keys"));
 try
 {
-    Directory.CreateDirectory(Path.Combine(configDirectory, "keys"));
+    Directory.CreateDirectory(configDirectory);
+    Directory.CreateDirectory(keysDirectory);
+    if (!OperatingSystem.IsWindows()) MakePrivate(keysDirectory);
 }
 catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
 {
@@ -29,13 +36,15 @@ catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
 }
 
 builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseSqlite($"Data Source={Path.Combine(configDirectory, "devemediamanager.db")}"));
-builder.Services.AddDataProtection().SetApplicationName("DeveMediaManager").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(configDirectory, "keys")));
+builder.Services.AddDataProtection().SetApplicationName("DeveMediaManager").PersistKeysToFileSystem(new DirectoryInfo(keysDirectory));
 builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IActivityRunner, ActivityRunner>();
+builder.Services.AddSingleton<LoginLog>();
 builder.Services.AddServiceIntegrations();
 builder.Services.AddScoped<LibrarySync>();
 builder.Services.AddScoped<LibraryQuery>();
+builder.Services.AddScoped<PosterStore>();
 builder.Services.AddSingleton<SyncWorker>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<SyncWorker>());
 
@@ -70,6 +79,7 @@ var app = builder.Build();
 await using (var db = await app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
 {
     await db.Database.MigrateAsync();
+    if (args.FirstOrDefault() == PasswordReset.Command) return await PasswordReset.RunAsync(app.Services, args.ElementAtOrDefault(1), Console.Out);
     await db.Activities.Where(a => a.Status == ActivityStatus.Running).ExecuteUpdateAsync(set => set
         .SetProperty(a => a.Status, ActivityStatus.Interrupted)
         .SetProperty(a => a.Summary, "The app stopped before this was finished."));
@@ -100,11 +110,14 @@ app.MapDefaultEndpoints();
 var api = app.MapGroup("/api").RequireAuthorization();
 api.MapAccountEndpoints();
 api.MapServiceEndpoints();
+api.MapPlexEndpoints();
+api.MapImportEndpoints();
 api.MapActivityEndpoints();
 api.MapFeatureEndpoints();
 api.MapPreferenceEndpoints();
 api.MapSettingsEndpoints();
 api.MapLibraryEndpoints();
+api.MapDownloadEndpoints();
 api.MapGet("/version", () => new { Version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] });
 api.Map("/{**path}", () => Results.NotFound());
 
@@ -112,3 +125,16 @@ app.MapFallbackToFile("index.html", new StaticFileOptions { OnPrepareResponse = 
 
 await app.RunAsync();
 return 0;
+
+[System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+static void MakePrivate(string directory)
+{
+    try
+    {
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+    catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+    {
+        // Not every kind of volume supports this. The app works without it.
+    }
+}
