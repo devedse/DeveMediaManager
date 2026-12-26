@@ -67,6 +67,9 @@ public class MediaPlay
     public int? EpisodeNumber { get; set; }
     public string? EpisodeTitle { get; set; }
     public required string UserName { get; set; }
+
+    /// <summary>The name of the media server account. Unlike <see cref="UserName"/> it is the same in every service.</summary>
+    public string? AccountName { get; set; }
     public DateTime WatchedAt { get; set; }
     public int DurationSeconds { get; set; }
     public int PercentComplete { get; set; }

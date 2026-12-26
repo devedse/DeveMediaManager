@@ -71,7 +71,7 @@ public static class FakeServiceEndpoints
 
         var rows = library.Plays.Where(p => after is null || p.StoppedAt >= after).OrderBy(p => p.StoppedAt).Skip(start ?? 0).Take(length ?? 25).Select(p => new
         {
-            row_id = p.Id, media_type = p.Title.IsMovie ? "movie" : "episode", friendly_name = p.User, stopped = new DateTimeOffset(p.StoppedAt).ToUnixTimeSeconds(), play_duration = p.Seconds,
+            row_id = p.Id, media_type = p.Title.IsMovie ? "movie" : "episode", friendly_name = p.User, user = AccountName(p.User), stopped = new DateTimeOffset(p.StoppedAt).ToUnixTimeSeconds(), play_duration = p.Seconds,
             percent_complete = p.Percent, watched_status = p.Percent >= 85 ? 1 : 0, year = p.Title.Year,
             rating_key = p.Title.IsMovie ? p.Title.RatingKey : p.Title.RatingKey * 1000 + p.Season * 100 + p.Episode, title = p.Title.IsMovie ? p.Title.Title : $"Part {p.Episode}",
             // The real one sends empty texts for values that don't apply.
@@ -89,11 +89,14 @@ public static class FakeServiceEndpoints
         {
             results = library.Requests.Skip(skip).Take(take).Select(r => new
             {
-                createdAt = r.CreatedAt, requestedBy = new { displayName = r.User },
+                createdAt = r.CreatedAt, requestedBy = new { displayName = AccountName(r.User), plexUsername = AccountName(r.User) },
                 media = new { mediaType = r.Title.IsMovie ? "movie" : "tv", tmdbId = r.Title.IsMovie ? r.Title.DatabaseId : (int?)null, tvdbId = r.Title.IsMovie ? (int?)null : r.Title.DatabaseId }
             })
         });
     }
+
+    /// <summary>Tautulli shows a friendly name, but Seerr shows the name of the account.</summary>
+    private static string AccountName(string person) => person.ToLowerInvariant() + "_plex";
 
     private static void MapDownloadClients(WebApplication app)
     {

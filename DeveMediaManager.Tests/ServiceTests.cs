@@ -77,8 +77,9 @@ public class ServiceTests
     {
         PlayEntry? Parse(string json) => TautulliIntegration.Parse(JsonDocument.Parse(json).RootElement);
 
-        var movie = Parse("""{"row_id":7,"media_type":"movie","rating_key":123,"title":"Quiet Harbor","year":1999,"friendly_name":"Alex","stopped":1750000000,"play_duration":60,"percent_complete":40,"watched_status":0.5,"grandparent_rating_key":"","media_index":""}""");
-        Assert.AreEqual((7L, MediaKind.Movie, "123", "Quiet Harbor", 1999, "Alex", false), (movie!.ExternalId, movie.Kind, movie.RatingKey, movie.Title, movie.Year, movie.UserName, movie.Completed));
+        var movie = Parse("""{"row_id":7,"media_type":"movie","rating_key":123,"title":"Quiet Harbor","year":1999,"friendly_name":"Alex","user":"alex_plex","stopped":1750000000,"play_duration":60,"percent_complete":40,"watched_status":0.5,"grandparent_rating_key":"","media_index":""}""");
+        Assert.AreEqual((7L, MediaKind.Movie, "123", "Quiet Harbor", 1999, "Alex", "alex_plex", false),
+            (movie!.ExternalId, movie.Kind, movie.RatingKey, movie.Title, movie.Year, movie.UserName, movie.AccountName, movie.Completed));
         Assert.IsNull(movie.SeasonNumber);
 
         var episode = Parse("""{"row_id":8,"media_type":"episode","rating_key":9,"grandparent_rating_key":5,"grandparent_title":"Paper Tide","title":"Pilot","year":2020,"parent_media_index":"2","media_index":3,"friendly_name":"Kim","stopped":1750000000,"percent_complete":97,"watched_status":1}""");

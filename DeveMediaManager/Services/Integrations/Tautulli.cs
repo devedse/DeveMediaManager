@@ -47,6 +47,7 @@ public sealed class TautulliIntegration(ServiceHttp http) : IWatchHistorySource
             isEpisode ? row.Int("media_index") : null,
             isEpisode ? row.Text("title") : null,
             row.Text("friendly_name") ?? row.Text("user") ?? "Unknown",
+            row.Text("user"),
             watchedAt.Value, row.Int("play_duration") ?? row.Int("duration") ?? 0, row.Int("percent_complete") ?? 0, row.Number("watched_status") >= 1);
     }
 

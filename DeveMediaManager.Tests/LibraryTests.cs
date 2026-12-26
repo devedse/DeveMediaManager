@@ -51,6 +51,26 @@ public class LibraryTests
     }
 
     [TestMethod]
+    public async Task A_renamed_person_stays_one_person()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync(Sources);
+        await app.SyncAsync();
+        var people = await PeopleAsync(app);
+        await app.QueryAsync(async db =>
+        {
+            var latest = await db.MediaPlays.Where(p => p.AccountName == "alex_plex").MaxAsync(p => p.WatchedAt);
+            return await db.MediaPlays.Where(p => p.AccountName == "alex_plex" && p.WatchedAt < latest).ExecuteUpdateAsync(set => set.SetProperty(p => p.UserName, "Old name"));
+        });
+
+        await app.SyncAsync();
+
+        CollectionAssert.AreEqual(people, await PeopleAsync(app));
+
+        static Task<List<string>> PeopleAsync(TestApp app) => app.QueryAsync(db => db.MediaPlays.Select(p => p.UserName).Distinct().OrderBy(name => name).ToListAsync());
+    }
+
+    [TestMethod]
     public async Task An_outage_keeps_what_is_known()
     {
         await using var app = await TestApp.StartAsync();

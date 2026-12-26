@@ -64,10 +64,12 @@ public record LibrarySeason(int SeasonNumber, long SizeBytes, int EpisodeCount, 
 
 public record MediaServerEntry(MediaKind Kind, string RatingKey, string Title, int? Year, int? TmdbId, int? TvdbId, string? ImdbId, DateTime? AddedAt);
 
+/// <param name="UserName">How this service shows the person.</param>
+/// <param name="AccountName">The account in the media server, which connects the person to other services.</param>
 public record PlayEntry(long ExternalId, MediaKind Kind, string? RatingKey, string Title, int? Year, int? SeasonNumber, int? EpisodeNumber,
-    string? EpisodeTitle, string UserName, DateTime WatchedAt, int DurationSeconds, int PercentComplete, bool Completed);
+    string? EpisodeTitle, string UserName, string? AccountName, DateTime WatchedAt, int DurationSeconds, int PercentComplete, bool Completed);
 
-public record RequestEntry(MediaKind Kind, int? TmdbId, int? TvdbId, string UserName, DateTime RequestedAt);
+public record RequestEntry(MediaKind Kind, int? TmdbId, int? TvdbId, string UserName, string? AccountName, DateTime RequestedAt);
 
 /// <summary>A problem with a service, described for the user.</summary>
 public class ServiceException(string message, Exception? inner = null) : Exception(message, inner);

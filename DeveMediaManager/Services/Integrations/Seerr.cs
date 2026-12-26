@@ -27,7 +27,7 @@ public sealed class SeerrIntegration(ServiceHttp http) : IRequestSource
                 if (row.Get("media") is not { } media || row.Date("createdAt") is not { } requestedAt) continue;
                 var user = row.Get("requestedBy") ?? default;
                 requests.Add(new RequestEntry(media.Text("mediaType") == "movie" ? MediaKind.Movie : MediaKind.Series, media.Id("tmdbId"), media.Id("tvdbId"),
-                    user.Text("displayName") ?? user.Text("plexUsername") ?? user.Text("username") ?? user.Text("email") ?? "Unknown", requestedAt));
+                    user.Text("displayName") ?? user.Text("plexUsername") ?? user.Text("username") ?? user.Text("email") ?? "Unknown", user.Text("plexUsername"), requestedAt));
             }
 
             if (rows.Count < PageSize) return requests;

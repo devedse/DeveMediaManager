@@ -27,7 +27,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProv
 
         var newPlays = await SyncPlaysAsync(log, ct);
         await MatchPlaysAsync(matcher, serversComplete, log, ct);
-        await SyncRequestsAsync(matcher, log, ct);
+        await SyncRequestsAsync(matcher, await UnifyNamesAsync(ct), log, ct);
 
         await db.SetSettingAsync(SyncedAtSetting, time.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
         var total = await db.MediaItems.SumAsync(m => m.SizeBytes, ct);
@@ -157,6 +157,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProv
                 EpisodeNumber = p.EpisodeNumber,
                 EpisodeTitle = p.EpisodeTitle,
                 UserName = p.UserName,
+                AccountName = p.AccountName,
                 WatchedAt = p.WatchedAt,
                 DurationSeconds = p.DurationSeconds,
                 PercentComplete = p.PercentComplete,
@@ -191,7 +192,26 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProv
         if (groups.Count > 0) await log.InfoAsync($"{Count(groups.Sum(g => g.Count), "play")} in total, {unmatched} of them of titles that aren't in the library anymore");
     }
 
-    private async Task SyncRequestsAsync(MediaMatcher matcher, IActivityLog log, CancellationToken ct)
+    /// <summary>
+    /// Services show the same person under different names, and names change. Without this, someone could seem to have
+    /// never watched what they requested. Returns the name to use for every account: the one of the latest play.
+    /// </summary>
+    private async Task<Dictionary<string, string>> UnifyNamesAsync(CancellationToken ct)
+    {
+        var used = await db.MediaPlays.Where(p => p.AccountName != null).GroupBy(p => new { p.AccountName, p.UserName })
+            .Select(g => new { AccountName = g.Key.AccountName!, g.Key.UserName, Last = g.Max(p => p.WatchedAt) }).ToListAsync(ct);
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var account in used.OrderByDescending(u => u.Last))
+        {
+            if (names.TryAdd(account.AccountName, account.UserName) || names[account.AccountName] == account.UserName) continue;
+            var name = names[account.AccountName];
+            await db.MediaPlays.Where(p => p.AccountName == account.AccountName && p.UserName == account.UserName).ExecuteUpdateAsync(set => set.SetProperty(p => p.UserName, name), ct);
+        }
+
+        return names;
+    }
+
+    private async Task SyncRequestsAsync(MediaMatcher matcher, Dictionary<string, string> names, IActivityLog log, CancellationToken ct)
     {
         var sources = await services.GetAsync<IRequestSource>(ct);
         if (sources.Count == 0) return;
@@ -208,7 +228,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, TimeProv
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.MediaRequests.ExecuteDeleteAsync(ct);
         db.MediaRequests.AddRange(requests.OrderBy(r => r.RequestedAt).SelectMany(r => matcher.FindAll(r.Kind, r.TmdbId, r.TvdbId, null)
-            .Select(item => new MediaRequest { MediaItemId = item.Id, UserName = r.UserName, RequestedAt = r.RequestedAt })));
+            .Select(item => new MediaRequest { MediaItemId = item.Id, UserName = names.GetValueOrDefault(r.AccountName ?? r.UserName, r.UserName), RequestedAt = r.RequestedAt })));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
     }
