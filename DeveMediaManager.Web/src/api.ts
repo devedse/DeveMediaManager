@@ -68,11 +68,43 @@ export interface FoundSettings {
   services: { index: number; type: string; name: string; url: string; connectedAs: string | null }[]
 }
 
+/** Whether something is only removed when you ask for it, or by itself. */
+export type RemovalMode = 'Manual' | 'Auto'
+
+export interface TorrentOptions {
+  partlyUsedGigabytes: number
+}
+
+export interface LeftoverOptions {
+  minimumDays: number
+  reasons: LeftoverReason[]
+}
+
+export interface DuplicateOptions {
+  hour: number
+  everyDays: number
+  minimumMegabytes: number
+}
+
 export interface Feature {
   key: string
   name: string
   enabled: boolean
   minimumPercent: number | null
+  /** Null when the page has no such choice, or when it has one per rule. */
+  mode: RemovalMode | null
+  options: TorrentOptions | LeftoverOptions | DuplicateOptions | null
+  pausedBecause: string | null
+}
+
+/** What is left out stays as it is. */
+export interface FeatureUpdate {
+  enabled?: boolean
+  minimumPercent?: number | null
+  mode?: RemovalMode
+  options?: Feature['options']
+  /** With Auto: how much was in the list that you agreed to. */
+  confirmed?: number
 }
 
 export interface Season {
@@ -93,6 +125,9 @@ export interface Watcher {
   seasons: { number: number; completed: number; completedGone: number; lastWatchedAt: string }[]
 }
 
+/** Why what is known about a title may be wrong. No rule removes it by itself then. */
+export type Doubt = 'NotInServer' | 'LoosePlays' | 'LostByManager'
+
 export interface LibraryItem {
   id: number
   title: string
@@ -100,6 +135,10 @@ export interface LibraryItem {
   year: number | null
   sizeBytes: number
   addedAt: string | null
+  /** For a series: when its newest episode came in. */
+  newestEpisodeAt: string | null
+  /** When something of it came in for the last time. */
+  lastAddedAt: string | null
   quality: string | null
   status: string | null
   path: string | null
@@ -127,6 +166,7 @@ export interface LibraryItem {
   seasons: Season[]
   watchers: Watcher[]
   requests: { user: string; requestedAt: string; seasons: number[] }[]
+  doubt: Doubt | null
 }
 
 export interface Library {
@@ -183,8 +223,163 @@ export interface Downloads {
   downloads: Download[]
 }
 
+/** Filters with a name. An automatic one removes what it finds after every sync. */
+export interface TitleRule {
+  id: number
+  name: string
+  filters: unknown
+  mode: RemovalMode
+  pausedBecause: string | null
+  lastRunAt: string | null
+  lastResult: string | null
+}
+
+export interface RuleUpdate {
+  name: string
+  filters: unknown
+  mode: RemovalMode
+  confirmed?: number
+}
+
+export interface RulePreview {
+  ids: number[]
+  sizeBytes: number
+  /** Titles that were here before the watch history starts, so nobody knows whether they were watched. */
+  uncertainIds: number[]
+  kept: number
+  /** Why these filters can't be automatic. */
+  mistake: string | null
+  /** Why it would do nothing right now. */
+  problem: string | null
+}
+
+export interface KeptTitle {
+  id: number
+  /** The rule that leaves it alone, or 0 for all of them. */
+  ruleId: number
+  /** The titles in the library that it is about: more than one when there are copies, none when it isn't there now. */
+  itemIds: number[]
+  title: string
+  keptBy: string
+  keptAt: string
+}
+
+/** The version is another one after every job that is done. */
+export interface Jobs {
+  version: string
+  problem: { id: string; title: string; message: string } | null
+  jobs: Job[]
+}
+
+export type JobKind = 'RemoveTitle' | 'RemoveTorrent' | 'RemoveLeftover' | 'LinkDuplicates' | 'CheckTorrents' | 'CheckLeftovers' | 'FindDuplicates'
+
+/** Something that waits for its turn, or is busy. */
+export interface Job {
+  id: number
+  kind: JobKind
+  title: string
+  groupKey: string
+  isRunning: boolean
+  payload: { itemId?: number; seasons?: number[] | null; connectionId?: number; hash?: string; path?: string; setId?: number }
+}
+
+export type TorrentUse = 'Downloading' | 'Unknown' | 'WaitingForImport' | 'InUse' | 'PartlyInUse' | 'NoLongerNeeded' | 'NeverImported'
+
+export interface Torrent {
+  clientId: number
+  hash: string
+  name: string
+  tracker: string | null
+  category: string | null
+  sizeBytes: number
+  use: TorrentUse
+  unusedBytes: number
+  freesBytes: number
+  canGo: boolean
+  canGoAt: string | null
+  explanation: string
+  sharesFiles: boolean
+  /** Something in it was never in the library, so it goes for good. */
+  mayBeOnlyCopy: boolean
+  addedAt: string | null
+  finishedAt: string | null
+  isStopped: boolean
+  seedingSeconds: number
+  ratio: number | null
+  itemId: number | null
+  fileCount: number
+}
+
+export interface TrackerRule {
+  tracker: string
+  mode: RemovalMode
+  minimumDays: number
+  minimumRatio: number | null
+  pausedBecause: string | null
+}
+
+export interface Torrents {
+  hasMedia: boolean
+  checkedAt: string | null
+  torrents: Torrent[]
+  rules: TrackerRule[]
+}
+
+export interface FileUse {
+  path: string
+  sizeBytes: number
+  usedAt: string | null
+}
+
+export type LeftoverReason = 'Suspicious' | 'Failed' | 'Imported' | 'WithoutTorrent' | 'NeverImported' | 'Unknown' | 'Busy'
+
+export interface Leftover {
+  path: string
+  name: string
+  client: string
+  reason: LeftoverReason
+  explanation: string
+  isFolder: boolean
+  sizeBytes: number
+  freesBytes: number
+  changedAt: string
+  canGo: boolean
+  files: FileUse[]
+}
+
+export interface DuplicateSet {
+  id: number
+  sizeBytes: number
+  freesBytes: number
+  copies: number
+  state: 'Found' | 'Impossible' | 'Different'
+  explanation: string | null
+  /** Names with the same number are links to each other already. */
+  files: { path: string; copy: number }[]
+}
+
+export interface Folders {
+  root: string
+  isThere: boolean
+  /** It isn't there now, and was before. */
+  wasThere: boolean
+  canWrite: boolean
+  freeBytes: number
+  totalBytes: number
+  services: { id: number; type: string; name: string; folders: { service: string; here: string; matches: number; isCertain: boolean; isChosen: boolean }[] }[]
+}
+
+export interface Space {
+  hasMedia: boolean
+  freeBytes: number
+  totalBytes: number
+  freedBytes: number
+  freed: { year: number; month: number; kind: ActivityKind; bytes: number }[]
+  ready: { feature: string; count: number; bytes: number; isAuto: boolean }[]
+}
+
 export type ActivityStatus = 'Running' | 'Succeeded' | 'Warning' | 'Failed' | 'Interrupted'
-export type ActivityKind = 'Sync' | 'Services' | 'Settings' | 'Account'
+export type ActivityKind = 'Sync' | 'Services' | 'Settings' | 'Account' | 'Titles' | 'Torrents' | 'Leftovers' | 'Duplicates'
 
 export interface Activity {
   id: number
@@ -242,9 +437,19 @@ async function send<T>(method: string, path: string, body?: unknown, keepalive =
   }
 
   if (response.status === 401) onLoggedOut()
-  if (!response.ok) throw new Error(await readProblem(response))
+  if (!response.ok) throw new ApiError(await readProblem(response), response.status)
   const text = await response.text()
   return (text ? JSON.parse(text) : undefined) as T
+}
+
+/** Something that the server refused or could not do, with the reason as the message. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
 }
 
 async function readProblem(response: Response) {
@@ -281,7 +486,7 @@ export const api = {
   /** Also arrives when the page is closed right after. */
   savePreference: (key: string, value: unknown) => send<void>('PUT', `/preferences/${encodeURIComponent(key)}`, value, true),
   features: () => get<Feature[]>('/features'),
-  saveFeature: (key: string, enabled: boolean, minimumPercent: number | null) => put(`/features/${key}`, { enabled, minimumPercent }),
+  saveFeature: (key: string, update: FeatureUpdate & { enabled: boolean }) => put(`/features/${key}`, update),
   settings: () => get<AppSettings>('/settings'),
   saveSettings: (settings: AppSettings) => put('/settings', settings),
   version: () => get<{ version: string }>('/version'),
@@ -307,7 +512,40 @@ export const api = {
   syncStatus: () => get<SyncStatus>('/library/sync'),
   startSync: () => post('/library/sync'),
 
+  titleRules: (kind: Kind) => get<TitleRule[]>(`/title-rules/${kind}`),
+  previewRule: (kind: Kind, filters: unknown, ruleId?: number) => post<RulePreview>(`/title-rules/${kind}/preview`, { filters, ruleId }),
+  addRule: (kind: Kind, rule: RuleUpdate) => post<TitleRule>(`/title-rules/${kind}`, rule),
+  saveRule: (id: number, rule: RuleUpdate) => put<TitleRule>(`/title-rules/${id}`, rule),
+  removeRule: (id: number) => remove(`/title-rules/${id}`),
+  kept: (kind: Kind) => get<KeptTitle[]>(`/kept/${kind}`),
+  keep: (itemIds: number[], ruleId: number) => post('/kept', { itemIds, ruleId }),
+  stopKeeping: (id: number) => remove(`/kept/${id}`),
+  removeTitles: (items: { id: number; seasons?: number[] }[]) => post<{ added: number }>('/library/remove', { items }),
+
+  jobs: () => get<Jobs>('/jobs'),
+  stopJobs: () => remove('/jobs'),
+
   downloads: () => get<Downloads>('/downloads'),
+
+  torrents: () => get<Torrents>('/torrents'),
+  torrentFiles: (torrent: Torrent) => get<FileUse[]>(`/torrents/${torrent.clientId}/${encodeURIComponent(torrent.hash)}/files`),
+  checkTorrents: () => post('/torrents/check'),
+  saveTrackerRule: (rule: { tracker: string; mode: RemovalMode; minimumDays: number; minimumRatio: number | null; confirmed?: number }) => put('/torrents/rules', rule),
+  removeTrackerRule: (tracker: string) => remove(`/torrents/rules/${encodeURIComponent(tracker)}`),
+  removeTorrents: (torrents: Torrent[]) => post<{ added: number }>('/torrents/remove', torrents.map(({ clientId, hash }) => ({ clientId, hash }))),
+
+  leftovers: () => get<{ hasMedia: boolean; items: Leftover[] }>('/leftovers'),
+  checkLeftovers: () => post('/leftovers/check'),
+  removeLeftovers: (paths: string[]) => post<{ added: number }>('/leftovers/remove', paths),
+
+  duplicates: () => get<{ hasMedia: boolean; checkedAt: string | null; sets: DuplicateSet[] }>('/duplicates'),
+  checkDuplicates: () => post('/duplicates/check'),
+  linkDuplicates: (ids: number[]) => post<{ added: number }>('/duplicates/link', ids),
+
+  folders: () => get<Folders>('/folders'),
+  forgetMedia: () => remove('/folders'),
+  saveFolders: (id: number, folders: { service: string; here: string }[]) => put(`/folders/${id}`, folders),
+  space: () => get<Space>('/space'),
 
   activity: (query: { kind?: string | null; status?: string | null; before?: number }) => {
     const parameters = new URLSearchParams(Object.entries(query).filter(([, value]) => value != null).map(([key, value]) => [key, String(value)]))

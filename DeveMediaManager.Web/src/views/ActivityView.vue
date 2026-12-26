@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { mdiArrowUp, mdiHistory } from '@mdi/js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, type Activity } from '@/api'
 import ActivityRow from '@/components/ActivityRow.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import { dayNumber, formatDate } from '@/format'
-import { notifyError, sync } from '@/state'
+import { jobs, notifyError, sync } from '@/state'
 
-const kinds = [{ title: 'Everything', value: null }, { title: 'Sync', value: 'Sync' }, { title: 'Services', value: 'Services' }, { title: 'Settings', value: 'Settings' }, { title: 'Accounts', value: 'Account' }]
+const kinds = [{ title: 'Everything', value: null }, { title: 'Movies and series', value: 'Titles' }, { title: 'Torrents', value: 'Torrents' }, { title: 'Leftovers', value: 'Leftovers' }, { title: 'Duplicates', value: 'Duplicates' }, { title: 'Sync', value: 'Sync' }, { title: 'Services', value: 'Services' }, { title: 'Settings', value: 'Settings' }, { title: 'Accounts', value: 'Account' }]
 const statuses = [{ title: 'Any result', value: null }, { title: 'Done', value: 'Succeeded' }, { title: 'With problems', value: 'Warning' }, { title: 'Failed', value: 'Failed' }, { title: 'Interrupted', value: 'Interrupted' }, { title: 'Running', value: 'Running' }]
 
-const kind = ref<string | null>(null)
+// Other pages link to what they did, so the kind is in the address.
+const route = useRoute()
+const router = useRouter()
+const kind = computed({
+  get: () => kinds.find(({ value }) => value !== null && value === route.query.kind)?.value ?? null,
+  set: (value) => void router.replace({ query: value ? { kind: value } : {} }),
+})
 const status = ref<string | null>(null)
 const items = ref<Activity[] | null>(null)
 /** New entries wait here until you ask for them, so what you are reading stays where it is. */
@@ -52,7 +59,7 @@ async function refresh() {
   } catch (error) {
     notifyError(error)
   }
-  if (isActive) timer = window.setTimeout(refresh, sync.busy || items.value?.some((item) => item.status === 'Running') ? 1500 : 10_000)
+  if (isActive) timer = window.setTimeout(refresh, sync.busy || jobs.value.length > 0 || items.value?.some((item) => item.status === 'Running') ? 1500 : 10_000)
 }
 
 function showWaiting() {
@@ -79,7 +86,7 @@ watch([kind, status], () => {
   waiting.value = []
   refresh()
 })
-watch(() => sync.busy, refresh)
+watch(() => [sync.busy, jobs.value.length > 0], refresh)
 onMounted(refresh)
 onBeforeUnmount(() => {
   isActive = false

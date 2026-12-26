@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { mdiOpenInNew } from '@mdi/js'
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { api, type Connection, type PlexServer } from '@/api'
+import { api, ApiError, type Connection, type PlexServer } from '@/api'
 import FormField from '@/components/FormField.vue'
 import ServiceLogo from '@/components/ServiceLogo.vue'
 import { formatAgo } from '@/format'
@@ -18,6 +18,7 @@ const servers = ref<PlexServer[] | null>(null)
 const step = ref<'idle' | 'waiting' | 'loading'>('idle')
 const signInUrl = ref('')
 const problem = ref('')
+const isBlocked = ref(false)
 let popup: Window | null = null
 let timer = 0
 let attempt = 0
@@ -41,6 +42,7 @@ async function start() {
   step.value = 'waiting'
   // Opened right away and filled later: browsers block a window that doesn't open directly after a click.
   popup = window.open('', 'plex-sign-in', 'width=620,height=780')
+  isBlocked.value = popup === null
   try {
     const started = await api.startPlexSignIn()
     if (current !== attempt) return
@@ -52,7 +54,8 @@ async function start() {
   }
 }
 
-async function poll(id: string, current: number) {
+/** Asks until you signed in. Plex being away for a moment doesn't end it. */
+async function poll(id: string, current: number, failures = 0) {
   try {
     const { signedIn } = await api.plexSignIn(id)
     if (current !== attempt) return
@@ -64,7 +67,9 @@ async function poll(id: string, current: number) {
     signIn.value = id
     await find(() => api.plexServers(id))
   } catch (error) {
-    if (current === attempt) fail(error)
+    if (current !== attempt) return
+    if (error instanceof ApiError && error.status === 502 && !signIn.value && failures < 5) timer = window.setTimeout(() => poll(id, current, failures + 1), 2000)
+    else fail(error)
   }
 }
 
@@ -144,9 +149,9 @@ onBeforeUnmount(stop)
 
     <div class="sign-in">
       <template v-if="step === 'waiting'">
-        <div class="d-flex align-center ga-3"><v-progress-circular indeterminate size="20" width="2" color="accent" /><span>Sign in at the Plex window that just opened.</span></div>
+        <div class="d-flex align-center ga-3"><v-progress-circular indeterminate size="20" width="2" color="accent" /><span>{{ isBlocked ? 'Your browser blocked the Plex window. Open it here, and sign in there.' : 'Sign in at the Plex window that just opened.' }}</span></div>
         <div class="d-flex flex-wrap ga-3 mt-3">
-          <v-btn :href="signInUrl || undefined" target="plex-sign-in" :prepend-icon="mdiOpenInNew" variant="tonal" size="small" height="34" :disabled="!signInUrl">Open it again</v-btn>
+          <v-btn :href="signInUrl || undefined" target="plex-sign-in" :prepend-icon="mdiOpenInNew" variant="tonal" size="small" height="34" :disabled="!signInUrl" @click="isBlocked = false">{{ isBlocked ? 'Open Plex' : 'Open it again' }}</v-btn>
           <v-btn variant="text" size="small" height="34" @click="stop">Cancel</v-btn>
         </div>
       </template>

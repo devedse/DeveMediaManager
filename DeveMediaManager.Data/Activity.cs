@@ -5,7 +5,13 @@ public enum ActivityKind
     Sync,
     Services,
     Settings,
-    Account
+    Account,
+
+    /// <summary>Movies, series and seasons that were removed.</summary>
+    Titles,
+    Torrents,
+    Leftovers,
+    Duplicates
 }
 
 public enum ActivityStatus

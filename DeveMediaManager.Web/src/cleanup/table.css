@@ -1,0 +1,120 @@
+/* The tables of the pages under "Clean up": fixed widths, so the columns stay in place while you scroll. */
+.cleanup-table {
+  background: transparent !important;
+  font-size: 0.875rem;
+  height: 100%;
+}
+
+.cleanup-table table {
+  table-layout: fixed;
+}
+
+.cleanup-table .v-table__wrapper {
+  scrollbar-width: thin;
+}
+
+.cleanup-table.selecting .v-table__wrapper {
+  padding-bottom: 84px;
+}
+
+.cleanup-table th {
+  background: var(--panel) !important;
+  color: var(--ink-soft);
+  font-size: 0.8125rem !important;
+  white-space: nowrap;
+}
+
+.cleanup-table tbody tr {
+  cursor: pointer;
+  height: 72px;
+}
+
+.cleanup-table td,
+.cleanup-table th {
+  box-sizing: border-box;
+  padding: 0 10px !important;
+}
+
+.cleanup-table td:first-child,
+.cleanup-table th:first-child {
+  padding: 0 0 0 8px !important;
+}
+
+.cleanup-table tr.going {
+  opacity: 0.55;
+}
+
+.cleanup-table .select {
+  align-items: center;
+  display: flex;
+  height: 100%;
+  min-height: 64px;
+}
+
+.cleanup-table .cell-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-table .why {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink-soft);
+  display: -webkit-box;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.cleanup-table .opener {
+  min-width: 0;
+  padding: 9px 0;
+  text-align: start;
+  width: 100%;
+}
+
+.cleanup-table .opener:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--accent);
+}
+
+/* The layout of these pages: what there is on the left, and the list on the right. */
+.cleanup-layout {
+  display: grid;
+  gap: 20px;
+}
+
+.cleanup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.cleanup-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.cleanup-toolbar .v-input {
+  flex: 1 1 200px;
+  max-width: 340px;
+}
+
+.cleanup-panel {
+  height: max(420px, calc(100dvh - 190px));
+  overflow: hidden;
+  padding: 0 !important;
+  position: relative;
+}
+
+@media (min-width: 1145px) {
+  .cleanup-layout {
+    align-items: start;
+    grid-template-columns: 312px minmax(0, 1fr);
+  }
+}

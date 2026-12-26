@@ -11,8 +11,9 @@ const isSaving = ref(false)
 async function turnOn() {
   isSaving.value = true
   try {
-    await saveFeature(props.feature, true)
-    if (features[props.feature]!.minimumPercent !== null) expectSync()
+    await saveFeature(props.feature, { enabled: true })
+    // Turning on one that needs the services starts a sync.
+    if (props.feature !== 'downloads' && props.feature !== 'duplicates') expectSync()
   } catch (error) {
     notifyError(error)
   } finally {

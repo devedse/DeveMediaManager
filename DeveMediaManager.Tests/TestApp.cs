@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
 using DeveMediaManager.FakeServices;
+using DeveMediaManager.Jobs;
 using DeveMediaManager.Library;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace DeveMediaManager.Tests;
@@ -23,9 +25,16 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
     private readonly string _configDirectory = Directory.CreateTempSubdirectory("DeveMediaManager").FullName;
+    private readonly string _mediaDirectory = Directory.CreateTempSubdirectory("DeveMediaManagerMedia").FullName;
+    private readonly ProblemLogger _logger;
     private WebApplication? _fakeServices;
 
+    private TestApp() => _logger = new ProblemLogger(Problems);
+
     public FakeLibrary Fakes { get; private init; } = null!;
+
+    /// <summary>What the app itself reported as a problem. A test that expects one empties it, any other fails on it.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Problems { get; } = [];
 
     /// <summary>The clock of the app. It only moves when a test moves it.</summary>
     public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
@@ -33,11 +42,16 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     /// <summary>For looking at a configuration folder from before this version.</summary>
     public string ConfigDirectory => _configDirectory;
 
+    /// <summary>The folder with the library and the downloads. Empty unless the app was started with files.</summary>
+    public string MediaDirectory => _mediaDirectory;
+
     public string FakeUrl => _fakeServices!.Urls.Single();
 
-    public static async Task<TestApp> StartAsync(FakeLibrary? fakes = null)
+    /// <param name="withFiles">Also makes the files of the titles and the downloads, as if the media folder is mounted.</param>
+    public static async Task<TestApp> StartAsync(FakeLibrary? fakes = null, bool withFiles = false)
     {
         var app = new TestApp { Fakes = fakes ?? FakeLibrary.Create(DateTime.UtcNow, movies: 40, series: 15) };
+        if (withFiles) app.Fakes.CreateFiles(app._mediaDirectory);
         app._fakeServices = FakeServiceEndpoints.CreateApp(["--urls", "http://127.0.0.1:0", "--Logging:LogLevel:Default", "Warning"], app.Fakes);
         await app._fakeServices.StartAsync();
         return app;
@@ -45,10 +59,11 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder
         .UseSetting("ConfigDirectory", _configDirectory)
+        .UseSetting("MediaDirectory", _mediaDirectory)
         .UseSetting("Logging:LogLevel:Default", "Warning")
         .UseSetting("PlexTv:ApiUrl", $"{FakeUrl}/plextv")
         .UseSetting("PlexTv:SignInUrl", $"{FakeUrl}/plextv/auth")
-        .ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
+        .ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock).AddSingleton<ILoggerProvider>(_logger));
 
     public async Task<HttpClient> LoginAsync()
     {
@@ -63,10 +78,31 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     /// <summary>Runs a sync right away instead of waiting for the background worker.</summary>
     public async Task<Activity> SyncAsync()
     {
+        using var one = await Services.GetRequiredService<WorkLock>().TakeAsync(CancellationToken.None);
         await using var scope = Services.CreateAsyncScope();
         var sync = scope.ServiceProvider.GetRequiredService<LibrarySync>();
-        var id = await Services.GetRequiredService<IActivityRunner>().RunAsync(new(ActivityKind.Sync, "Sync library", "Test", "test"), log => sync.RunAsync(log, CancellationToken.None));
+        var id = await Services.GetRequiredService<IActivityRunner>().RunAsync(new(ActivityKind.Sync, "Sync library", "Test", "test"), async log =>
+        {
+            await sync.RunAsync(log, CancellationToken.None);
+            await SyncWorker.CheckAsync(Services.GetRequiredService<IServiceScopeFactory>(), log, CancellationToken.None);
+        });
         return await QueryAsync(db => db.Activities.Include(a => a.Steps).SingleAsync(a => a.Id == id));
+    }
+
+    /// <summary>Waits until everything is done that was started, and returns what happened in the meantime.</summary>
+    public async Task<List<Activity>> FinishJobsAsync(long after = 0)
+    {
+        await WaitUntilAsync(async () => !await QueryAsync(db => db.Jobs.AnyAsync()), "all jobs are done");
+        return await QueryAsync(db => db.Activities.Include(a => a.Steps).Where(a => a.Id > after && a.Kind != ActivityKind.Settings && a.Kind != ActivityKind.Services && a.Kind != ActivityKind.Account).OrderBy(a => a.Id).ToListAsync());
+    }
+
+    public Task<long> LastActivityAsync() => QueryAsync(async db => await db.Activities.MaxAsync(a => (long?)a.Id) ?? 0);
+
+    public async Task ChangeAsync(Func<AppDbContext, Task> change)
+    {
+        await using var db = await Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        await change(db);
+        await db.SaveChangesAsync();
     }
 
     public async Task<LibraryDto> GetLibraryAsync(HttpClient client, MediaKind kind) => (await client.GetFromJsonAsync<LibraryDto>($"/api/library/{kind}?timeZone=Etc/UTC", Json))!;
@@ -96,20 +132,21 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     /// <summary>Waits for something the background workers do.</summary>
     public static async Task WaitUntilAsync(Func<Task<bool>> condition, string what)
     {
-        for (var i = 0; i < 200; i++)
-        {
+        // Normally this takes less than a second. A computer that is busy with other things gets its time.
+        for (var start = Environment.TickCount64; Environment.TickCount64 - start < 180_000; await Task.Delay(50))
             if (await condition()) return;
-            await Task.Delay(50);
-        }
 
         Assert.Fail($"This never happened: {what}");
     }
 
     public override async ValueTask DisposeAsync()
     {
+        _logger.IsStopping = true;
         await base.DisposeAsync();
         if (_fakeServices is not null) await _fakeServices.DisposeAsync();
         SqliteConnection.ClearAllPools();
         Directory.Delete(_configDirectory, true);
+        Directory.Delete(_mediaDirectory, true);
+        if (!Problems.IsEmpty) Assert.Fail($"The app reported something that the test didn't expect:\n{string.Join('\n', Problems)}");
     }
 }

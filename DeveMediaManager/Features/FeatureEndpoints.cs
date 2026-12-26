@@ -1,23 +1,34 @@
 using System.Security.Claims;
+using System.Text.Json;
 using DeveMediaManager.Accounts;
 using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
+using DeveMediaManager.Duplicates;
+using DeveMediaManager.Infrastructure;
+using DeveMediaManager.Jobs;
+using DeveMediaManager.Leftovers;
 using DeveMediaManager.Library;
+using DeveMediaManager.Removal;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeveMediaManager.Features;
 
 /// <summary>A part of the app with its own page, which can be switched on or off on that page.</summary>
 /// <param name="CountsPlays">Whether the page has a setting for what counts as watched.</param>
-public record FeatureDefinition(string Key, string Name, bool EnabledByDefault, bool CountsPlays);
+/// <param name="HasMode">Whether the page as a whole is Manual or Auto. Other pages have that per rule, or remove nothing.</param>
+/// <param name="Options">The type of its other settings.</param>
+public record FeatureDefinition(string Key, string Name, bool EnabledByDefault, bool CountsPlays = false, bool HasMode = false, Type? Options = null);
 
 public static class FeatureCatalog
 {
     public static readonly FeatureDefinition Movies = new("movies", "Movies", true, CountsPlays: true);
     public static readonly FeatureDefinition Series = new("series", "Series", true, CountsPlays: true);
-    public static readonly FeatureDefinition Downloads = new("downloads", "Downloads", true, CountsPlays: false);
+    public static readonly FeatureDefinition Downloads = new("downloads", "Downloads", true);
+    public static readonly FeatureDefinition Torrents = new("torrents", "Torrents", true, Options: typeof(TorrentOptions));
+    public static readonly FeatureDefinition Leftovers = new("leftovers", "Leftovers", true, HasMode: true, Options: typeof(LeftoverOptions));
+    public static readonly FeatureDefinition Duplicates = new("duplicates", "Duplicates", true, HasMode: true, Options: typeof(DuplicateOptions));
 
-    public static readonly IReadOnlyList<FeatureDefinition> All = [Movies, Series, Downloads];
+    public static readonly IReadOnlyList<FeatureDefinition> All = [Movies, Series, Downloads, Torrents, Leftovers, Duplicates];
 
     public static FeatureDefinition For(MediaKind kind) => kind == MediaKind.Movie ? Movies : Series;
 }
@@ -25,52 +36,104 @@ public static class FeatureCatalog
 public static class FeatureEndpoints
 {
     /// <param name="MinimumPercent">Someone who stopped before this point does not count as having watched it.</param>
-    public record FeatureDto(string Key, string Name, bool Enabled, int? MinimumPercent);
-    public record FeatureUpdate(bool Enabled, int? MinimumPercent);
+    public record FeatureDto(string Key, string Name, bool Enabled, int? MinimumPercent, RemovalMode? Mode, object? Options, string? PausedBecause);
 
-    public static async Task<bool> IsEnabledAsync(this AppDbContext db, FeatureDefinition feature, CancellationToken ct) =>
-        (await db.FeatureSettings.AsNoTracking().FirstOrDefaultAsync(f => f.Key == feature.Key, ct))?.Enabled ?? feature.EnabledByDefault;
+    /// <summary>What is null stays as it is.</summary>
+    /// <param name="Confirmed">With Auto: how much was in the list that someone agreed to.</param>
+    public record FeatureUpdate(bool Enabled, int? MinimumPercent = null, RemovalMode? Mode = null, JsonElement? Options = null, int? Confirmed = null);
 
-    public static async Task<int> GetMinimumPercentAsync(this AppDbContext db, FeatureDefinition feature, CancellationToken ct) =>
-        (await db.FeatureSettings.AsNoTracking().FirstOrDefaultAsync(f => f.Key == feature.Key, ct))?.MinimumPercent ?? FeatureSetting.DefaultMinimumPercent;
+    public static async Task<bool> IsEnabledAsync(this AppDbContext db, FeatureDefinition feature, CancellationToken ct) => (await db.GetSettingAsync(feature, ct)).Enabled;
+
+    public static async Task<int> GetMinimumPercentAsync(this AppDbContext db, FeatureDefinition feature, CancellationToken ct) => (await db.GetSettingAsync(feature, ct)).MinimumPercent;
 
     public static void MapFeatureEndpoints(this RouteGroupBuilder api)
     {
         api.MapGet("/features", async (AppDbContext db, CancellationToken ct) =>
         {
             var stored = await db.FeatureSettings.AsNoTracking().ToDictionaryAsync(f => f.Key, ct);
-            return FeatureCatalog.All.Select(f => new FeatureDto(f.Key, f.Name, stored.GetValueOrDefault(f.Key)?.Enabled ?? f.EnabledByDefault,
-                f.CountsPlays ? stored.GetValueOrDefault(f.Key)?.MinimumPercent ?? FeatureSetting.DefaultMinimumPercent : null));
+            return FeatureCatalog.All.Select(f =>
+            {
+                var setting = stored.GetValueOrDefault(f.Key) ?? new FeatureSetting { Key = f.Key, Enabled = f.EnabledByDefault };
+                return new FeatureDto(f.Key, f.Name, setting.Enabled, f.CountsPlays ? setting.MinimumPercent : null, f.HasMode ? setting.Mode : null, f.Options is null ? null : FeatureOptionsReader.Read(f.Options, setting.OptionsJson), setting.Auto.PausedBecause);
+            });
         });
 
-        api.MapPut("/features/{key}", async (string key, FeatureUpdate update, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities, SyncWorker sync) =>
-        {
-            var feature = FeatureCatalog.All.FirstOrDefault(f => f.Key == key);
-            if (feature is null) return Results.NotFound();
-            if (update.MinimumPercent is < 0 or > 90) return Results.Problem("Choose something between 0% and 90%.", statusCode: StatusCodes.Status400BadRequest);
-
-            var setting = await db.FeatureSettings.FindAsync(key);
-            if (setting is null) db.FeatureSettings.Add(setting = new FeatureSetting { Key = key, Enabled = feature.EnabledByDefault });
-            var (wasEnabled, oldPercent) = (setting.Enabled, setting.MinimumPercent);
-            setting.Enabled = update.Enabled;
-            if (feature.CountsPlays) setting.MinimumPercent = update.MinimumPercent ?? oldPercent;
-            await db.SaveChangesAsync();
-
-            var reason = $"Changed on the {feature.Name} page";
-            if (wasEnabled != update.Enabled)
-            {
-                var state = update.Enabled ? "on" : "off";
-                await activities.RecordAsync(new(ActivityKind.Settings, $"Turn {state} {feature.Name}", reason, user.UserName()), $"{feature.Name} is now {state}");
-                if (update.Enabled && feature.CountsPlays) sync.Request($"{feature.Name} was turned on", user.UserName());
-            }
-
-            if (oldPercent != setting.MinimumPercent)
-            {
-                await activities.RecordAsync(new(ActivityKind.Settings, $"Change what counts as watched for {feature.Name}", reason, user.UserName()),
-                    setting.MinimumPercent == 0 ? "Everything someone started counts" : $"Someone has to get to at least {setting.MinimumPercent}%, it was {oldPercent}%");
-            }
-
-            return Results.NoContent();
-        });
+        api.MapPut("/features/{key}", SaveAsync);
     }
+
+    private static async Task<IResult> SaveAsync(string key, FeatureUpdate update, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities, SyncWorker sync, JobQueue jobs, LeftoverCheck leftovers, DuplicateFinder duplicates, AutoPauser pauser, CancellationToken ct)
+    {
+        IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
+        if (FeatureCatalog.All.FirstOrDefault(f => f.Key == key) is not { } feature) return Results.NotFound();
+        if (update.MinimumPercent is < 0 or > 90) return Problem("Choose something between 0% and 90%.");
+        FeatureOptions? options = null;
+        if (feature.Options is not null && update.Options is { } json)
+        {
+            try
+            {
+                options = FeatureOptionsReader.Read(feature.Options, json.GetRawText());
+            }
+            catch (JsonException)
+            {
+                return Problem("These settings can't be read.");
+            }
+
+            if (options.FindMistake() is { } mistake) return Problem(mistake);
+        }
+
+        var setting = await db.FeatureSettings.FindAsync([key], ct);
+        if (setting is null) db.FeatureSettings.Add(setting = new FeatureSetting { Key = key, Enabled = feature.EnabledByDefault });
+        var (wasEnabled, oldPercent, oldMode, oldOptions) = (setting.Enabled, setting.MinimumPercent, setting.Mode, feature.Options is null ? null : FeatureOptionsReader.Read(feature.Options, setting.OptionsJson));
+        var hasNewOptions = options is not null && JsonSerializer.Serialize(options, options.GetType()) != JsonSerializer.Serialize(oldOptions, options.GetType());
+        var mode = feature.HasMode ? update.Mode ?? oldMode : RemovalMode.Manual;
+        if (mode == RemovalMode.Auto && feature.HasMode && (oldMode != RemovalMode.Auto || setting.Auto.PausedBecause is not null || hasNewOptions))
+        {
+            // Other settings can find other things, and that has to be seen first.
+            if (hasNewOptions) return Problem("Save the other settings first, and look at what it would do before you make it automatic.");
+            var ready = feature == FeatureCatalog.Leftovers ? await db.Leftovers.CountAsync(leftover => leftover.CanGo, ct) : await db.DuplicateSets.CountAsync(set => set.State == DuplicateState.Found, ct);
+            if (update.Confirmed is not { } confirmed) return Problem("Look at what it would do before you make it automatic.");
+            if (ready > confirmed) return Problem($"By now {Text.Count(ready, "item")} can go, instead of {Text.Number(confirmed)}. Look at the list again.");
+            setting.Auto.Confirm(ready);
+        }
+
+        (setting.Enabled, setting.Mode) = (update.Enabled, mode);
+        if (mode == RemovalMode.Manual) setting.Auto = new AutoState();
+        if (feature.CountsPlays) setting.MinimumPercent = update.MinimumPercent ?? oldPercent;
+        if (hasNewOptions) setting.OptionsJson = JsonSerializer.Serialize(options, options!.GetType(), FeatureOptionsReader.Json);
+        // Rules can find other things now, and that has to be seen first.
+        if (setting.MinimumPercent != oldPercent) await pauser.PauseForPlaysAsync(feature == FeatureCatalog.Movies ? MediaKind.Movie : MediaKind.Series, user.UserName(), ct);
+        if (options is TorrentOptions torrents && torrents.PartlyUsedGigabytes < ((TorrentOptions)oldOptions!).PartlyUsedGigabytes) await pauser.PauseForPartlyUsedAsync(user.UserName(), ct);
+        await db.SaveChangesAsync(ct);
+        if (mode == RemovalMode.Manual || !setting.Enabled) await jobs.CancelAsync(feature == FeatureCatalog.Leftovers ? LeftoverCheck.Group : feature == FeatureCatalog.Duplicates ? DuplicateFinder.Group : "", ct);
+
+        var reason = $"Changed on the {feature.Name} page";
+        Task RecordAsync(string title, string summary) => activities.RecordAsync(new(ActivityKind.Settings, title, reason, user.UserName()), summary);
+        if (wasEnabled != update.Enabled)
+        {
+            var state = update.Enabled ? "on" : "off";
+            await RecordAsync($"Turn {state} {feature.Name}", $"{feature.Name} is now {state}");
+            if (update.Enabled && feature != FeatureCatalog.Downloads && feature != FeatureCatalog.Duplicates) sync.Request($"{feature.Name} was turned on", user.UserName());
+        }
+
+        if (oldPercent != setting.MinimumPercent)
+            await RecordAsync($"Change what counts as watched for {feature.Name}", setting.MinimumPercent == 0 ? "Everything someone started counts" : $"Someone has to get to at least {setting.MinimumPercent}%, it was {oldPercent}%");
+        if (oldMode != mode) await RecordAsync($"Make {feature.Name} {(mode == RemovalMode.Auto ? "automatic" : "manual")}", mode == RemovalMode.Auto ? "What can go is dealt with by itself from now on" : "Nothing happens by itself anymore");
+        if (hasNewOptions)
+        {
+            await RecordAsync($"Change the settings of {feature.Name}", Describe(options!));
+            if (feature == FeatureCatalog.Leftovers) await jobs.AddAsync([JobQueue.Create(JobKind.CheckLeftovers, new { }, "Look for leftovers", "The settings changed", user.UserName(), "check-leftovers")], ct);
+            if (feature == FeatureCatalog.Torrents) await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check the torrents", "The settings changed", user.UserName(), "check-torrents")], ct);
+        }
+
+        if (mode == RemovalMode.Auto && oldMode != RemovalMode.Auto) await (feature == FeatureCatalog.Leftovers ? leftovers.RunAutoAsync(null, ct) : duplicates.RunAutoAsync(ct));
+        return Results.NoContent();
+    }
+
+    private static string Describe(FeatureOptions options) => options switch
+    {
+        TorrentOptions torrents => $"A torrent that is used for a part may go when that gives back at least {torrents.PartlyUsedGigabytes:0.##} GB",
+        LeftoverOptions leftovers => $"May go after {Text.Days(leftovers.MinimumDays)}: {(leftovers.Reasons.Count == 0 ? "nothing" : string.Join(", ", leftovers.Reasons))}",
+        DuplicateOptions duplicates => $"Looks every {Text.Days(duplicates.EveryDays)} at {duplicates.Hour:00}:00 for files of at least {Text.Number(duplicates.MinimumMegabytes)} MB",
+        _ => "Saved"
+    };
 }

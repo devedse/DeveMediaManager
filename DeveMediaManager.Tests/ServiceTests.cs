@@ -84,6 +84,37 @@ public class ServiceTests
     }
 
     [TestMethod]
+    [DataRow(429, "gets too many requests")]
+    [DataRow(503, "isn't available right now (503). It may still be starting.")]
+    [DataRow(500, "answered with an error (500). Check its own logs.")]
+    [DataRow(418, "answered with an unexpected status (418)")]
+    public async Task An_error_of_a_service_is_explained(int status, string expected)
+    {
+        await using var app = await TestApp.StartAsync();
+        StringAssert.Contains((await TestAsync(await app.LoginAsync(), new { type = "sonarr", url = $"{app.FakeUrl}/status/{status}", apiKey = "demo" })).Message, expected);
+    }
+
+    [TestMethod]
+    public async Task A_key_that_can_not_be_read_anymore_is_asked_for_again()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync("radarr", "sonarr");
+        await app.SyncAsync();
+        var titles = await app.QueryAsync(db => db.MediaItems.CountAsync());
+        // As if the folder with the keys of this app was not in the backup.
+        await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == "radarr").ExecuteUpdateAsync(set => set.SetProperty(c => c.EncryptedApiKey, "bm90IGEga2V5")));
+        var sync = await app.SyncAsync();
+        Assert.AreEqual(ActivityStatus.Warning, sync.Status);
+        Assert.IsTrue(sync.Steps.Any(s => s.Message.Contains("The stored key of radarr can't be read anymore")), string.Join("\n", sync.Steps.Select(s => s.Message)));
+        Assert.AreEqual(titles, await app.QueryAsync(db => db.MediaItems.CountAsync()));
+
+        var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == "radarr").Select(c => c.Id).SingleAsync());
+        var saved = await ReadAsync(await client.PutAsJsonAsync($"/api/services/{id}", new { type = "radarr", name = "radarr", url = $"{app.FakeUrl}/radarr", apiKey = "demo" }));
+        Assert.IsTrue(saved.CheckSucceeded, saved.CheckMessage);
+    }
+
+    [TestMethod]
     [DataRow("", "Enter the address")]
     [DataRow("ftp://somewhere", "not an address")]
     [DataRow("http://user:secret@127.0.0.1:1", "without a username")]
@@ -233,7 +264,47 @@ public class ServiceTests
         Assert.AreEqual(server.Addresses[0].Url, await app.QueryAsync(db => db.ServiceConnections.Select(c => c.Url).SingleAsync()));
         CollectionAssert.Contains(await app.ActivityTitlesAsync(), "New address for Plex");
 
+        // The same account can choose another server later, without signing in again.
+        var id = await app.QueryAsync(db => db.ServiceConnections.Select(c => c.Id).SingleAsync());
+        Assert.AreEqual(2, (await client.GetFromJsonAsync<List<PlexServer>>($"/api/plex/connections/{id}/servers", TestApp.Json))!.Count);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/api/plex/connections/999/servers")).StatusCode);
+
+        // When it goes, Plex forgets that this app was signed in.
+        Assert.IsFalse(IsSignedOut());
+        (await client.DeleteAsync($"/api/services/{id}")).EnsureSuccessStatusCode();
+        Assert.IsTrue(IsSignedOut());
+
         async Task<bool> IsSignedInAsync() => (await client.GetFromJsonAsync<PlexEndpoints.SignInStatusDto>($"/api/plex/sign-in/{signIn.Id}"))!.SignedIn;
+        bool IsSignedOut() => app.Fakes.Changes.Any(change => change.EndsWith("/users/signout"));
+    }
+
+    [TestMethod]
+    public async Task Signing_in_at_Plex_can_go_wrong()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        using var plex = new HttpClient();
+
+        // Plex is away for a moment, which says nothing about the sign-in.
+        var signIn = await StartAsync();
+        app.Fakes.Faults["plextv"] = FakeFault.Down;
+        Assert.AreEqual(HttpStatusCode.BadGateway, (await client.GetAsync($"/api/plex/sign-in/{signIn.Id}")).StatusCode);
+        app.Fakes.Faults.Clear();
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync($"/api/plex/sign-in/{signIn.Id}")).StatusCode);
+
+        // Plex forgets a code that isn't used in time.
+        await plex.PostAsync($"{app.FakeUrl}/plextv/expire", null);
+        var late = await client.GetAsync($"/api/plex/sign-in/{signIn.Id}");
+        Assert.AreEqual(HttpStatusCode.Gone, late.StatusCode);
+        StringAssert.Contains(await late.Content.ReadAsStringAsync(), "This sign-in took too long. Start it again.");
+
+        // Someone who only watches at the server of a friend.
+        signIn = await StartAsync();
+        await plex.PostAsync($"{app.FakeUrl}/plextv/approve?token=friend&code={signIn.Url.Split("&code=")[1].Split('&')[0]}", null);
+        Assert.IsTrue((await client.GetFromJsonAsync<PlexEndpoints.SignInStatusDto>($"/api/plex/sign-in/{signIn.Id}"))!.SignedIn);
+        Assert.IsEmpty((await client.GetFromJsonAsync<List<PlexServer>>($"/api/plex/sign-in/{signIn.Id}/servers", TestApp.Json))!);
+
+        async Task<PlexEndpoints.SignInDto> StartAsync() => (await (await client.PostAsync("/api/plex/sign-in", null)).Content.ReadFromJsonAsync<PlexEndpoints.SignInDto>())!;
     }
 
     [TestMethod]

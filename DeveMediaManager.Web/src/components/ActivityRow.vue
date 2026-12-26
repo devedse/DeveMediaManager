@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiAccountOutline, mdiAlert, mdiAlertCircle, mdiCheckCircle, mdiChevronDown, mdiCogOutline, mdiInformationOutline, mdiPauseCircle, mdiServerNetworkOutline, mdiSync } from '@mdi/js'
+import { mdiAccountOutline, mdiAlert, mdiAlertCircle, mdiBroom, mdiCheckCircle, mdiChevronDown, mdiCogOutline, mdiContentDuplicate, mdiFilmstripOff, mdiInformationOutline, mdiPauseCircle, mdiSeedOutline, mdiServerNetworkOutline, mdiSync } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, type Activity, type ActivityStep } from '@/api'
 import { formatAgoWithTime, formatDate, formatSize, formatTime } from '@/format'
@@ -8,7 +8,7 @@ import PlaceHolder from './PlaceHolder.vue'
 
 const props = defineProps<{ activity: Activity }>()
 
-const kindIcons = { Sync: mdiSync, Services: mdiServerNetworkOutline, Settings: mdiCogOutline, Account: mdiAccountOutline }
+const kindIcons = { Sync: mdiSync, Services: mdiServerNetworkOutline, Settings: mdiCogOutline, Account: mdiAccountOutline, Titles: mdiFilmstripOff, Torrents: mdiSeedOutline, Leftovers: mdiBroom, Duplicates: mdiContentDuplicate }
 const statuses = {
   Running: { icon: mdiSync, color: 'accent', label: 'Running' },
   Succeeded: { icon: mdiCheckCircle, color: 'success', label: 'Done' },

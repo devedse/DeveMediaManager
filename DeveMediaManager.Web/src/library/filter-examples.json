@@ -1,0 +1,58 @@
+{
+  "about": "Filters with what they have to find. The page works them out in the browser and the automatic rules on the server, and both have to find exactly the same titles. The tests of both read this file.",
+  "now": "2026-06-17T12:00:00Z",
+  "historyStartsAt": "2026-01-10T12:00:00Z",
+  "items": [
+    { "title": "Amélie's Garden", "year": 2001, "gigabytes": 4, "added": 400, "watched": { "Kim": 10, "Sam": 700 }, "requestedBy": ["Kim"], "rating": 8.3, "genres": ["Comedy", "Romance"], "languages": ["French"], "runtime": 122, "library": "Movies", "resolution": 1080, "quality": "Bluray-1080p", "codec": "h264", "studio": "Alpha", "certification": "R", "status": "released", "monitored": true, "server": "Radarr" },
+    { "title": "Big and Forgotten", "year": 1998, "gigabytes": 60, "added": 900, "watched": { "Kim": 800 }, "requestedBy": ["Sam"], "rating": 5.1, "genres": ["Action"], "tags": ["keep"], "runtime": 95, "library": "Movies", "resolution": 2160, "monitored": false, "server": "Radarr" },
+    { "title": "Never Watched", "year": 2010, "gigabytes": 25, "added": 200, "requestedBy": ["Sam", "Kim"], "library": "Kids", "server": "Radarr" },
+    { "title": "Brand New", "year": 2026, "gigabytes": 30, "added": 3, "library": "Movies", "server": "Radarr", "tags": ["new", "keep"] },
+    { "title": "No Date", "gigabytes": 0.5, "library": null, "server": "Plex" },
+    { "title": "Came After", "year": 2024, "gigabytes": 12.5, "added": 100, "library": "Kids", "server": "Radarr", "rating": 6 }
+  ],
+  "examples": [
+    { "name": "nothing chosen", "filters": {}, "finds": ["Amélie's Garden", "Big and Forgotten", "Never Watched", "Brand New", "No Date", "Came After"] },
+    { "name": "search without accents", "filters": { "search": "AMELIE garden" }, "finds": ["Amélie's Garden"] },
+    { "name": "search for the year", "filters": { "search": "2010 never" }, "finds": ["Never Watched"] },
+    { "name": "size, with both ends included", "filters": { "ranges": { "size": [12.5, 30] } }, "finds": ["Never Watched", "Brand New", "Came After"] },
+    { "name": "a size with an open start", "filters": { "ranges": { "size": [null, 4] } }, "finds": ["Amélie's Garden", "No Date"] },
+    { "name": "not watched for a year", "filters": { "ranges": { "idle": [365, null] } }, "finds": ["Big and Forgotten", "Never Watched", "Brand New", "No Date", "Came After"], "uncertain": ["Never Watched", "No Date"] },
+    { "name": "not watched for a time that the history covers", "filters": { "ranges": { "idle": [150, null] } }, "finds": ["Big and Forgotten", "Never Watched", "Brand New", "No Date", "Came After"], "uncertain": [] },
+    { "name": "watched in a certain time", "filters": { "ranges": { "idle": [5, 900] } }, "finds": ["Amélie's Garden", "Big and Forgotten"] },
+    { "name": "exactly as many days ago", "filters": { "ranges": { "idle": [10, 10] } }, "finds": ["Amélie's Garden"] },
+    { "name": "added long ago, where no date is not long ago", "filters": { "ranges": { "age": [100, null] } }, "finds": ["Amélie's Garden", "Big and Forgotten", "Never Watched", "Came After"] },
+    { "name": "one day more is too much", "filters": { "ranges": { "age": [101, null] } }, "finds": ["Amélie's Garden", "Big and Forgotten", "Never Watched"] },
+    { "name": "nobody watched it", "filters": { "ranges": { "watchers": [0, 0] } }, "finds": ["Never Watched", "Brand New", "No Date", "Came After"], "uncertain": ["Never Watched", "No Date"] },
+    { "name": "a rating, where none is not a low one", "filters": { "ranges": { "rating": [null, 6] } }, "finds": ["Big and Forgotten", "Came After"] },
+    { "name": "year and runtime", "filters": { "ranges": { "year": [null, 2001], "runtime": [100, null] } }, "finds": ["Amélie's Garden"] },
+    { "name": "requested by one of two people", "filters": { "choices": { "requestedBy": ["Kim"] } }, "finds": ["Amélie's Garden", "Never Watched"] },
+    { "name": "requested by nobody", "filters": { "choices": { "requestedBy": ["(nobody)"] } }, "finds": ["Brand New", "No Date", "Came After"] },
+    { "name": "not watched by someone", "filters": { "choices": { "notWatchedBy": ["Sam"] } }, "finds": ["Big and Forgotten", "Never Watched", "Brand New", "No Date", "Came After"] },
+    { "name": "watched by someone", "filters": { "choices": { "watchedBy": ["Sam", "Alex"] } }, "finds": ["Amélie's Garden"] },
+    { "name": "the one who asked never watched it", "filters": { "requester": "not-watched" }, "finds": ["Big and Forgotten", "Never Watched"], "uncertain": ["Never Watched"] },
+    { "name": "the one who asked watched it", "filters": { "requester": "watched" }, "finds": ["Amélie's Garden"] },
+    { "name": "one library", "filters": { "choices": { "library": ["Kids"] } }, "finds": ["Never Watched", "Came After"] },
+    { "name": "not in a library", "filters": { "choices": { "library": ["(none)"] } }, "finds": ["No Date"] },
+    { "name": "two libraries", "filters": { "choices": { "library": ["(none)", "Kids"] } }, "finds": ["Never Watched", "No Date", "Came After"] },
+    { "name": "a tag, or none", "filters": { "choices": { "tag": ["(none)", "new"] } }, "finds": ["Amélie's Garden", "Never Watched", "Brand New", "No Date", "Came After"] },
+    { "name": "without a tag", "filters": { "choices": { "notTag": ["keep"] } }, "finds": ["Amélie's Garden", "Never Watched", "No Date", "Came After"] },
+    { "name": "several at once", "filters": { "ranges": { "idle": [300, null], "age": [30, null] }, "choices": { "library": ["Movies"], "resolution": ["2160"], "monitored": ["no"] } }, "finds": ["Big and Forgotten"] },
+    { "name": "what only one title has", "filters": { "choices": { "genre": ["Romance"], "language": ["French"], "quality": ["Bluray-1080p"], "codec": ["h264"], "studio": ["Alpha"], "certification": ["R"], "status": ["released"], "monitored": ["yes"], "server": ["Radarr"] } }, "finds": ["Amélie's Garden"] },
+    { "name": "an empty list chooses nothing", "filters": { "search": "", "requester": "any", "ranges": {}, "choices": { "genre": [] } }, "finds": ["Amélie's Garden", "Big and Forgotten", "Never Watched", "Brand New", "No Date", "Came After"] }
+  ],
+  "seriesItems": [
+    { "title": "Old and Finished", "gigabytes": 80, "added": 900, "newest": 850, "server": "Sonarr" },
+    { "title": "New Season", "gigabytes": 90, "added": 900, "newest": 4, "server": "Sonarr" },
+    { "title": "Upgraded Long Ago", "gigabytes": 40, "added": 100, "newest": 700, "server": "Sonarr" },
+    { "title": "Not Known", "gigabytes": 70, "added": 900, "server": "Sonarr" },
+    { "title": "Not in Plex", "gigabytes": 30, "added": 900, "newest": 880, "watched": { "Kim": 700 }, "server": "Sonarr", "doubt": "NotInServer" },
+    { "title": "Same Name", "gigabytes": 20, "added": 900, "newest": 870, "watched": { "Kim": 600 }, "server": "Sonarr", "doubt": "LoosePlays" },
+    { "title": "Lost by Sonarr", "gigabytes": 10, "added": 900, "newest": 860, "watched": { "Kim": 500 }, "server": "Plex", "doubt": "LostByManager" }
+  ],
+  "seriesExamples": [
+    { "name": "the newest episode counts for a series", "filters": { "ranges": { "age": [365, null] } }, "finds": ["Old and Finished", "Not in Plex", "Same Name", "Lost by Sonarr"], "uncertain": ["Lost by Sonarr"] },
+    { "name": "a new season makes a series new", "filters": { "ranges": { "age": [null, 30] } }, "finds": ["New Season"] },
+    { "name": "a series can't be older than when it was added", "filters": { "ranges": { "age": [90, 200] } }, "finds": ["Upgraded Long Ago"] },
+    { "name": "a history that starts after the series was added is uncertain", "filters": { "ranges": { "idle": [365, null] } }, "finds": ["Old and Finished", "New Season", "Upgraded Long Ago", "Not Known", "Not in Plex", "Same Name", "Lost by Sonarr"], "uncertain": ["Old and Finished", "New Season", "Not Known", "Not in Plex", "Same Name", "Lost by Sonarr"] }
+  ]
+}

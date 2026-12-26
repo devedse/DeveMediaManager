@@ -1,42 +1,24 @@
-import { existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { enterUsername, expecting, fakes, message as messageOn, openPage, useApp, user, waitForSync as waitForSyncOn, watchProblems } from './helpers'
 
-const fakes = process.env.FAKES_URL!
-const user = { username: 'demo', password: 'demo-password' }
-const state = join(tmpdir(), 'devemediamanager-e2e.json')
-const problems: string[] = []
-
-function watchProblems(page: Page) {
-  page.on('pageerror', (error) => problems.push(String(error)))
-  page.on('console', (message) => ['error', 'warning'].includes(message.type()) && !message.text().includes('status of 400') && problems.push(message.text()))
-}
-
+const app = useApp()
 let page: Page
-test.beforeAll(async ({ browser }) => {
-  page = await browser.newPage({ storageState: existsSync(state) ? state : undefined })
-  watchProblems(page)
-  // After a test that fails, Playwright starts over in a new browser. The app still has the account then.
-  if ((await page.request.get('/api/settings')).status() === 401) await page.request.post('/api/account/login', { data: user })
-})
-test.afterAll(() => page.context().storageState({ path: state }))
-test.afterEach(() => {
-  expect(problems.splice(0), 'nothing went wrong in the browser').toEqual([])
-})
+test.beforeEach(() => void (page = app.page))
 
-const message = (text: string | RegExp) => expect(page.locator('.v-snackbar__content').last()).toHaveText(text)
+const message = (text: string | RegExp) => messageOn(page, text)
 const card = (name: string) => page.getByRole('form', { name, exact: true })
-const waitForSync = () => expect(page.getByRole('button', { name: 'Sync now' })).toBeEnabled({ timeout: 25_000 })
+const waitForSync = () => waitForSyncOn(page)
 
 test('the first visitor makes an account', async () => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Welcome to DeveMediaManager' })).toBeVisible()
-  await page.getByLabel('Username').fill(user.username)
+  await enterUsername(page, user.username)
   await page.getByLabel('Password', { exact: true }).fill(user.password)
   await page.getByLabel('Password again').fill('something else')
-  await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page.getByRole('alert')).toHaveText('The passwords are not the same.')
+  await expecting([/^screen: The passwords are not the same\.$/], async () => {
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByRole('alert')).toHaveText('The passwords are not the same.')
+  })
   await page.getByLabel('Password again').fill(user.password)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page).toHaveURL('/services')
@@ -49,33 +31,45 @@ test('services come over from Maintainerr', async () => {
   await page.getByRole('button', { name: 'Import from Maintainerr' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Address of Maintainerr').fill(`${fakes}/nothing-here`)
-  await dialog.getByRole('button', { name: 'Read settings' }).click()
-  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expecting([/^400 POST \/api\/import\/maintainerr\/address/, /^screen: .*Maintainerr/], async () => {
+    await dialog.getByRole('button', { name: 'Read settings' }).click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+  })
   await dialog.getByLabel('Address of Maintainerr').fill(`${fakes}/maintainerr`)
   await dialog.getByRole('button', { name: 'Read settings' }).click()
-  await dialog.getByRole('button', { name: 'Import 6 services' }).click()
-  await expect(dialog.getByRole('heading', { name: 'Import finished' })).toBeVisible()
+  // One of them is an old server that isn't there anymore.
+  await expecting([/^screen: .*Radarr 4K.*nothing is listening/], async () => {
+    await dialog.getByRole('button', { name: 'Import 6 services' }).click()
+    await expect(dialog.getByRole('heading', { name: 'Import finished' })).toBeVisible()
+  })
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Sonarr' })).toContainText('Sonarr 4')
   await dialog.getByRole('button', { name: 'Done' }).click()
   await waitForSync()
 })
 
+// Radarr 4K came along with the import, and doesn't work until it is deleted.
+const brokenRadarr = [/^screen: 1 of 2 servers not working$/]
+
 test('Plex is connected by signing in', async () => {
-  await page.goto('/services')
-  await page.getByRole('link', { name: /^Plex/ }).click()
+  await expecting(brokenRadarr, async () => {
+    await page.goto('/services')
+    await page.getByRole('link', { name: /^Plex/ }).click()
+  })
   await page.getByRole('button', { name: 'Add Plex server' }).click()
   const popup = page.waitForEvent('popup')
   await page.getByRole('button', { name: 'Sign in with Plex' }).click()
   const plex = await popup
-  await plex.getByRole('button').click()
+  await plex.getByRole('button', { name: 'Sign in as the demo user' }).click()
   await expect(page.getByText('Only addresses that work from here')).toBeVisible()
 
   // The account also has an old installation with the same name. The one that answers is chosen, and an error about the other doesn't stay.
   const problem = page.getByText("Demo doesn't answer at any address")
   await expect(problem).toBeHidden()
-  await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
-  await page.getByRole('option', { name: /doesn't answer, last seen 6 months ago/ }).click()
-  await expect(problem).toBeVisible()
+  await expecting([/^screen: Demo doesn't answer at any address/], async () => {
+    await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
+    await page.getByRole('option', { name: /doesn't answer, last seen 6 months ago/ }).click()
+    await expect(problem).toBeVisible()
+  })
   await page.getByRole('combobox', { name: 'Server', exact: true }).press('ArrowDown')
   await page.getByRole('option', { name: /1\.43\.0\.10162, answers/ }).click()
   await expect(problem).toBeHidden()
@@ -87,16 +81,20 @@ test('Plex is connected by signing in', async () => {
 
 test('one service can have several servers', async () => {
   await page.goto('/services/plex')
-  await page.getByRole('navigation', { name: 'Services' }).getByRole('link', { name: 'Radarr' }).click()
-  await expect(page.getByRole('form')).toHaveCount(2)
-  await expect(card('Radarr 4K')).toContainText('nothing is listening')
+  await expecting([/^screen: Radarr 4K can't be reached: nothing is listening/], async () => {
+    await page.getByRole('navigation', { name: 'Services' }).getByRole('link', { name: 'Radarr' }).click()
+    await expect(page.getByRole('form')).toHaveCount(2)
+    await expect(card('Radarr 4K')).toContainText('nothing is listening')
+  })
 
   await page.getByRole('button', { name: 'Add Radarr server' }).click()
   const added = card('New Radarr server')
   await added.getByLabel('Address').fill(`${fakes}/sonarr`)
   await added.getByLabel('API key').fill('demo')
-  await added.getByRole('button', { name: 'Test connection' }).click()
-  await expect(added).toContainText('This is the address of Sonarr')
+  await expecting([/^screen: This is the address of Sonarr, not of Radarr/], async () => {
+    await added.getByRole('button', { name: 'Test connection' }).click()
+    await expect(added).toContainText('This is the address of Sonarr')
+  })
   await added.getByRole('button', { name: 'Cancel' }).click()
 
   await card('Radarr 4K').getByRole('button', { name: 'Delete' }).click()
@@ -236,7 +234,7 @@ test('settings are saved, and there can be more accounts', async ({ browser }) =
 
   const other = await browser.newPage()
   await other.goto('/settings/about')
-  await other.getByLabel('Username').fill('second')
+  await enterUsername(other, 'second')
   await other.getByLabel('Password').fill('wrong password')
   await other.getByRole('button', { name: 'Log in' }).click()
   await expect(other.getByRole('alert')).toContainText("don't match")
@@ -261,12 +259,12 @@ test('the colors can be light or dark', async () => {
   await expect.poll(background).toBe('rgb(38, 38, 42)')
 })
 
-const pages = ['/', '/movies', '/series', '/downloads', '/activity', '/services', '/services/plex', '/services/radarr', '/services/qbittorrent', '/settings', '/settings/accounts', '/settings/about']
+const pages = ['/', '/movies', '/movies?tab=excluded', '/series', '/downloads', '/torrents', '/leftovers', '/duplicates', '/activity', '/services', '/services/plex', '/services/radarr', '/services/qbittorrent', '/settings', '/settings/folders', '/settings/accounts', '/settings/about']
 const sizes = { desktop: { width: 1500, height: 950 }, phone: { width: 390, height: 844 } }
 
 for (const [name, viewport] of Object.entries(sizes)) {
   test(`nothing moves or gets squeezed while a page loads on a ${name}`, async ({ browser }) => {
-    test.setTimeout(90_000)
+    test.setTimeout(150_000)
     // Without anything that was remembered: this is the first visit in this browser.
     const { cookies } = await page.context().storageState()
     const context = await browser.newContext({ viewport, storageState: { cookies, origins: [] } })
@@ -312,7 +310,7 @@ test('after logging out you come back to the page you were on', async () => {
   await page.getByRole('button', { name: 'Log out' }).click()
   await page.goto('/series')
   await expect(page).toHaveURL('/login?to=/series')
-  await page.getByLabel('Username').fill(user.username)
+  await enterUsername(page, user.username)
   await page.getByLabel('Password').fill(user.password)
   await page.getByRole('button', { name: 'Log in' }).click()
   await expect(page).toHaveURL('/series')

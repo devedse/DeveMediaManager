@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { mdiAlertCircle } from '@mdi/js'
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/api'
 import FormField from '@/components/FormField.vue'
@@ -15,6 +15,10 @@ const repeated = ref('')
 const problem = ref('')
 const busy = ref(false)
 const isHelpOpen = ref(false)
+
+// The autofocus of the text field does it again a moment later, and then what someone types ends up in the wrong field.
+const first = ref<{ focus: () => void }>()
+onMounted(() => first.value?.focus())
 
 async function submit() {
   problem.value = ''
@@ -43,7 +47,7 @@ async function submit() {
     <h1>{{ isNew ? 'Welcome to DeveMediaManager' : 'DeveMediaManager' }}</h1>
     <p class="soft">{{ isNew ? 'Choose a username and password. You need them to log in from now on.' : 'Log in to continue.' }}</p>
     <form class="panel" @submit.prevent="submit">
-      <FormField v-slot="{ id }" label="Username"><v-text-field :id="id" v-model="username" autocomplete="username" autofocus required /></FormField>
+      <FormField v-slot="{ id }" label="Username"><v-text-field :id="id" ref="first" v-model="username" autocomplete="username" required /></FormField>
       <FormField label="Password">
         <template #default="{ id }"><v-text-field :id="id" v-model="password" type="password" :autocomplete="isNew ? 'new-password' : 'current-password'" required /></template>
         <template v-if="isNew" #help>At least 8 characters.</template>

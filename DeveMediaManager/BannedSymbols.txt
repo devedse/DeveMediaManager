@@ -4,3 +4,10 @@ M:System.IO.Directory.Delete(System.String);Deleting a folder skips the activity
 M:System.IO.Directory.Delete(System.String,System.Boolean);Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.
 M:System.IO.DirectoryInfo.Delete;Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.
 M:System.IO.DirectoryInfo.Delete(System.Boolean);Deleting a folder skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.File.Move(System.String,System.String);Changing a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.File.Move(System.String,System.String,System.Boolean);Changing a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.FileInfo.MoveTo(System.String);Changing a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.FileInfo.MoveTo(System.String,System.Boolean);Changing a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.Directory.Move(System.String,System.String);Changing a folder skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.File.CreateHardLink(System.String,System.String);Changing a file skips the activity log. Do it through IActivityRunner.RunAsync.
+M:System.IO.FileInfo.CreateAsHardLink(System.String);Changing a file skips the activity log. Do it through IActivityRunner.RunAsync.

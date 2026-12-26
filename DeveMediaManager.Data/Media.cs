@@ -23,12 +23,18 @@ public class MediaItem
     public int? TvdbId { get; set; }
     public string? ImdbId { get; set; }
     public string? Path { get; set; }
+
+    /// <summary>The other places it is in. A media server can have a series in more than one folder, and a movie in more than one file.</summary>
+    public List<string> OtherPaths { get; set; } = [];
     public string? Quality { get; set; }
 
     /// <summary>For series: whether new episodes are still coming, as Sonarr reports it.</summary>
     public string? Status { get; set; }
     public long SizeBytes { get; set; }
     public DateTime? AddedAt { get; set; }
+
+    /// <summary>For a series: when its newest episode came in. Null when that isn't known.</summary>
+    public DateTime? NewestEpisodeAt { get; set; }
     public int EpisodeCount { get; set; }
 
     /// <summary>How many episodes are on disk.</summary>
@@ -39,6 +45,12 @@ public class MediaItem
 
     /// <summary>For a movie the last folder and the name of the file, which are the same in every service, whatever they call the rest of the path.</summary>
     public string? FileKey { get; set; }
+
+    /// <summary>What it is in the media servers, as "number of the service:id over there".</summary>
+    public List<string> ServerKeys { get; set; } = [];
+
+    /// <summary>Why what is known about it may be wrong. Null when all is well.</summary>
+    public Doubt? Doubt { get; set; }
     public bool? Monitored { get; set; }
     public List<string> Genres { get; set; } = [];
     public List<string> Tags { get; set; } = [];
@@ -65,6 +77,19 @@ public class MediaItem
     public string? EpisodesVersion { get; set; }
     public List<MediaSeason> Seasons { get; set; } = [];
     public List<MediaRequest> Requests { get; set; } = [];
+}
+
+/// <summary>Why a title may look as if nobody watched or protects it, while someone does. No rule removes it by itself then.</summary>
+public enum Doubt
+{
+    /// <summary>The media server doesn't show it, or takes it for something else. What people watch of it isn't seen then.</summary>
+    NotInServer,
+
+    /// <summary>Someone watched something with this name, and it isn't known whether that was this one.</summary>
+    LoosePlays,
+
+    /// <summary>Radarr or Sonarr knows it, but can't find its files. Only the media server has those.</summary>
+    LostByManager
 }
 
 public class MediaSeason
@@ -146,6 +171,12 @@ public class MediaRequest
 {
     public int Id { get; set; }
     public int ServiceConnectionId { get; set; }
+
+    /// <summary>The number of the request in the service itself. Null when it was stored by a version that didn't need it.</summary>
+    public int? ExternalId { get; set; }
+
+    /// <summary>The number of the title in the service itself. Every request for the same title has the same one.</summary>
+    public int? ExternalMediaId { get; set; }
     public int MediaItemId { get; set; }
     public required string UserName { get; set; }
     public long? AccountId { get; set; }

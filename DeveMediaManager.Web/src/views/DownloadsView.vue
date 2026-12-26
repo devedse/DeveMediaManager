@@ -68,6 +68,8 @@ onBeforeUnmount(() => {
     <PageHeader title="Downloads" subtitle="What your download clients have right now. This page only looks, and changes nothing.">
       <template v-if="isOn('downloads')">
         <v-btn :prepend-icon="mdiRefresh" variant="tonal" height="40" :loading="isLoading && data !== null" @click="load">Refresh</v-btn>
+      </template>
+      <template v-if="isOn('downloads')" #corner>
         <FeatureSettings feature="downloads" off-text="When this is off, the app doesn't ask your download clients for anything." />
       </template>
     </PageHeader>

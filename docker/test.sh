@@ -4,7 +4,9 @@ set -euo pipefail
 image="$1"
 name="devemediamanager-test-$$"
 volume="$name"
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true' EXIT
+media="$name-media"
+cookies="$(mktemp)"
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$volume" "$media" >/dev/null 2>&1 || true; rm -f "$cookies"' EXIT
 fail() { echo "FAILED: $1"; docker logs "$name" 2>&1 | tail -20; exit 1; }
 
 start() {
@@ -37,6 +39,22 @@ password="$(sed -n 's/^The new password of demo is: //p' <<< "$output")"
 expect "the reset prints nothing but the password and what to do" "$(wc -l <<< "$output")" "2"
 curl -fsS -H 'Content-Type: application/json' -d "{\"username\":\"demo\",\"password\":\"$password\"}" "$address/api/account/login" >/dev/null || fail "the password after a reset"
 expect "a reset leaves no files of root" "$(owners)" "1234:2345 "
+
+# What the app may do with the media folder is what PUID and PGID may do. It never changes who owns something there.
+folders() { curl -fsS -b "$cookies" "http://$(docker port "$name" 8080 | head -1)/api/folders" | grep -oE '"(isThere|canWrite)":[a-z]*' | paste -sd,; }
+curl -fsS -c "$cookies" -H 'Content-Type: application/json' -d "{\"username\":\"demo\",\"password\":\"$password\"}" "$address/api/account/login" >/dev/null
+expect "works without a media folder" "$(folders)" '"isThere":false,"canWrite":false'
+start -e PUID=1234 -e PGID=2345 -v "$media:/media"
+# A folder that is mounted and empty is most likely a disk that wasn't there yet when the container started.
+preview() { curl -fsS -b "$cookies" -H 'Content-Type: application/json' -d '{"filters":{"search":"","requester":"any","ranges":{"age":[30,null]},"choices":{}}}' "http://$(docker port "$name" 8080 | head -1)/api/title-rules/Movie/preview" | grep -o "The folder with your media isn't there right now" || true; }
+expect "rules wait while the media folder is empty" "$(preview)" "The folder with your media isn't there right now"
+docker exec -u 0 "$name" sh -c 'mkdir /media/movies && echo demo > /media/movies/demo.mkv && chown -R 1700:1700 /media'
+start -e PUID=1234 -e PGID=2345 -v "$media:/media"
+expect "sees the media folder of someone else" "$(folders)" '"isThere":true,"canWrite":false'
+expect "leaves the owner of the media alone" "$(docker exec -u 0 "$name" stat -c %u:%g /media/movies/demo.mkv)" "1700:1700"
+start -e PUID=1700 -e PGID=1700 -v "$media:/media"
+expect "can change the media as its owner" "$(folders)" '"isThere":true,"canWrite":true'
+expect "rules go on when the media folder is there" "$(preview)" ""
 
 docker exec -u 0 "$name" chown -R 1500:100 /config
 start --user 1500:100

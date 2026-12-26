@@ -24,6 +24,9 @@ public interface IActivityLog
     /// <summary>Adds many lines at once.</summary>
     Task InfoAsync(IEnumerable<ActivityLine> lines);
 
+    /// <summary>Adds to how much space this activity gave back. Only for what is really free now.</summary>
+    Task FreedAsync(long bytes);
+
     /// <summary>One sentence with the result, shown in the activity list.</summary>
     void Summarize(string summary);
 }
@@ -110,6 +113,12 @@ public sealed class ActivityRunner(IDbContextFactory<AppDbContext> dbFactory, Ti
         public Task InfoAsync(string message, string? path, long? bytes) => AddAsync(ActivityLevel.Info, message, path, bytes);
         public Task WarnAsync(string message, string? path, long? bytes) => AddAsync(ActivityLevel.Warning, message, path, bytes);
         public Task ErrorAsync(string message, string? path = null, long? bytes = null) => AddAsync(ActivityLevel.Error, message, path, bytes);
+
+        public async Task FreedAsync(long bytes)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await db.Activities.Where(a => a.Id == activityId).ExecuteUpdateAsync(set => set.SetProperty(a => a.BytesFreed, a => a.BytesFreed + bytes));
+        }
 
         public Task InfoAsync(IEnumerable<ActivityLine> lines) => AddAsync(ActivityLevel.Info, lines);
 

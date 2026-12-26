@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <None Include="Recorded\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\DeveMediaManager.Web\src\library\filter-examples.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

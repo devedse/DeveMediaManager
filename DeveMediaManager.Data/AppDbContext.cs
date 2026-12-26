@@ -18,6 +18,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<MediaPlay> MediaPlays => Set<MediaPlay>();
     public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();
     public DbSet<MediaPoster> MediaPosters => Set<MediaPoster>();
+    public DbSet<TitleRule> TitleRules => Set<TitleRule>();
+    public DbSet<KeptTitle> KeptTitles => Set<KeptTitle>();
+    public DbSet<ImportRecord> ImportRecords => Set<ImportRecord>();
+    public DbSet<TrackerRule> TrackerRules => Set<TrackerRule>();
+    public DbSet<TorrentRecord> Torrents => Set<TorrentRecord>();
+    public DbSet<Leftover> Leftovers => Set<Leftover>();
+    public DbSet<DuplicateSet> DuplicateSets => Set<DuplicateSet>();
+    public DbSet<Job> Jobs => Set<Job>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -48,6 +56,28 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             item.HasMany(m => m.Seasons).WithOne().HasForeignKey(s => s.MediaItemId).OnDelete(DeleteBehavior.Cascade);
             item.HasMany(m => m.Requests).WithOne().HasForeignKey(r => r.MediaItemId).OnDelete(DeleteBehavior.Cascade);
         });
+        modelBuilder.Entity<KeptTitle>().HasIndex(k => new { k.Kind, k.Key, k.RuleId }).IsUnique();
+        modelBuilder.Entity<TrackerRule>().HasKey(r => r.Tracker);
+        modelBuilder.Entity<TrackerRule>().ComplexProperty(r => r.Auto);
+        modelBuilder.Entity<TitleRule>().ComplexProperty(r => r.Auto);
+        modelBuilder.Entity<FeatureSetting>().ComplexProperty(f => f.Auto);
+        modelBuilder.Entity<Job>().HasIndex(j => j.GroupKey);
+        modelBuilder.Entity<ImportRecord>(record =>
+        {
+            // With the date, because a service that was installed again starts counting from 1.
+            record.HasIndex(r => new { r.ServiceConnectionId, r.ExternalId, r.ImportedAt }).IsUnique();
+            record.HasIndex(r => r.DownloadId);
+        });
+        modelBuilder.Entity<TorrentRecord>(torrent =>
+        {
+            torrent.HasKey(t => new { t.ServiceConnectionId, t.Hash });
+            torrent.HasOne<ServiceConnection>().WithMany().HasForeignKey(t => t.ServiceConnectionId).OnDelete(DeleteBehavior.Cascade);
+            torrent.HasOne<MediaItem>().WithMany().HasForeignKey(t => t.MediaItemId).OnDelete(DeleteBehavior.SetNull);
+            torrent.ComplexCollection(t => t.Files, file => file.ToJson());
+        });
+        modelBuilder.Entity<Leftover>().ComplexCollection(l => l.Files, file => file.ToJson());
+        modelBuilder.Entity<Leftover>().HasIndex(l => l.Path).IsUnique();
+        modelBuilder.Entity<DuplicateSet>().ComplexCollection(d => d.Files, file => file.ToJson());
         modelBuilder.Entity<MediaRequest>().HasOne<ServiceConnection>().WithMany().HasForeignKey(r => r.ServiceConnectionId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<MediaPoster>(poster =>
         {

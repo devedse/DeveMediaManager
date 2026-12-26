@@ -26,6 +26,17 @@
   --heat-3: #4a9af2;
   --heat-4: #7db6f5;
   --heat-5: #c0dbfa;
+
+  /* What a torrent is used for. Checked next to each other for color blindness, and always with their name. */
+  --use-1: #4a9af2;
+  --use-2: #00a888;
+  --use-3: #e76624;
+  --use-4: #9887ef;
+
+  /* What is chosen, and what happens by itself. */
+  --chosen: #3f3222;
+  --auto: #f7a440;
+  --on-auto: #1f1503;
 }
 
 :root[data-theme='light'] {
@@ -53,6 +64,15 @@
   --heat-3: #2f7dd6;
   --heat-4: #1c5cab;
   --heat-5: #123e78;
+
+  --use-1: #2f7dd6;
+  --use-2: #00a586;
+  --use-3: #e8641f;
+  --use-4: #6a4ce2;
+
+  --chosen: #fdeedd;
+  --auto: #a84b06;
+  --on-auto: #ffffff;
 }
 
 /* The space for the scrollbar is always there, so nothing moves sideways when a page gets longer. */

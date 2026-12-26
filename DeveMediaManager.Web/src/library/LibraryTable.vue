@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiImageOffOutline } from '@mdi/js'
+import { mdiImageOffOutline, mdiShieldCheckOutline } from '@mdi/js'
 import { computed, useTemplateRef } from 'vue'
 import { api, type Kind, type LibraryItem } from '@/api'
 import SparkBars from '@/charts/SparkBars.vue'
@@ -9,8 +9,9 @@ import { useWidth } from '@/width'
 import { columnsOf, titleColumn } from './columns'
 import WatcherLine from './WatcherLine.vue'
 
-const props = defineProps<{ kind: Kind; items: LibraryItem[]; columns: string[]; historyStartsAt: string | null }>()
+const props = defineProps<{ kind: Kind; items: LibraryItem[]; columns: string[]; historyStartsAt: string | null; isKept: (item: LibraryItem) => boolean; going: Map<number, string> }>()
 defineEmits<{ open: [item: LibraryItem] }>()
+const selected = defineModel<number[]>('selected', { required: true })
 
 const sortBy = usePreference<{ key: string; order: 'asc' | 'desc' }[]>(`sort.${props.kind}`, [{ key: 'size', order: 'desc' }])
 
@@ -18,13 +19,15 @@ const shown = computed(() => columnsOf(props.kind).filter((column) => props.colu
 const textColumns = computed(() => shown.value.filter((column) => column.text))
 const width = useWidth(useTemplateRef<HTMLElement>('root'))
 const TITLE_WIDTH = 188
+const SELECT_WIDTH = 44
 const SCROLLBAR = 18
 /** The width that all columns together need. */
-const needed = computed(() => shown.value.reduce((sum, column) => sum + column.width!, TITLE_WIDTH))
+const needed = computed(() => shown.value.reduce((sum, column) => sum + column.width!, TITLE_WIDTH + SELECT_WIDTH))
 /** Which part of its extra width each column gets. The title gets at least as much as the others together. */
 const room = computed(() => Math.min(1, Math.max(0, width.value - SCROLLBAR - needed.value) / 2 / Math.max(1, shown.value.reduce((sum, column) => sum + (column.grow ?? 0), 0))))
-const headers = computed(() =>
-  [titleColumn, ...shown.value].map((column) => ({
+const headers = computed(() => [
+  { key: 'data-table-select', title: '', width: SELECT_WIDTH, sortable: false },
+  ...[titleColumn, ...shown.value].map((column) => ({
     key: column.key,
     title: column.title,
     align: column.align ?? ('start' as const),
@@ -32,10 +35,11 @@ const headers = computed(() =>
     value: column.sortValue,
     sort: (a: number | string, b: number | string) => (typeof a === 'number' ? a - (b as number) : a.localeCompare(b as string)),
   })),
-)
+])
 
 const tableWidth = computed(() => `${needed.value}px`)
 
+const rowProps = ({ item }: { item: LibraryItem }) => ({ class: { going: props.going.has(item.id) } })
 const requesters = (item: LibraryItem) => [...new Set(item.requests.map((request) => request.user))]
 const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibility = 'hidden')
 </script>
@@ -43,6 +47,7 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
 <template>
   <div ref="root">
     <v-data-table-virtual
+      v-model="selected"
       v-model:sort-by="sortBy"
       :headers="headers"
       :items="items"
@@ -51,16 +56,29 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
       fixed-header
       must-sort
       hover
+      show-select
+      select-strategy="all"
+      :row-props="rowProps"
       class="library-table"
+      :class="{ selecting: selected.length > 0 }"
       @click:row="(_: Event, row: { item: LibraryItem }) => $emit('open', row.item)"
     >
+      <template #[`header.data-table-select`]="{ allSelected, selectAll, someSelected }">
+        <v-checkbox-btn :model-value="allSelected" :indeterminate="someSelected && !allSelected" :disabled="items.length === 0" density="compact" color="accent" :aria-label="`Select all ${items.length} in this list`" @update:model-value="(value) => selectAll(!!value)" />
+      </template>
+      <template #[`item.data-table-select`]="{ internalItem, isSelected, toggleSelect, index, item }">
+        <div class="select" @click.stop="toggleSelect(internalItem, index, $event as MouseEvent)">
+          <v-checkbox-btn :model-value="isSelected(internalItem)" density="compact" color="accent" :aria-label="`Select ${item.title}`" @click.stop="toggleSelect(internalItem, index, $event as MouseEvent)" />
+        </div>
+      </template>
       <template #[`item.title`]="{ item }">
         <div class="title-cell">
           <img v-if="item.poster" :src="api.posterUrl(item)" alt="" loading="lazy" width="44" height="66" @error="hidePoster" />
           <span v-else class="no-poster"><v-icon :icon="mdiImageOffOutline" size="20" /></span>
           <button type="button" class="title-button" @click.stop="$emit('open', item)">
             <span class="name">{{ item.title }}</span>
-            <span v-if="!item.title.endsWith(`(${item.year})`)" class="small soft d-block">{{ item.year }}</span>
+            <span v-if="going.has(item.id)" class="small going-text d-block">{{ going.get(item.id) }}</span>
+            <span v-else-if="isKept(item) || !item.title.endsWith(`(${item.year})`)" class="small soft d-block">{{ item.title.endsWith(`(${item.year})`) ? '' : item.year }} <span v-if="isKept(item)" class="kept" title="No rule finds it, and it can't be removed by hand"><v-icon :icon="mdiShieldCheckOutline" size="15" />Excluded</span></span>
           </button>
         </div>
       </template>
@@ -98,6 +116,13 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
         <template v-if="item.addedAt">
           <div>{{ formatAgo(item.addedAt) }}</div>
           <div class="small soft">{{ formatDate(item.addedAt) }}</div>
+        </template>
+        <span v-else class="soft">–</span>
+      </template>
+      <template #[`item.newestEpisode`]="{ item }">
+        <template v-if="item.newestEpisodeAt">
+          <div>{{ formatAgo(item.newestEpisodeAt) }}</div>
+          <div class="small soft">{{ formatDate(item.newestEpisodeAt) }}</div>
         </template>
         <span v-else class="soft">–</span>
       </template>
@@ -139,7 +164,34 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
 
 .library-table :deep(td:first-child),
 .library-table :deep(th:first-child) {
-  padding-left: 16px !important;
+  padding: 0 0 0 8px !important;
+}
+
+/* Room for the bar with what you can do, so the last rows don't stay below it. */
+.library-table.selecting :deep(.v-table__wrapper) {
+  padding-bottom: 84px;
+}
+
+.library-table :deep(tr.going) {
+  opacity: 0.55;
+}
+
+.select {
+  align-items: center;
+  cursor: default;
+  display: flex;
+  height: 84px;
+}
+
+.going-text {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.kept {
+  align-items: center;
+  display: inline-flex;
+  gap: 3px;
 }
 
 .library-table :deep(th) {

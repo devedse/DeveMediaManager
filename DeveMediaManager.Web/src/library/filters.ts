@@ -1,5 +1,5 @@
-import type { Kind, LibraryItem } from '@/api'
-import { dayNumber, formatDays, formatNumber, formatRuntime, GB, monthsToDays } from '@/format'
+import type { Doubt, Kind, LibraryItem } from '@/api'
+import { DAY, dayNumber, formatDays, formatNumber, formatRuntime, GB, monthsToDays, plural } from '@/format'
 
 /** Stands for titles without anyone or anything, between the names of those that are there. */
 export const NOBODY = '(nobody)'
@@ -24,6 +24,8 @@ export const noFilters = (): Filters => ({ search: '', requester: 'any', ranges:
 interface SliderDefinition {
   key: SliderKey
   title: string
+  /** What it is called for series, when that is something else. */
+  seriesTitle?: string
   kind?: Kind
   /** Shown right away, and not only under "More filters". */
   isMain?: boolean
@@ -60,7 +62,8 @@ export const sliders: SliderDefinition[] = [
     edges: (highest) => [...upTo(TIMES, highest + 1), Infinity],
     describe: between(formatDays, (t) => `Not for ${t}`, (t) => `In the last ${t}`),
   },
-  { key: 'age', title: 'Added', isMain: true, unit: 'days', value: (i, today) => (i.addedAt ? Math.max(0, today - dayNumber(i.addedAt)) : null), edges: (highest) => upTo(TIMES, highest), describe: between(formatDays, (t) => `Over ${t} ago`, (t) => `In the last ${t}`) },
+  // A new season of an old series is new, so of a series the newest episode counts.
+  { key: 'age', title: 'Added', seriesTitle: 'Newest episode', isMain: true, unit: 'days', value: (i, today) => (i.lastAddedAt ? Math.max(0, today - dayNumber(i.lastAddedAt)) : null), edges: (highest) => upTo(TIMES, highest), describe: between(formatDays, (t) => `Over ${t} ago`, (t) => `In the last ${t}`) },
   {
     key: 'watchers', title: 'People who watched', isMain: true, isCount: true, value: (i) => i.watchers.length, edges: (highest) => Array.from({ length: Math.min(30, highest) + 1 }, (_, i) => i),
     describe: (from, to) => (to === 0 ? 'Nobody' : between(String, (t) => `${t} or more`, (t) => `Up to ${t}`)(from, to)),
@@ -96,6 +99,8 @@ export interface ChoiceDefinition {
 const one = (value: string | null | undefined) => (value ? [value] : [])
 const watchersOf = (item: LibraryItem) => item.watchers.map((watcher) => watcher.user)
 const tagsOf = (item: LibraryItem) => (item.tags.length > 0 ? item.tags : [NONE])
+export const libraryOf = (item: LibraryItem) => item.library || NONE
+export const libraryText = (value: string) => (value === NONE ? 'Not in Plex' : value)
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 export const resolutionText = (resolution: number) => (resolution === 2160 ? '4K' : `${resolution}p`)
@@ -116,7 +121,7 @@ export const choices: ChoiceDefinition[] = [
   { key: 'studio', title: 'Studio or network', values: (i) => one(i.studio) },
   { key: 'status', title: 'Status', values: (i) => one(i.status), label: statusText },
   { key: 'monitored', title: 'Monitored', values: (i) => (i.monitored === null ? [] : [i.monitored ? 'yes' : 'no']), label: capitalize },
-  { key: 'library', title: 'Plex library', values: (i) => one(i.library) },
+  { key: 'library', title: 'Plex library', values: (i) => [libraryOf(i)], label: libraryText },
   { key: 'server', title: 'Service', values: (i) => [i.server] },
 ]
 
@@ -150,6 +155,44 @@ export function readFilters(stored: unknown, kind: Kind): Filters {
   return result
 }
 
+/** Whether two sets of filters find the same, no matter in which order they were chosen. */
+export function sameFilters(a: Filters, b: Filters) {
+  const text = ({ search, requester, ranges, choices }: Filters) =>
+    JSON.stringify([search.trim(), requester, Object.entries(ranges).sort(), Object.entries(choices).filter(([, values]) => values.length > 0).map(([key, values]) => [key, [...values].sort()]).sort()])
+  return text(a) === text(b)
+}
+
+/** A watch history that goes back this far says enough about what nobody ever watched. */
+const ENOUGH_HISTORY_DAYS = 365
+
+/**
+ * Titles of which nobody knows whether someone watched them, for example because they were here before the watch history
+ * starts. An automatic rule leaves them alone. The server has the same check, see TitleFilter.cs.
+ */
+export function findUncertain(items: LibraryItem[], filters: Filters, historyStartsAt: string | null, now: Date) {
+  const usesPlays = filters.requester !== 'any' || filters.ranges.idle || filters.ranges.watchers || filters.choices.watchedBy?.length || filters.choices.notWatchedBy?.length
+  if (!usesPlays) return items.filter((item) => item.doubt === 'LostByManager')
+  const start = historyStartsAt ? Date.parse(historyStartsAt) : 0
+  const isShort = start > now.getTime() - (filters.ranges.idle?.[0] ?? ENOUGH_HISTORY_DAYS) * DAY
+  return items.filter((item) => item.doubt || (isShort && !item.lastWatchedAt && (!item.addedAt || Date.parse(item.addedAt) < start)))
+}
+
+/** Says why that isn't known, with a line for every reason. */
+export function describeUncertain(items: LibraryItem[], kind: Kind, total = 0) {
+  const manager = kind === 'Movie' ? 'Radarr' : 'Sonarr'
+  const reasons: [Doubt | null, (isOne: boolean) => string][] = [
+    [null, (isOne) => `${isOne ? 'was' : 'were'} here before the watch history starts, so nobody knows whether ${isOne ? 'it was' : 'they were'} watched`],
+    ['NotInServer', (isOne) => `can't be found in Plex, so it isn't known whether someone watched ${isOne ? 'it' : 'them'}`],
+    ['LoosePlays', (isOne) => `${isOne ? 'has' : 'have'} the same name as something that was watched, and it isn't clear whether that was ${isOne ? 'it' : 'one of these'}`],
+    ['LostByManager', (isOne) => `${isOne ? 'is' : 'are'} in Plex, but ${manager} can't find the files and may download ${isOne ? 'it' : 'them'} again`],
+  ]
+  return reasons.flatMap(([doubt, describe]) => {
+    const count = items.filter((item) => item.doubt === doubt).length
+    if (count === 0) return []
+    return [`${count === total ? (count > 1 ? 'All of these' : `This ${kind === 'Movie' ? 'movie' : 'series'}`) : kind === 'Movie' ? plural(count, 'movie') : plural(count, 'series', 'series')} ${describe(count === 1)}.`]
+  })
+}
+
 export interface Slider extends SliderDefinition {
   points: number[]
 }
@@ -169,7 +212,7 @@ export function prepare(kind: Kind, items: LibraryItem[], now: Date): Prepared {
     rows,
     sliders: used.map((slider, index) => {
       const known = rows.map((row) => row.values[index]!).filter((value) => value !== null && Number.isFinite(value))
-      return { ...slider, points: slider.edges(Math.max(0, ...known), known.length > 0 ? Math.min(...known) : 0) }
+      return { ...slider, title: (kind === 'Series' && slider.seriesTitle) || slider.title, points: slider.edges(Math.max(0, ...known), known.length > 0 ? Math.min(...known) : 0) }
     }),
     choices: choices.filter(isFor(kind)).map((choice) => ({ ...choice, options: distinct(items.flatMap(choice.values)) })),
   }

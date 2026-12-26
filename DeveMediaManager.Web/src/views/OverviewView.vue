@@ -12,6 +12,7 @@ import PlaceHolder from '@/components/PlaceHolder.vue'
 import SyncStatus from '@/components/SyncStatus.vue'
 import { dayNumber, formatDate, formatDuration, formatNumber, formatSize, plural } from '@/format'
 import { useLibrary } from '@/library/store'
+import SpacePanel from '@/overview/SpacePanel.vue'
 import { buildYear } from '@/library/viewing'
 import ImportDialog from '@/services/ImportDialog.vue'
 import { hasServices, isOn, loadServices, notifyError, services, sync, useRowCount } from '@/state'
@@ -29,8 +30,8 @@ if (!services.value) loadServices().catch(notifyError)
 watch(() => [sync.version, sync.busy], () => api.activity({}).then((page) => (activity.value = page.items.slice(0, ACTIVITIES)), notifyError), { immediate: true })
 
 const kinds = computed(() => [
-  { key: 'movies', title: 'Movies', store: movies },
-  { key: 'series', title: 'Series', store: series },
+  { kind: 'Movie' as const, key: 'movies', title: 'Movies', store: movies },
+  { kind: 'Series' as const, key: 'series', title: 'Series', store: series },
 ].filter((kind) => isOn(kind.key)))
 const isLoaded = computed(() => kinds.value.every(({ store }) => store.library.value && store.year.value))
 const isEmpty = computed(() => isLoaded.value && all.value.length === 0)
@@ -75,7 +76,7 @@ function byLastWatched(items: LibraryItem[]) {
 
 <template>
   <div class="page">
-    <PageHeader title="Overview" subtitle="Your library, and who watches it."><SyncStatus v-if="hasServices !== false" /></PageHeader>
+    <PageHeader title="Overview" subtitle="Your library, who watches it, and what can go."><SyncStatus v-if="hasServices !== false" /></PageHeader>
 
     <EmptyState v-if="hasServices === false" :icon="mdiServerNetworkOutline" title="Connect your services" text="Start with Radarr and Sonarr for your library. Add Plex and Tautulli to see who watched what, and Seerr to see who asked for it.">
       <v-btn color="primary" size="large" to="/services">Go to Services</v-btn>
@@ -93,6 +94,8 @@ function byLastWatched(items: LibraryItem[]) {
           <div class="small soft"><template v-if="isLoaded">{{ tile.note }}</template><PlaceHolder v-else :width="100" /></div>
         </div>
       </div>
+
+      <SpacePanel :kinds="kinds" :is-loaded="isLoaded" />
 
       <div class="columns">
         <section v-for="{ key, title } in kinds" :key="key" class="panel">

@@ -3,11 +3,14 @@ services:
     image: ghcr.io/devedse/devemediamanager:latest
     container_name: devemediamanager
     environment:
-      PUID: 1000 # The user and group that own the config folder. The app runs as them.
+      PUID: 1000 # The user and group that own the config folder and your media. The app runs as them.
       PGID: 1000
       TZ: Etc/UTC
     volumes:
       - ./config:/config
+      # Optional, for torrents, leftovers and duplicates: ONE folder that has both your media and your downloads in it.
+      # Two separate volumes don't work, because a file can't be linked from one to the other.
+      # - /path/to/your/data:/media
     ports:
       - "8080:8080"
     restart: unless-stopped

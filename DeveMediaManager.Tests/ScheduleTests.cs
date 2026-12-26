@@ -44,6 +44,18 @@ public class ScheduleTests
     }
 
     [TestMethod]
+    public async Task After_an_update_it_starts_right_away_and_says_why()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync("radarr");
+        await app.ChangeAsync(db => db.Settings.ExecuteDeleteAsync());
+        Assert.AreEqual("Nothing was copied from the services yet", (await FindDueAsync(app))?.Reason);
+        await app.SyncAsync();
+        await app.ChangeAsync(db => db.Settings.Where(s => s.Key == LibrarySync.AttemptedAtSetting).ExecuteDeleteAsync());
+        Assert.AreEqual("This version looks at more than the one before", (await FindDueAsync(app))?.Reason);
+    }
+
+    [TestMethod]
     public async Task The_schedule_really_starts_a_sync()
     {
         await using var app = await TestApp.StartAsync();

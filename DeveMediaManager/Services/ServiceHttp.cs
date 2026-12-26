@@ -69,20 +69,29 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new ServiceException(ServiceProblem.Refused, service.ApiKey is null
                     ? $"{service.Name} did not accept the username and password."
                     : $"{service.Name} did not accept the key. Check that it is copied completely.") { Answer = refusal },
-                HttpStatusCode.NotFound => NotTheService(service),
+                HttpStatusCode.NotFound => NotTheService(service, status: status),
                 HttpStatusCode.TooManyRequests => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} says it gets too many requests. Try again later."),
                 HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout =>
-                    new ServiceException(ServiceProblem.Unreachable, $"{service.Name} isn't available right now ({(int)status}). It may still be starting."),
-                >= HttpStatusCode.InternalServerError => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} answered with an error ({(int)status}). Check its own logs."),
-                _ => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} answered with an unexpected status ({(int)status}).")
+                    new ServiceException(ServiceProblem.Unreachable, $"{service.Name} isn't available right now ({(int)status}). It may still be starting.") { Status = status },
+                >= HttpStatusCode.InternalServerError => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} answered with an error ({(int)status}). Check its own logs.") { Status = status },
+                _ => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} answered with an unexpected status ({(int)status}).") { Status = status }
             };
         }
     }
 
+    /// <summary>For changes, of which only it matters that they worked.</summary>
+    public async Task ChangeAsync(ServiceEndpoint service, HttpMethod method, string path, CancellationToken ct, Action<HttpRequestHeaders>? headers = null, HttpContent? content = null)
+    {
+        using var request = new HttpRequestMessage(method, BuildUri(service, path)) { Content = content };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        headers?.Invoke(request.Headers);
+        using var response = await SendAsync(service, request, ct);
+    }
+
     public static Uri BuildUri(ServiceEndpoint service, string path) => new(service.Url.TrimEnd('/') + path);
 
-    public static ServiceException NotTheService(ServiceEndpoint service, Exception? inner = null) =>
-        new(ServiceProblem.WrongAddress, $"Something answered at this address, but it isn't {service.Name}. Check the port, and the base path if you use one.", inner);
+    public static ServiceException NotTheService(ServiceEndpoint service, Exception? inner = null, HttpStatusCode? status = null) =>
+        new(ServiceProblem.WrongAddress, $"Something answered at this address, but it isn't {service.Name}. Check the port, and the base path if you use one.", inner) { Status = status };
 
     /// <summary>For an answer that lacks what must be in it. Reading it as "nothing there" would make everything seem gone.</summary>
     public static ServiceException Unexpected(ServiceEndpoint service, string what) =>

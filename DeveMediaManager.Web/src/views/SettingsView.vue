@@ -3,21 +3,23 @@ import { computed } from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
 import AboutTab from '@/settings/AboutTab.vue'
 import AccountsTab from '@/settings/AccountsTab.vue'
+import FoldersTab from '@/settings/FoldersTab.vue'
 import GeneralTab from '@/settings/GeneralTab.vue'
 
 const props = defineProps<{ tab?: string }>()
 
 const tabs = [
   { key: '', title: 'General', to: '/settings' },
+  { key: 'folders', title: 'Folders', to: '/settings/folders' },
   { key: 'accounts', title: 'Accounts', to: '/settings/accounts' },
   { key: 'about', title: 'About', to: '/settings/about' },
 ]
-const view = computed(() => ({ accounts: AccountsTab, about: AboutTab })[props.tab ?? ''] ?? GeneralTab)
+const view = computed(() => ({ folders: FoldersTab, accounts: AccountsTab, about: AboutTab })[props.tab ?? ''] ?? GeneralTab)
 </script>
 
 <template>
   <div class="page">
-    <PageHeader title="Settings" subtitle="For the app as a whole. Movies, Series and Downloads have their own settings on their page." />
+    <PageHeader title="Settings" subtitle="For the app as a whole. Every page has its own settings behind the gear at the top." />
     <nav aria-label="Settings">
       <router-link v-for="item in tabs" :key="item.key" :to="item.to" :class="{ active: item.key === (tab ?? '') }">{{ item.title }}</router-link>
     </nav>
@@ -50,5 +52,17 @@ nav a:focus-visible {
 nav a.active {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+@media (max-width: 700px) {
+  nav {
+    gap: 14px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  nav a {
+    margin-bottom: 0;
+  }
 }
 </style>

@@ -1,3 +1,4 @@
+using System.Net;
 using DeveMediaManager.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,8 +21,17 @@ public static class PlexEndpoints
 
         group.MapGet("/sign-in/{id:guid}", (Guid id, PlexTvClient plex, PlexSignIns signIns, CancellationToken ct) => TryAsync(async () =>
         {
-            if (signIns.Find(id) is not { } signIn) return Results.Problem("This sign-in took too long. Start it again.", statusCode: StatusCodes.Status410Gone);
-            signIn.Token ??= await plex.FindTokenAsync(signIn.Pin, ct);
+            var gone = Results.Problem("This sign-in took too long. Start it again.", statusCode: StatusCodes.Status410Gone);
+            if (signIns.Find(id) is not { } signIn) return gone;
+            try
+            {
+                signIn.Token ??= await plex.FindTokenAsync(signIn.Pin, ct);
+            }
+            catch (ServiceException ex) when (ex.Status == HttpStatusCode.NotFound)
+            {
+                return gone; // Plex forgot the code, which it does after a while.
+            }
+
             return Results.Ok(new SignInStatusDto(signIn.Token is not null));
         }));
 

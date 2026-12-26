@@ -1,0 +1,68 @@
+using System.Security.Claims;
+using DeveMediaManager.Accounts;
+using DeveMediaManager.Activities;
+using DeveMediaManager.Data;
+using DeveMediaManager.Removal;
+using DeveMediaManager.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace DeveMediaManager.Disk;
+
+public static class FolderEndpoints
+{
+    /// <param name="Service">What the service calls the folder.</param>
+    /// <param name="Here">Where it is in the media folder.</param>
+    public record FolderDto(string Service, string Here, int Matches, bool IsCertain, bool IsChosen);
+    public record ServiceFoldersDto(int Id, string Type, string Name, IReadOnlyList<FolderDto> Folders);
+
+    /// <param name="WasThere">Whether it isn't there now, and was before. Rules wait for it then.</param>
+    /// <param name="CanWrite">Whether this app may change files, as far as the folder itself tells.</param>
+    public record FoldersDto(string Root, bool IsThere, bool WasThere, bool CanWrite, long FreeBytes, long TotalBytes, IReadOnlyList<ServiceFoldersDto> Services);
+    public record FolderChoice(string Service, string Here);
+
+    public static void MapFolderEndpoints(this RouteGroupBuilder api)
+    {
+        api.MapGet("/folders", async (AppDbContext db, ServiceStore services, FolderSettings folders, MediaDisk disk, CancellationToken ct) =>
+        {
+            var list = new List<ServiceFoldersDto>();
+            foreach (var connection in (await db.ServiceConnections.AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct)).Where(c => services.FindIntegration(c.Type) is ILibrarySource or IMediaServer or IDownloadSource))
+            {
+                var chosen = await folders.GetChosenAsync(connection.Id, ct);
+                var found = (await folders.GetFoundAsync(connection.Id, ct)).Where(folder => chosen.All(own => own.Service != folder.Service)).Take(4);
+                list.Add(new ServiceFoldersDto(connection.Id, connection.Type, connection.Name, [.. chosen.Select(f => new FolderDto(f.Service, f.Here, 0, true, true)), .. found.Select(f => new FolderDto(f.Service, f.Here, f.Matches, f.IsCertain, false))]));
+            }
+
+            var (free, total) = disk.IsThere ? disk.GetSpace() : (0, 0);
+            return new FoldersDto(disk.Root, disk.IsThere, !disk.IsThere && await folders.WasThereAsync(ct), disk.IsThere && disk.CanWrite, free, total, list);
+        });
+
+        api.MapDelete("/folders", async (FolderSettings folders, MediaDisk disk, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            if (disk.IsThere) return Results.Problem("The media folder is there, so the app uses it.", statusCode: StatusCodes.Status400BadRequest);
+            await folders.ForgetFoundAsync(ct);
+            await activities.RecordAsync(new(ActivityKind.Settings, "Go on without the media folder", "Changed on the Settings page", user.UserName()), "Rules for movies and series no longer wait for it. This app can't see what else is in the folder of a title, or whether a download still uses it.");
+            return Results.NoContent();
+        });
+
+        api.MapPut("/folders/{id:int}", async (int id, IReadOnlyList<FolderChoice> chosen, AppDbContext db, FolderSettings folders, MediaDisk disk, IActivityRunner activities, AutoPauser pauser, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
+            if (await db.ServiceConnections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct) is not { } connection) return Results.NotFound();
+            var checkedFolders = new List<PathMap.Folder>();
+            foreach (var (service, here) in chosen)
+            {
+                if (string.IsNullOrWhiteSpace(service) || string.IsNullOrWhiteSpace(here)) return Problem("Fill in both folders.");
+                var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(here.Trim()));
+                if (!DiskScan.IsIn(local, disk.Root)) return Problem($"{local} is not in {disk.Root}, and this app stays inside that folder.");
+                if (!Directory.Exists(local)) return Problem($"The folder {local} doesn't exist here.");
+                checkedFolders.Add(new PathMap.Folder(service.Trim(), local, 0, true));
+            }
+
+            if (checkedFolders.Select(folder => folder.Service).Distinct().Count() != checkedFolders.Count) return Problem("Every folder of the service can only be in one place.");
+            await pauser.PauseForFoldersAsync(connection, user.UserName(), ct);
+            await folders.SetChosenAsync(id, checkedFolders);
+            await activities.RecordAsync(new(ActivityKind.Settings, $"Change the folders of {connection.Name}", "Changed on the Settings page", user.UserName()), checkedFolders.Count == 0 ? "They are found by themselves again" : string.Join(", ", checkedFolders.Select(folder => $"{folder.Service} is {folder.Here}")));
+            return Results.NoContent();
+        });
+    }
+}

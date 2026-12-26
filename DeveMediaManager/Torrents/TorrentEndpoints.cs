@@ -1,0 +1,102 @@
+using System.Security.Claims;
+using DeveMediaManager.Accounts;
+using DeveMediaManager.Activities;
+using DeveMediaManager.Data;
+using DeveMediaManager.Disk;
+using DeveMediaManager.Infrastructure;
+using DeveMediaManager.Jobs;
+using DeveMediaManager.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace DeveMediaManager.Torrents;
+
+public static class TorrentEndpoints
+{
+    public record FileDto(string Path, long SizeBytes, string? UsedAt);
+    public record TorrentDto(int ClientId, string Hash, string Name, string? Tracker, string? Category, long SizeBytes, TorrentUse Use, long UnusedBytes, long FreesBytes, bool CanGo, DateTime? CanGoAt, string Explanation, bool SharesFiles, bool MayBeOnlyCopy,
+        DateTime? AddedAt, DateTime? FinishedAt, bool IsStopped, long SeedingSeconds, double? Ratio, int? ItemId, int FileCount);
+    public record RuleDto(string Tracker, RemovalMode Mode, double MinimumDays, double? MinimumRatio, string? PausedBecause);
+
+    /// <param name="Confirmed">With Auto: how many torrents were in the list that someone agreed to.</param>
+    public record RuleUpdate(string Tracker, RemovalMode Mode, double MinimumDays, double? MinimumRatio, int? Confirmed);
+
+    /// <param name="HasMedia">Whether the media folder is connected.</param>
+    public record TorrentsDto(bool HasMedia, DateTime? CheckedAt, IReadOnlyList<TorrentDto> Torrents, IReadOnlyList<RuleDto> Rules);
+    public record TorrentId(int ClientId, string Hash);
+
+    public static void MapTorrentEndpoints(this RouteGroupBuilder api)
+    {
+        var group = api.MapGroup("/torrents");
+        group.MapGet("", async (AppDbContext db, MediaDisk disk, CancellationToken ct) =>
+        {
+            var torrents = await db.Torrents.AsNoTracking().OrderByDescending(t => t.SizeBytes).ToListAsync(ct);
+            return new TorrentsDto(disk.IsThere, torrents.Count == 0 ? null : torrents.Max(t => t.CheckedAt), torrents.Select(t => new TorrentDto(t.ServiceConnectionId, t.Hash, t.Name, t.Tracker, t.Category, t.SizeBytes, t.Use, t.UnusedBytes, t.FreesBytes, t.CanGo, t.CanGoAt,
+                t.Explanation, t.SharesFiles, t.MayBeOnlyCopy, t.AddedAt, t.FinishedAt, t.IsStopped, t.SeedingSeconds, t.Ratio, t.MediaItemId, t.Files.Count)).ToList(),
+                (await db.TrackerRules.AsNoTracking().OrderBy(r => r.Tracker).ToListAsync(ct)).Select(r => new RuleDto(r.Tracker, r.Mode, r.MinimumDays, r.MinimumRatio, r.Auto.PausedBecause)).ToList());
+        });
+        group.MapGet("/{clientId:int}/{hash}/files", async (int clientId, string hash, AppDbContext db, CancellationToken ct) =>
+            await db.Torrents.AsNoTracking().FirstOrDefaultAsync(t => t.ServiceConnectionId == clientId && t.Hash == hash, ct) is { } torrent ? Results.Ok(torrent.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).Select(f => new FileDto(f.Path, f.SizeBytes, f.UsedAt))) : Results.NotFound());
+
+        group.MapPost("/check", async (JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check the torrents", "Started by hand", user.UserName(), "check-torrents")], ct);
+            return Results.Accepted();
+        });
+
+        group.MapPut("/rules", SaveRuleAsync);
+        group.MapDelete("/rules/{tracker}", async (string tracker, AppDbContext db, JobQueue jobs, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            if (await db.TrackerRules.FirstOrDefaultAsync(r => r.Tracker == tracker, ct) is not { } rule) return Results.NotFound();
+            db.TrackerRules.Remove(rule);
+            await db.SaveChangesAsync(ct);
+            await jobs.CancelAsync(TorrentCheck.GroupOf(tracker), ct);
+            await activities.RecordAsync(new(ActivityKind.Settings, $"Remove the rule for {tracker}", "Changed on the Torrents page", user.UserName()), "Its torrents are never touched.");
+            await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check the torrents", $"The rule for {tracker} was removed", user.UserName(), "check-torrents")], ct);
+            return Results.NoContent();
+        });
+
+        group.MapPost("/remove", async (IReadOnlyList<TorrentId> chosen, AppDbContext db, JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var hashes = chosen.Select(c => c.Hash).ToList();
+            var found = (await db.Torrents.AsNoTracking().Where(t => hashes.Contains(t.Hash)).ToListAsync(ct)).Where(t => chosen.Contains(new TorrentId(t.ServiceConnectionId, t.Hash))).ToList();
+            if (found.Count == 0 || found.Count != chosen.Count) return Results.Problem("Some of these torrents are gone already. Look at the list again.", statusCode: StatusCodes.Status400BadRequest);
+            if (found.FirstOrDefault(t => t.Files.Any(f => f.UsedAt == f.Path)) is { } direct) return Results.Problem($"The library uses the files of {direct.Name} straight from the folder of the torrent, so it can't be removed.", statusCode: StatusCodes.Status400BadRequest);
+            var together = $"by-hand:{Guid.NewGuid():N}";
+            var added = await jobs.AddAsync(found.Select(t => TorrentCheck.CreateJob(t, false, user.UserName(), together)).ToList(), ct);
+            return Results.Ok(new { Added = added });
+        });
+    }
+
+    private static async Task<IResult> SaveRuleAsync(RuleUpdate update, AppDbContext db, JobQueue jobs, TorrentCheck check, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct)
+    {
+        IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
+        if (string.IsNullOrWhiteSpace(update.Tracker) || update.Tracker.Length > 253) return Problem("Choose a tracker.");
+        if (update.MinimumDays is < 0 or > 3650 || double.IsNaN(update.MinimumDays)) return Problem("Choose between 0 and 3,650 days.");
+        if (update.MinimumRatio is <= 0 or > 1000) return Problem("Choose a ratio between 0 and 1,000.");
+
+        var rule = await db.TrackerRules.FirstOrDefaultAsync(r => r.Tracker == update.Tracker, ct);
+        var isNew = rule is null;
+        rule ??= db.TrackerRules.Add(new TrackerRule { Tracker = update.Tracker }).Entity;
+        var isChanged = isNew || rule.MinimumDays != update.MinimumDays || rule.MinimumRatio != update.MinimumRatio;
+        // The list to agree to only follows from the new rule after a check, so that comes first.
+        if (update.Mode == RemovalMode.Auto && isChanged) return Problem("Save the rule first, and look at what it would remove before you make it automatic.");
+        if (update.Mode == RemovalMode.Auto && (rule.Mode != RemovalMode.Auto || rule.Auto.PausedBecause is not null))
+        {
+            var ready = await db.Torrents.CountAsync(t => t.Tracker == rule.Tracker && t.CanGo, ct);
+            if (update.Confirmed is not { } confirmed) return Problem("Look at what it would remove before you make it automatic.");
+            if (ready > confirmed) return Problem($"By now {Text.Count(ready, "torrent")} can go, instead of {Text.Number(confirmed)}. Look at the list again.");
+            rule.Auto.Confirm(ready);
+        }
+
+        var wasAuto = rule.Mode == RemovalMode.Auto;
+        (rule.Mode, rule.MinimumDays, rule.MinimumRatio) = (update.Mode, update.MinimumDays, update.MinimumRatio);
+        if (rule.Mode == RemovalMode.Manual) rule.Auto = new AutoState();
+        await db.SaveChangesAsync(ct);
+        await jobs.CancelAsync(TorrentCheck.GroupOf(rule.Tracker), ct);
+        await activities.RecordAsync(new(ActivityKind.Settings, $"{(isNew ? "Add" : "Change")} the rule for {rule.Tracker}", "Changed on the Torrents page", user.UserName()),
+            $"A torrent that is no longer needed can go {(rule.MinimumDays <= 0 ? "at once" : $"after {Text.Days(rule.MinimumDays)} of uploading{(rule.MinimumRatio is { } ratio ? $" or with a ratio of {ratio:0.##}" : "")}")}. {(rule.Mode == RemovalMode.Auto ? "That happens by itself." : "Nothing happens by itself.")}");
+        if (isChanged) await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check the torrents", $"The rule for {rule.Tracker} changed", user.UserName(), "check-torrents")], ct);
+        else if (rule.Mode == RemovalMode.Auto && !wasAuto) await check.RunRulesAsync(null, ct);
+        return Results.NoContent();
+    }
+}

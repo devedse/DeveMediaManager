@@ -1,5 +1,7 @@
 using DeveMediaManager.Data;
 using DeveMediaManager.Features;
+using DeveMediaManager.Removal;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeveMediaManager.Library;
@@ -11,7 +13,23 @@ public record LibraryDto(DateTime? HistoryStartsAt, int MinimumPercent, IReadOnl
 public record LibraryItemDto(int Id, string Title, string SortTitle, int? Year, long SizeBytes, DateTime? AddedAt, string? Quality, string? Status, string? Path, string Server, string? Library,
     bool? Monitored, IReadOnlyList<string> Genres, IReadOnlyList<string> Tags, IReadOnlyList<string> Languages, double? Rating, int? RuntimeMinutes, string? Certification, string? Studio, int? Resolution, string? VideoCodec,
     string? Poster, int? TmdbId, int? TvdbId, string? ImdbId, int EpisodeCount, int EpisodeFileCount, DateTime? LastWatchedAt, int PlayCount, IReadOnlyList<int> MonthlyMinutes,
-    IReadOnlyList<SeasonDto> Seasons, IReadOnlyList<WatcherDto> Watchers, IReadOnlyList<RequestDto> Requests);
+    IReadOnlyList<SeasonDto> Seasons, IReadOnlyList<WatcherDto> Watchers, IReadOnlyList<RequestDto> Requests)
+{
+    /// <summary>See TitleKey.</summary>
+    [JsonIgnore]
+    public string Key { get; init; } = "";
+
+    /// <summary>For a series: when its newest episode came in. Null when that isn't known.</summary>
+    public DateTime? NewestEpisodeAt { get; init; }
+
+    /// <summary>When something of it came in for the last time. Null when that isn't known.</summary>
+    public DateTime? LastAddedAt { get; init; }
+
+    public Doubt? Doubt { get; init; }
+
+    /// <summary>The rules that have to leave it alone. 0 stands for every rule, and then nobody can remove it by hand either.</summary>
+    public IReadOnlyList<int> KeptFrom { get; init; } = [];
+}
 
 public record SeasonDto(int Number, long SizeBytes, int EpisodeCount, int EpisodeFileCount, DateTime? LastWatchedAt);
 
@@ -47,10 +65,24 @@ public sealed class LibraryQuery(AppDbContext db, TimeProvider time)
         var groupOf = items.ToDictionary(i => i.Id, i => i.TmdbId is { } tmdb ? $"tmdb{tmdb}" : i.TvdbId is { } tvdb ? $"tvdb{tvdb}" : $"item{i.Id}");
         var playsOf = plays.Where(p => groupOf.ContainsKey(p.ItemId)).ToLookup(p => groupOf[p.ItemId]);
 
-        var historyStartsAt = await db.MediaPlays.MinAsync(p => (DateTime?)p.WatchedAt, ct);
+        var historyStartsAt = await FindHistoryStartAsync(ct);
         var zone = timeZone is not null && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var found) ? found : TimeZoneInfo.Utc;
         var now = TimeZoneInfo.ConvertTimeFromUtc(time.GetUtcNow().UtcDateTime, zone);
-        return new LibraryDto(historyStartsAt, minimum, items.Select(i => ToDto(i, playsOf[groupOf[i.Id]].ToList(), now, zone)).ToList());
+        var excluded = new ExcludedTitles(await db.KeptTitles.AsNoTracking().Where(k => k.Kind == kind).ToListAsync(ct));
+        return new LibraryDto(historyStartsAt, minimum, items.Select(i => ToDto(i, playsOf[groupOf[i.Id]].ToList(), now, zone) with { Key = TitleKey.For(i), KeptFrom = excluded.Find(i).Select(k => k.RuleId).Distinct().ToList() }).ToList());
+    }
+
+    /// <summary>
+    /// From when on it is known what people watched. What someone only marked as watched says nothing about that: after a new
+    /// installation of the media server those come back with their old dates, and the rest of the history doesn't.
+    /// </summary>
+    private async Task<DateTime?> FindHistoryStartAsync(CancellationToken ct)
+    {
+        var starts = await db.MediaPlays.Where(p => !p.IsMarked).GroupBy(p => p.ServiceConnectionId).Select(g => new { Id = g.Key, At = g.Min(p => p.WatchedAt) }).ToListAsync(ct);
+        var serverOf = await db.ServiceConnections.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.ServerId, ct);
+        var servers = serverOf.Values.OfType<string>().Distinct().ToList();
+        // A media server and the service that watches it add to each other. With two servers, the shortest history is what counts.
+        return starts.GroupBy(s => serverOf.GetValueOrDefault(s.Id) ?? (servers.Count == 1 ? servers[0] : "")).Select(server => (DateTime?)server.Min(s => s.At)).Max();
     }
 
     /// <summary>Everything that was watched in the last year, including titles that are gone by now.</summary>
@@ -110,7 +142,12 @@ public sealed class LibraryQuery(AppDbContext db, TimeProvider time)
             item.PosterVersion is null ? null : Hash(item.PosterVersion), item.TmdbId, item.TvdbId, item.ImdbId,
             item.EpisodeCount, item.EpisodeFileCount, plays.Count == 0 ? null : plays.Max(p => p.WatchedAt), plays.Where(p => !p.IsMarked).Select(p => (p.ConnectionId, p.GroupId)).Distinct().Count(), months,
             item.Seasons.Where(s => s.SizeBytes > 0).OrderBy(s => s.SeasonNumber).Select(s => new SeasonDto(s.SeasonNumber, s.SizeBytes, s.EpisodeCount, s.EpisodeFileCount, lastPerSeason.TryGetValue(s.SeasonNumber, out var last) ? last : null)).ToList(),
-            watchers, item.Requests.OrderBy(r => r.RequestedAt).Select(r => new RequestDto(r.Person, r.RequestedAt, r.Seasons)).ToList());
+            watchers, item.Requests.OrderBy(r => r.RequestedAt).Select(r => new RequestDto(r.Person, r.RequestedAt, r.Seasons)).ToList())
+        {
+            Doubt = item.Doubt,
+            NewestEpisodeAt = item.NewestEpisodeAt,
+            LastAddedAt = item.Kind == MediaKind.Movie ? item.AddedAt : item.NewestEpisodeAt is { } newest ? item.AddedAt > newest ? item.AddedAt : newest : null
+        };
     }
 
     /// <summary>A media server only knows that something was watched to the end, not how long that took. Then its length is the best guess.</summary>

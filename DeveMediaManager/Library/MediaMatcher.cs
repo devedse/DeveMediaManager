@@ -40,11 +40,17 @@ public sealed partial class MediaMatcher(IReadOnlyCollection<MediaItem> items, I
     /// <param name="season">The highest season someone watched, to tell two series with the same name apart.</param>
     public MediaItem? FindByTitle(MediaKind kind, string title, int? year, int? season = null)
     {
-        year ??= YearAtTheEnd().Match(title) is { Success: true } match ? int.Parse(match.Groups["year"].Value, CultureInfo.InvariantCulture) : null;
-        var candidates = _byTitle[(kind, Normalize(title))].Where(known => year is null || known.Year is null || Math.Abs(known.Year.Value - year.Value) <= 1).Select(known => known.Item).ToList();
+        var candidates = FindNamesakes(kind, title, year).ToList();
         if (candidates.Count > 1 && season is not null) candidates = candidates.Where(c => c.Seasons.Any(s => s.SeasonNumber >= season)).ToList();
         // Two different titles with the same name: better no match than the wrong one.
         return candidates.Select(c => (c.TmdbId, c.TvdbId)).Distinct().Count() == 1 ? candidates[0] : null;
+    }
+
+    /// <summary>Everything that has this name, also when it isn't clear which one is meant.</summary>
+    public IEnumerable<MediaItem> FindNamesakes(MediaKind kind, string title, int? year)
+    {
+        year ??= YearAtTheEnd().Match(title) is { Success: true } match ? int.Parse(match.Groups["year"].Value, CultureInfo.InvariantCulture) : null;
+        return _byTitle[(kind, Normalize(title))].Where(known => year is null || known.Year is null || Math.Abs(known.Year.Value - year.Value) <= 1).Select(known => known.Item);
     }
 
     private static IEnumerable<(string Name, int? Year, MediaItem Item)> Titles(IReadOnlyCollection<MediaItem> items, IEnumerable<(int ItemId, string Title, int? Year)> otherTitles)

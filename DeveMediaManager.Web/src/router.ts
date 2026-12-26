@@ -9,14 +9,18 @@ export const router = createRouter({
     { path: '/movies', component: () => import('./views/LibraryView.vue'), props: { kind: 'Movie' }, meta: { title: 'Movies' } },
     { path: '/series', component: () => import('./views/LibraryView.vue'), props: { kind: 'Series' }, meta: { title: 'Series' } },
     { path: '/downloads', component: () => import('./views/DownloadsView.vue'), meta: { title: 'Downloads' } },
+    { path: '/torrents', component: () => import('./views/TorrentsView.vue'), meta: { title: 'Torrents' } },
+    { path: '/leftovers', component: () => import('./views/LeftoversView.vue'), meta: { title: 'Leftovers' } },
+    { path: '/duplicates', component: () => import('./views/DuplicatesView.vue'), meta: { title: 'Duplicates' } },
     { path: '/activity', component: () => import('./views/ActivityView.vue'), meta: { title: 'Activity' } },
     { path: '/services', component: () => import('./views/ServicesView.vue'), meta: { title: 'Services' } },
     { path: '/services/:type', component: () => import('./views/ServiceView.vue'), props: true, meta: { title: 'Services' } },
-    { path: '/settings/:tab(accounts|about)?', component: () => import('./views/SettingsView.vue'), props: true, meta: { title: 'Settings' } },
+    { path: '/settings/:tab(folders|accounts|about)?', component: () => import('./views/SettingsView.vue'), props: true, meta: { title: 'Settings' } },
     { path: '/login', component: () => import('./views/LoginView.vue'), meta: { title: 'Log in' } },
     { path: '/:rest(.*)*', redirect: '/' },
   ],
-  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
+  // Another tab of the same page keeps its place.
+  scrollBehavior: (to, from, saved) => saved ?? (to.path === from.path ? undefined : { top: 0 }),
 })
 
 router.beforeEach(async (to) => {

@@ -67,10 +67,54 @@ public class FeatureSetting
 
     /// <summary>Someone who stopped before this point only had a look, and does not count as having watched it.</summary>
     public int MinimumPercent { get; set; } = DefaultMinimumPercent;
+
+    /// <summary>For the pages that have one switch for everything on them. Titles and torrents have it per rule.</summary>
+    public RemovalMode Mode { get; set; }
+
+    public AutoState Auto { get; set; } = new();
+
+    /// <summary>The other settings of the page, see FeatureOptions. Null when nobody changed them.</summary>
+    public string? OptionsJson { get; set; }
+}
+
+public enum RemovalMode
+{
+    /// <summary>The app shows what it found, and someone decides.</summary>
+    Manual,
+
+    /// <summary>The app removes what it found by itself, one by one.</summary>
+    Auto
 }
 
 public class AppSetting
 {
     public required string Key { get; set; }
     public required string Value { get; set; }
+}
+
+/// <summary>What keeps something automatic from removing far more than someone agreed to.</summary>
+public class AutoState
+{
+    /// <summary>How much of the list is left that someone looked at when turning on Auto.</summary>
+    public int Confirmed { get; set; }
+
+    /// <summary>Why it stopped by itself. Someone has to look at the list again before it goes on.</summary>
+    public string? PausedBecause { get; set; }
+    public DateTime? LastRunAt { get; set; }
+
+    /// <summary>What the last run did, or why it did nothing.</summary>
+    public string? LastResult { get; set; }
+
+    /// <summary>More than this at once is not what someone agreed to, and may as well be a mistake somewhere.</summary>
+    /// <param name="total">How many there are in all, removable or not. In a big library it is normal that a few more go at once.</param>
+    public int MostAtOnce(int total) => Confirmed + Math.Clamp(total / 100, 10, 50);
+
+    public void Confirm(int count)
+    {
+        Confirmed = count;
+        PausedBecause = null;
+    }
+
+    /// <summary>What is no longer in the list doesn't have to go anymore, so it says nothing about what is normal.</summary>
+    public void Lower(int count) => Confirmed = Math.Min(Confirmed, count);
 }

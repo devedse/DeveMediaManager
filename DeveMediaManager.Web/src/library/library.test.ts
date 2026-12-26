@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryItem, Play } from '@/api'
 import { formatAgo, formatDays, formatEpisodes, formatSize, GB } from '@/format'
-import { applyFilters, countActive, NOBODY, noFilters, NONE, positionOf, prepare, readFilters, valueAt, type Filters } from './filters'
+import examples from './filter-examples.json'
+import { applyFilters, countActive, describeUncertain, findUncertain, NOBODY, noFilters, NONE, positionOf, prepare, readFilters, sameFilters, valueAt, type Filters } from './filters'
+import { readKept } from './rules'
 import { buildYear, groupByTitle, heatLevel, WEEKS } from './viewing'
 
 const now = new Date(2026, 5, 17, 12)
@@ -12,9 +14,9 @@ function item(values: Partial<LibraryItem>, watchedBy: Record<string, number> = 
   const watchers = Object.entries(watchedBy).map(([user, days]) => ({ user, completed: 1, completedGone: 0, bestPercent: 100, onlyMarked: false, lastWatchedAt: daysAgo(days), seasons: [] }))
   const latest = Math.min(...Object.values(watchedBy))
   return {
-    id: nextId++, title: 'Title', sortTitle: 'title', year: 2000, sizeBytes: 10 * GB, addedAt: daysAgo(400), quality: null, status: null, path: null, server: 'Radarr', library: null, monitored: true, genres: [], tags: [],
+    id: nextId++, title: 'Title', sortTitle: 'title', year: 2000, sizeBytes: 10 * GB, addedAt: daysAgo(400), newestEpisodeAt: null, lastAddedAt: values.addedAt === undefined ? daysAgo(400) : values.addedAt, quality: null, status: null, path: null, server: 'Radarr', library: null, monitored: true, genres: [], tags: [],
     languages: [], rating: null, runtimeMinutes: null, certification: null, studio: null, resolution: null, videoCodec: null, poster: null, tmdbId: null, tvdbId: null, imdbId: null, episodeCount: 0, episodeFileCount: 0,
-    lastWatchedAt: watchers.length ? daysAgo(latest) : null, playCount: watchers.length, monthlyMinutes: [], seasons: [], watchers, requests: [], ...values,
+    lastWatchedAt: watchers.length ? daysAgo(latest) : null, playCount: watchers.length, monthlyMinutes: [], seasons: [], watchers, requests: [], doubt: null, ...values,
   }
 }
 
@@ -92,7 +94,106 @@ describe('filters', () => {
   })
 })
 
+interface Example {
+  title: string
+  year?: number
+  gigabytes: number
+  added?: number
+  newest?: number
+  watched?: Record<string, number>
+  requestedBy?: string[]
+  rating?: number
+  runtime?: number
+  resolution?: number
+  quality?: string
+  codec?: string
+  studio?: string
+  certification?: string
+  status?: string
+  monitored?: boolean
+  genres?: string[]
+  tags?: string[]
+  languages?: string[]
+  library?: string | null
+  doubt?: LibraryItem['doubt']
+  server: string
+}
+
+describe('the examples that the server has to agree with', () => {
+  const today = new Date(examples.now)
+  const ago = (days: number) => new Date(today.getTime() - days * 86_400_000).toISOString()
+  const read = (list: unknown) => (list as Example[]).map((e) => ({
+    ...item({
+      title: e.title, year: e.year ?? null, sizeBytes: e.gigabytes * GB, addedAt: e.added === undefined ? null : ago(e.added), rating: e.rating ?? null, runtimeMinutes: e.runtime ?? null, resolution: e.resolution ?? null,
+      quality: e.quality ?? null, videoCodec: e.codec ?? null, studio: e.studio ?? null, certification: e.certification ?? null, status: e.status ?? null, monitored: e.monitored ?? null,
+      genres: e.genres ?? [], tags: e.tags ?? [], languages: e.languages ?? [], library: e.library ?? null, server: e.server, doubt: e.doubt ?? null, requests: (e.requestedBy ?? []).map((user) => ({ user, requestedAt: ago(500), seasons: [] })),
+    }),
+    lastWatchedAt: e.watched ? ago(Math.min(...Object.values(e.watched))) : null,
+    watchers: Object.entries(e.watched ?? {}).map(([user, days]) => ({ user, completed: 1, completedGone: 0, bestPercent: 100, onlyMarked: false, lastWatchedAt: ago(days), seasons: [] })),
+  }))
+  // For a series the newest of both counts, and nothing when that of the episodes isn't known.
+  const series = read(examples.seriesItems).map((show, i) => {
+    const { added, newest } = examples.seriesItems[i]!
+    return { ...show, lastAddedAt: newest === undefined ? null : ago(Math.min(added, newest)) }
+  })
+  const cases = [
+    ...examples.examples.map((example) => ({ ...example, kind: 'Movie' as const, all: prepare('Movie', read(examples.items), today) })),
+    ...examples.seriesExamples.map((example) => ({ ...example, kind: 'Series' as const, all: prepare('Series', series, today) })),
+  ]
+
+  for (const { kind, all, ...example } of cases) {
+    it(example.name, () => {
+      const filters = readFilters(example.filters, kind)
+      const found = applyFilters(all, filters).items
+      expect(found.map((i) => i.title)).toEqual(example.finds)
+      if (example.uncertain) expect(findUncertain(found, filters, examples.historyStartsAt, today).map((i) => i.title)).toEqual(example.uncertain)
+    })
+  }
+})
+
+describe('titles that only go by hand', () => {
+  const [old, lost] = [item({}), item({ doubt: 'LostByManager' })]
+  const [one, two] = [item({ doubt: 'NotInServer' }), item({ doubt: 'NotInServer' })]
+
+  it('are described with a line for every reason', () => {
+    expect(describeUncertain([old, one, two, lost], 'Movie', 9)).toEqual([
+      '1 movie was here before the watch history starts, so nobody knows whether it was watched.',
+      "2 movies can't be found in Plex, so it isn't known whether someone watched them.",
+      "1 movie is in Plex, but Radarr can't find the files and may download it again.",
+    ])
+    expect(describeUncertain([item({ doubt: 'LoosePlays' })], 'Series', 4)).toEqual(["1 series has the same name as something that was watched, and it isn't clear whether that was it."])
+  })
+
+  it('are all of them when nothing else is found', () => {
+    expect(describeUncertain([one, two], 'Series', 2)).toEqual(["All of these can't be found in Plex, so it isn't known whether someone watched them."])
+    expect(describeUncertain([one], 'Series', 1)).toEqual(["This series can't be found in Plex, so it isn't known whether someone watched it."])
+    expect(describeUncertain([], 'Movie', 3)).toEqual([])
+  })
+})
+
+describe('rules', () => {
+  it('know when the filters really changed', () => {
+    const filters: Filters = { search: 'a', requester: 'any', ranges: { size: [1, null], age: [30, null] }, choices: { genre: ['Drama', 'Action'] } }
+    expect(sameFilters(filters, { search: 'a ', requester: 'any', ranges: { age: [30, null], size: [1, null] }, choices: { genre: ['Action', 'Drama'], tag: [] } })).toBe(true)
+    expect(sameFilters(filters, { ...filters, ranges: { size: [1, 2], age: [30, null] } })).toBe(false)
+    expect(sameFilters(filters, { ...filters, choices: { genre: ['Drama'] } })).toBe(false)
+  })
+
+  it('leave out what is excluded from them, or from everything', () => {
+    const [one, two] = [items[0]!, items[1]!]
+    const entry = (ruleId: number, ...itemIds: number[]) => ({ id: 1, ruleId, itemIds, title: '', keptBy: 'demo', keptAt: '' })
+    const { isKept, isKeptFrom } = readKept([entry(0, one.id), entry(5, two.id), entry(0)])
+    expect([isKept(one), isKept(two)]).toEqual([true, false])
+    expect([isKeptFrom(one, 5), isKeptFrom(two, 5), isKeptFrom(two, 6)]).toEqual([true, true, false])
+  })
+})
+
 describe('sliders', () => {
+  it('say what they are about for a series', () => {
+    const titleOf = (kind: 'Movie' | 'Series') => prepare(kind, items, now).sliders.find((s) => s.key === 'age')!.title
+    expect([titleOf('Movie'), titleOf('Series')]).toEqual(['Added', 'Newest episode'])
+  })
+
   it('end at the first point past everything in the library', () => {
     expect(slider('size').points.at(-1)).toBe(60)
     expect(slider('idle').points.slice(-2)).toEqual([913, Infinity])

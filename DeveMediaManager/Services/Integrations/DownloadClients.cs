@@ -1,10 +1,11 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace DeveMediaManager.Services.Integrations;
 
-public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refusedLogins) : IDownloadSource
+public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refusedLogins) : ITorrentSource
 {
     public ServiceDefinition Definition { get; } = new("qbittorrent", "qBittorrent", ServiceGroups.Downloads,
         "Your torrents per tracker, with their size, ratio and seeding time.", CredentialKind.LoginOrApiKey, 8080, "https://github.com/qbittorrent/qBittorrent/wiki",
@@ -18,17 +19,47 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
         return new ServiceInfo($"qBittorrent {version[1..]}");
     }
 
-    public async Task<IReadOnlyList<DownloadEntry>> GetDownloadsAsync(ServiceEndpoint service, CancellationToken ct)
+    public async Task<IReadOnlyList<DownloadEntry>> GetDownloadsAsync(ServiceEndpoint service, CancellationToken ct) =>
+        ((JsonElement?)await GetJsonAsync(service, "/api/v2/torrents/info", ct)).List(service, "list of torrents").Select(Parse).ToList();
+
+    public async Task<DownloadEntry?> FindAsync(ServiceEndpoint service, string hash, CancellationToken ct) =>
+        ((JsonElement?)await GetJsonAsync(service, $"/api/v2/torrents/info?hashes={Uri.EscapeDataString(hash)}", ct)).List(service, "list of torrents").Select(Parse).FirstOrDefault(torrent => torrent.ExternalId == hash);
+
+    public async Task<IReadOnlyList<TorrentFile>> GetFilesAsync(ServiceEndpoint service, string hash, CancellationToken ct) =>
+        ((JsonElement?)await GetJsonAsync(service, $"/api/v2/torrents/files?hash={Uri.EscapeDataString(hash)}", ct)).List(service, "list of files")
+            .Select(file => new TorrentFile(file.Text("name") ?? throw ServiceHttp.Unexpected(service, "names of the files"), file.Long("size"), file.Int("priority") != 0)).ToList();
+
+    public async Task<DownloadFolders> GetFoldersAsync(ServiceEndpoint service, CancellationToken ct)
     {
-        using var response = await GetAsync(service, "/api/v2/torrents/info", ct);
+        var settings = await GetJsonAsync(service, "/api/v2/app/preferences", ct);
+        var categories = await GetJsonAsync(service, "/api/v2/torrents/categories", ct);
+        if (settings.Text("save_path") is not { } main || categories.ValueKind != JsonValueKind.Object) throw ServiceHttp.Unexpected(service, "folders");
+        return new DownloadFolders([main], categories.EnumerateObject().Select(category => category.Value.Text("savePath") ?? $"{main.TrimEnd('/', '\\')}/{category.Name}").Distinct().ToList(),
+            new[] { settings.Text("temp_path"), settings.Text("export_dir"), settings.Text("export_dir_fin") }.OfType<string>().Concat(settings.Get("scan_dirs") is { ValueKind: JsonValueKind.Object } watched ? watched.EnumerateObject().Select(folder => folder.Name) : []).ToList());
+    }
+
+    public async Task RemoveAsync(ServiceEndpoint service, string hash, bool withFiles, CancellationToken ct)
+    {
+        using var response = await SendAsync(service, HttpMethod.Post, "/api/v2/torrents/delete", ct, new FormUrlEncodedContent([new("hashes", hash), new("deleteFiles", withFiles ? "true" : "false")]));
+    }
+
+    public async Task<bool> UsesRecycleBinAsync(ServiceEndpoint service, CancellationToken ct) =>
+        (await GetJsonAsync(service, "/api/v2/app/preferences", ct)).Text("torrent_content_remove_option") == "MoveToTrash";
+
+    private async Task<JsonElement> GetJsonAsync(ServiceEndpoint service, string path, CancellationToken ct)
+    {
+        using var response = await GetAsync(service, path, ct);
         try
         {
-            using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            return ((JsonElement?)document.RootElement).List(service, "list of torrents").Select(Parse).ToList();
+            return await JsonSerializer.DeserializeAsync<JsonElement>(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         }
         catch (JsonException ex)
         {
             throw ServiceHttp.NotTheService(service, ex);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+            throw new ServiceException(ServiceProblem.Unreachable, $"{service.Name} stopped halfway through its answer.", ex);
         }
     }
 
@@ -41,6 +72,8 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
             Source = TrackerHost(torrent),
             Category = torrent.Text("category"),
             Folder = torrent.Text("content_path") ?? torrent.Text("save_path"),
+            SavePath = torrent.Text("save_path"),
+            DownloadId = torrent.Text("hash")?.ToUpperInvariant(),
             AddedAt = torrent.UnixDate("added_on"),
             FinishedAt = isDone ? torrent.UnixDate("completion_on") : null,
             Ratio = ratio is null or < 0 ? null : Math.Round(ratio.Value, 2), // -1 stands for infinite.
@@ -66,10 +99,12 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
         _ => isDone ? DownloadState.Seeding : DownloadState.Downloading
     };
 
-    private async Task<HttpResponseMessage> GetAsync(ServiceEndpoint service, string path, CancellationToken ct)
+    private Task<HttpResponseMessage> GetAsync(ServiceEndpoint service, string path, CancellationToken ct) => SendAsync(service, HttpMethod.Get, path, ct);
+
+    private async Task<HttpResponseMessage> SendAsync(ServiceEndpoint service, HttpMethod method, string path, CancellationToken ct, HttpContent? content = null)
     {
         var cookies = service.ApiKey is null ? await LoginAsync(service, ct) : null;
-        using var request = new HttpRequestMessage(HttpMethod.Get, ServiceHttp.BuildUri(service, path));
+        using var request = new HttpRequestMessage(method, ServiceHttp.BuildUri(service, path)) { Content = content };
         request.Headers.Referrer = new Uri(service.Url);
         if (service.ApiKey is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", service.ApiKey);
         else if (cookies!.Length > 0) request.Headers.Add("Cookie", cookies);
@@ -113,7 +148,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
     }
 }
 
-public sealed class NzbGetIntegration(ServiceHttp http) : IDownloadSource
+public sealed partial class NzbGetIntegration(ServiceHttp http) : IDownloadSource
 {
     public ServiceDefinition Definition { get; } = new("nzbget", "NZBGet", ServiceGroups.Downloads,
         "Your Usenet downloads, with what failed and where they ended up.", CredentialKind.Login, 6789, "https://nzbget.com/documentation/");
@@ -128,6 +163,37 @@ public sealed class NzbGetIntegration(ServiceHttp http) : IDownloadSource
         return [.. queue, .. history];
     }
 
+    public async Task<DownloadFolders> GetFoldersAsync(ServiceEndpoint service, CancellationToken ct)
+    {
+        var settings = ((JsonElement?)await CallAsync(service, "config", ct)).List(service, "settings").Where(option => option.Text("Name") is not null)
+            .GroupBy(option => option.Text("Name")!, StringComparer.OrdinalIgnoreCase).ToDictionary(option => option.Key, option => option.First().Text("Value"), StringComparer.OrdinalIgnoreCase);
+        return ParseFolders(settings) ?? throw ServiceHttp.Unexpected(service, "folders");
+    }
+
+    /// <summary>The settings can refer to each other, as in ${MainDir}/completed.</summary>
+    internal static DownloadFolders? ParseFolders(IReadOnlyDictionary<string, string?> settings)
+    {
+        string? Read(string name, int depth = 0) => settings.GetValueOrDefault(name) is not { } value ? null
+            : Reference().Replace(value, match => depth > 5 ? "" : Read(match.Groups[1].Value, depth + 1) ?? "");
+
+        if (Read("DestDir") is not { } main) return null;
+        var categories = new List<string>();
+        for (var i = 1; Read($"Category{i}.Name") is { } name; i++)
+        {
+            if (Read($"Category{i}.DestDir") is { } own) categories.Add(own);
+            else if (!string.Equals(Read("AppendCategoryDir"), "no", StringComparison.OrdinalIgnoreCase)) categories.Add($"{main.TrimEnd('/', '\\')}/{name}");
+        }
+
+        return new DownloadFolders([main], categories, new[] { "InterDir", "NzbDir", "QueueDir", "TempDir", "ScriptDir", "WebDir" }.Select(name => Read(name)).OfType<string>().ToList());
+    }
+
+    [GeneratedRegex(@"\$\{(\w+)\}")]
+    private static partial Regex Reference();
+
+    /// <summary>Radarr and Sonarr give everything they send a number of their own.</summary>
+    private static string? DownloadId(JsonElement item) =>
+        item.Get("Parameters").Items().FirstOrDefault(parameter => parameter.Text("Name") == "drone") is { ValueKind: JsonValueKind.Object } own ? own.Text("Value")?.ToUpperInvariant() : null;
+
     internal static DownloadEntry ParseQueued(JsonElement group)
     {
         var (size, remaining) = (Size(group, "FileSize"), Size(group, "RemainingSize"));
@@ -135,6 +201,7 @@ public sealed class NzbGetIntegration(ServiceHttp http) : IDownloadSource
         {
             Category = group.Text("Category"),
             Folder = group.Text("DestDir"),
+            DownloadId = DownloadId(group),
             Percent = size == 0 ? 0 : (int)Math.Clamp((size - remaining) * 100 / size, 0, 100)
         };
     }
@@ -147,6 +214,7 @@ public sealed class NzbGetIntegration(ServiceHttp http) : IDownloadSource
         {
             Category = item.Text("Category"),
             Folder = item.Text("FinalDir") ?? item.Text("DestDir"),
+            DownloadId = DownloadId(item),
             FinishedAt = item.UnixDate("HistoryTime"),
             Detail = item.Text("Status"),
             Percent = state == DownloadState.Finished ? 100 : 0

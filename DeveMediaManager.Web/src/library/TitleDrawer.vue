@@ -1,25 +1,28 @@
 <script setup lang="ts">
-import { mdiClose, mdiImageOffOutline, mdiOpenInNew } from '@mdi/js'
+import { mdiClose, mdiImageOffOutline, mdiOpenInNew, mdiShieldCheckOutline, mdiShieldOffOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { api, type Kind, type LibraryItem, type Play } from '@/api'
 import TitleTimeline from '@/charts/TitleTimeline.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import { formatAgo, formatDate, formatDuration, formatEpisodes, formatRuntime, formatSize, formatTime, plural } from '@/format'
 import { notifyError } from '@/state'
-import { resolutionText, statusText } from './filters'
+import { describeUncertain, resolutionText, statusText } from './filters'
 
 /** Everything that is known about one title. */
-const props = defineProps<{ kind: Kind; minimumPercent: number }>()
+const props = defineProps<{ kind: Kind; minimumPercent: number; isKept: (item: LibraryItem) => boolean; going: Map<number, string> }>()
 const item = defineModel<LibraryItem | null>({ required: true })
+defineEmits<{ remove: [item: LibraryItem, seasons: number[]]; exclude: [item: LibraryItem]; include: [item: LibraryItem] }>()
 
 const plays = ref<Play[] | null>(null)
 const showAllPlays = ref(false)
+const seasons = ref<number[]>([])
 const now = new Date()
 
 watch(item, async (value, old) => {
   if (value?.id !== old?.id) {
     plays.value = null
     showAllPlays.value = false
+    seasons.value = []
   }
   if (!value) return
   try {
@@ -30,6 +33,11 @@ watch(item, async (value, old) => {
   }
 })
 
+const isExcluded = computed(() => item.value !== null && props.isKept(item.value))
+const isGoing = computed(() => item.value !== null && props.going.has(item.value.id))
+const chosenSeasons = computed(() => item.value?.seasons.filter((season) => seasons.value.includes(season.number)) ?? [])
+const chosenSize = computed(() => chosenSeasons.value.reduce((sum, season) => sum + season.sizeBytes, 0))
+
 const facts = computed(() => {
   const value = item.value
   if (!value) return []
@@ -37,6 +45,7 @@ const facts = computed(() => {
     ['Size', formatSize(value.sizeBytes)],
     ['Last watched', value.lastWatchedAt ? formatAgo(value.lastWatchedAt) : 'Never'],
     ['Added', value.addedAt ? formatDate(value.addedAt) : 'Unknown'],
+    ['Newest episode', props.kind === 'Series' && value.newestEpisodeAt ? formatDate(value.newestEpisodeAt) : null],
     ['Episodes on disk', props.kind === 'Series' ? `${value.episodeFileCount} of ${value.episodeCount}` : null],
     ['Quality', value.quality ?? (value.resolution ? resolutionText(value.resolution) : null)],
     ['Video codec', value.videoCodec],
@@ -90,6 +99,13 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
         </div>
       </div>
 
+      <div class="actions">
+        <v-btn :prepend-icon="mdiTrashCanOutline" color="danger" height="40" :disabled="isExcluded || isGoing" @click="$emit('remove', item, [])">{{ isGoing ? going.get(item.id) : kind === 'Series' ? 'Remove the whole series' : 'Remove' }}</v-btn>
+        <v-btn v-if="isExcluded" :prepend-icon="mdiShieldOffOutline" variant="tonal" height="40" @click="$emit('include', item)">Stop excluding</v-btn>
+        <v-btn v-else :prepend-icon="mdiShieldCheckOutline" variant="tonal" height="40" title="No rule finds it anymore, and it can't be removed by hand" @click="$emit('exclude', item)">Exclude</v-btn>
+        <span v-if="isExcluded" class="small soft">It is excluded, so nothing removes it.</span>
+      </div>
+
       <div v-if="links.length" class="d-flex flex-wrap ga-2">
         <v-btn v-for="[name, url] in links" :key="name" :href="url" target="_blank" rel="noopener noreferrer" :append-icon="mdiOpenInNew" variant="tonal" size="small" height="32">{{ name }}</v-btn>
       </div>
@@ -105,9 +121,10 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
 
       <section>
         <h3>Watched in the last 12 months</h3>
-        <p v-if="item.watchers.length === 0" class="soft">Nobody has watched this.</p>
-        <TitleTimeline v-else-if="plays" :plays="plays.filter((play) => play.counts)" :marks="marks" :now="now" />
-        <PlaceHolder v-else :height="item.watchers.length * 35 + 56" />
+        <p v-if="item.doubt" class="soft mb-2">{{ describeUncertain([item], kind, 1)[0] }}</p>
+        <p v-if="item.watchers.length === 0 && !item.doubt" class="soft">Nobody has watched this.</p>
+        <TitleTimeline v-else-if="plays && item.watchers.length > 0" :plays="plays.filter((play) => play.counts)" :marks="marks" :now="now" />
+        <PlaceHolder v-else-if="item.watchers.length > 0" :height="item.watchers.length * 35 + 56" />
       </section>
 
       <section v-if="kind === 'Series'">
@@ -115,10 +132,11 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
         <div class="scroller">
           <table class="table">
             <thead>
-              <tr><th>Season</th><th>Size</th><th>Episodes</th><th v-for="watcher in item.watchers" :key="watcher.user">{{ watcher.user }}</th></tr>
+              <tr><th class="pick"><span class="d-sr-only">Select</span></th><th>Season</th><th>Size</th><th>Episodes</th><th v-for="watcher in item.watchers" :key="watcher.user">{{ watcher.user }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="season in item.seasons" :key="season.number">
+                <td class="pick"><v-checkbox-btn v-model="seasons" :value="season.number" density="compact" color="accent" :disabled="isExcluded || isGoing || season.episodeFileCount === 0" :aria-label="season.number === 0 ? 'Select the specials' : `Select season ${season.number}`" /></td>
                 <td class="text-no-wrap">{{ season.number === 0 ? 'Specials' : season.number }}</td>
                 <td>
                   <span class="d-flex align-center ga-2 text-no-wrap"><span class="bar" :style="{ width: `${(season.sizeBytes / largestSeason) * 56}px` }" /><span class="num">{{ formatSize(season.sizeBytes) }}</span></span>
@@ -135,6 +153,10 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
               </tr>
             </tbody>
           </table>
+        </div>
+        <div class="d-flex align-center flex-wrap ga-3 mt-3">
+          <v-btn :prepend-icon="mdiTrashCanOutline" variant="tonal" height="40" :disabled="chosenSeasons.length === 0 || isExcluded || isGoing" @click="$emit('remove', item, seasons)">{{ chosenSeasons.length === 0 ? 'Remove seasons' : `Remove ${plural(chosenSeasons.length, 'season')}, ${formatSize(chosenSize)}` }}</v-btn>
+          <span class="small soft">Select the seasons that can go. New episodes of them are not downloaded again.</span>
         </div>
         <p v-if="item.watchers.some((watcher) => watcher.completedGone)" class="small soft mt-2">“Gone” are episodes that someone watched and that are not on disk anymore.</p>
       </section>
@@ -225,6 +247,18 @@ h3 {
 
 ul {
   list-style: none;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.table .pick {
+  padding: 0;
+  width: 40px;
 }
 
 .bar {

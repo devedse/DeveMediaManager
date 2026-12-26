@@ -7,19 +7,50 @@ namespace DeveMediaManager.FakeServices;
 public record FakePerson(string Name, string Account, long AccountId, bool IsOwner);
 
 /// <param name="Episodes">How many episodes were made. Not all of them have to be on disk.</param>
-public record FakeSeason(int Number, int Episodes, IReadOnlyList<int> OnDisk, long SizeBytes);
+public record FakeSeason(int Number, int Episodes, IReadOnlyList<int> OnDisk, long SizeBytes)
+{
+    /// <summary>When it came in. Null when that was together with the series.</summary>
+    public DateTime? AddedAt { get; init; }
+}
 
 /// <param name="IsManaged">False when it was copied to the media server by hand, so Radarr or Sonarr doesn't know it.</param>
 public record FakeTitle(int Id, bool IsMovie, bool IsManaged, string Title, int Year, int DatabaseId, long SizeBytes, bool Is4K, bool IsBluray, DateTime AddedAt, IReadOnlyList<FakeSeason> Seasons,
     IReadOnlyList<string> Genres, IReadOnlyList<int> Tags, string Language, double Rating, int Minutes, string Certification, string Studio)
 {
+    /// <summary>For a series, which has two numbers. Sonarr says 0 as long as it doesn't know this one.</summary>
+    public int TmdbId { get; init; } = !IsMovie && Id % 2 == 0 ? 600_000 + Id : 0;
+
+    /// <summary>The media server can't find its files, so it is in the trash there.</summary>
+    public bool IsInPlexTrash { get; init; }
+
+    /// <summary>The media server takes it for the title with this number.</summary>
+    public int? NumberInPlex { get; init; }
+
+    /// <summary>What the media server calls it, when that is something else.</summary>
+    public string? NameInPlex { get; init; }
+
+    /// <summary>Radarr or Sonarr still has it, but can't find its files.</summary>
+    public bool IsLostByManager { get; init; }
+
     /// <summary>The id in the media server, which is different from the one in Radarr or Sonarr.</summary>
     public int RatingKey => (IsMovie ? 10_000 : 50_000) + Id;
 
-    public string Folder => IsMovie ? $"/media/movies/{Title} ({Year})" : $"/media/tv/{Title}";
+    /// <summary>Where it is in Plex. What was copied there by hand has a library of its own.</summary>
+    public FakeSection Section => !IsMovie ? FakeSection.Shows : !IsManaged ? FakeSection.HomeVideos : Genres.Contains("Animation") ? FakeSection.Kids : FakeSection.Movies;
+
+    /// <summary>Where its folder is. A service can have its titles in more than one place.</summary>
+    public string Root { get; init; } = !IsMovie ? "/media/tv" : IsManaged ? "/media/movies" : "/media/home-videos";
+    public string Folder => IsMovie ? $"{Root}/{Title} ({Year})" : $"{Root}/{Title}";
     public string Quality => Is4K ? "Bluray-2160p" : IsBluray ? "Bluray-1080p" : "WEBDL-1080p";
     public string MovieFile => $"{Folder}/{Title} ({Year}) {Quality}.mkv";
     public string EpisodeFile(int season, int episode) => $"{Folder}/Season {season:00}/{Title} - S{season:00}E{episode:00}.mkv";
+}
+
+/// <summary>A library in Plex.</summary>
+public record FakeSection(int Key, string Type, string Title)
+{
+    public static readonly FakeSection Movies = new(1, "movie", "Movies"), Shows = new(2, "show", "TV Shows"), Music = new(3, "artist", "Music"), HomeVideos = new(4, "movie", "Home videos"), Kids = new(5, "movie", "Kids");
+    public static readonly FakeSection[] All = [Movies, Shows, Music, HomeVideos, Kids];
 }
 
 public record FakePlay(int Id, FakeTitle Title, FakePerson Person, DateTime StoppedAt, int Seconds, int Percent, int Season, int Episode)
@@ -29,9 +60,38 @@ public record FakePlay(int Id, FakeTitle Title, FakePerson Person, DateTime Stop
 
 public record FakeRequest(int Id, FakeTitle Title, FakePerson Person, DateTime CreatedAt, IReadOnlyList<int> Seasons, bool IsDeclined);
 
-public record FakeTorrent(string Name, string Folder, string Category, string Tracker, long SizeBytes, double Progress, string State, DateTime AddedAt, double Ratio);
+public record FakeTorrent(string Name, string Folder, string Category, string Tracker, long SizeBytes, double Progress, string State, DateTime AddedAt, double Ratio)
+{
+    public IReadOnlyList<FakeTorrentFile> Files { get; init; } = [];
 
-public record FakeUsenetDownload(int Id, string Name, string Category, long SizeBytes, string Status, DateTime FinishedAt);
+    /// <summary>The folder of its own, or its only file. When it has neither, the client says the folder that it shares with others.</summary>
+    public string ContentPath => Files.Select(f => f.Path.Split('/')[0]).Distinct().ToList() is [var one] ? $"{Folder}/{one}" : Files.Count == 0 ? $"{Folder}/{Name}" : Folder;
+    public string Hash { get; init; } = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(Name)));
+}
+
+/// <param name="Path">Below the folder of the torrent.</param>
+/// <param name="LibraryPath">The file in the library that is a hard link to this one. Null when there is none.</param>
+/// <param name="IsCopied">The one in the library has the same contents, but takes up space of its own.</param>
+public record FakeTorrentFile(string Path, long SizeBytes, string? LibraryPath = null, bool IsCopied = false);
+
+public record FakeUsenetDownload(int Id, string Name, string Category, long SizeBytes, string Status, DateTime FinishedAt)
+{
+    /// <summary>What Radarr and Sonarr call it.</summary>
+    public string DownloadId => $"{Id:x8}0000400080000000000000{Id:x10}"[..32];
+
+    /// <summary>Someone added it to NZBGet without Radarr or Sonarr.</summary>
+    public bool IsByHand { get; init; }
+
+    /// <summary>What is still in its folder.</summary>
+    public IReadOnlyList<FakeTorrentFile> Files { get; init; } = [];
+}
+
+/// <summary>Something that Radarr or Sonarr took over from a download.</summary>
+public record FakeImport(long Id, bool IsMovie, int TitleId, string DownloadId, string SourceTitle, string DroppedPath, DateTime At);
+
+/// <param name="Problem">Why it can't be imported.</param>
+/// <param name="SeriesId">With the season: what it is a download of. While it waits here, Sonarr takes its files over again as soon as they are gone.</param>
+public record FakeQueued(int Id, bool IsMovie, string DownloadId, string Title, string OutputPath, string? Problem, int? SeriesId = null, int? Season = null);
 
 /// <summary>What can go wrong with a service.</summary>
 public enum FakeFault
@@ -49,11 +109,23 @@ public enum FakeFault
     Odd,
 
     /// <summary>It lives below another base path now.</summary>
-    Moved
+    Moved,
+
+    /// <summary>It stops halfway through its answer.</summary>
+    Dropped,
+
+    /// <summary>It doesn't know the key anymore.</summary>
+    Refused,
+
+    /// <summary>It takes its time for every answer.</summary>
+    Slow,
+
+    /// <summary>The disk with its files isn't there. It still says that removing something went well, and forgets it.</summary>
+    NoDisk
 }
 
 /// <summary>A made-up library with made-up people, and the same every time so tests and screenshots are repeatable.</summary>
-public sealed class FakeLibrary
+public sealed partial class FakeLibrary
 {
     private const long Gigabyte = 1L << 30;
     public static readonly FakePerson[] People =
@@ -72,13 +144,13 @@ public sealed class FakeLibrary
     private static readonly string[] Networks = ["Channel Nine", "Streamly", "Orbit+", "Public One"];
     private static readonly string[] Trackers = ["tracker.alpha.example", "tracker.alpha.example", "announce.beta.example", "tracker.gamma.example"];
 
-    public List<FakeTitle> Titles { get; } = [];
+    public List<FakeTitle> Titles { get; set; } = [];
     public List<FakePlay> Plays { get; } = [];
 
     /// <summary>What the owner marked as watched in the media server, without playing it.</summary>
     public List<FakePlay> Marked { get; } = [];
-    public List<FakeRequest> Requests { get; } = [];
-    public List<FakeTorrent> Torrents { get; } = [];
+    public List<FakeRequest> Requests { get; private set; } = [];
+    public List<FakeTorrent> Torrents { get; private set; } = [];
     public List<FakeUsenetDownload> Usenet { get; } = [];
 
     /// <summary>Tautulli was installed later than the media server, so it doesn't know what was watched before this.</summary>
@@ -87,12 +159,18 @@ public sealed class FakeLibrary
     /// <summary>Makes a service misbehave, by its path, e.g. "radarr".</summary>
     public ConcurrentDictionary<string, FakeFault> Faults { get; } = [];
 
+    internal ConcurrentDictionary<string, bool> Waiting { get; } = [];
+
+    /// <summary>Whether someone waits for an answer of a slow service.</summary>
+    public bool IsWaiting(string service) => Waiting.GetValueOrDefault(service);
+
     public bool IsKnownToTautulli(FakePlay play) => play.StoppedAt >= TautulliSince;
 
     public static FakeLibrary Create(DateTime now, int movies = 180, int series = 60)
     {
         var random = new Random(42);
         var library = new FakeLibrary { TautulliSince = now.AddDays(-640) };
+        var gone = new List<FakeTitle>();
         for (var i = 0; i < movies + series; i++)
         {
             var isMovie = i < movies;
@@ -111,6 +189,8 @@ public sealed class FakeLibrary
                 var episodes = onDisk.ToList();
                 return new FakeSeason(season.Number, season.Episodes, episodes, (long)(episodes.Count * (is4K ? 5.5 : 1.7) * (0.7 + random.NextDouble() * 0.6) * Gigabyte));
             }).ToList();
+            // Of a few, the newest season came in long after the rest.
+            if (i % 7 == 3 && seasons.Count > 2) seasons[^1] = seasons[^1] with { AddedAt = addedAt.AddDays((now - addedAt).TotalDays * 0.8) };
             var size = isMovie ? (long)((is4K ? 45 : 9) * (0.5 + random.NextDouble()) * Gigabyte) : seasons.Sum(s => s.SizeBytes);
             var title = new FakeTitle(id, isMovie, i % 29 != 28, name, random.Next(1978, now.Year + 1), (isMovie ? 900_000 : 700_000) + id, size, is4K, isBluray, addedAt, seasons,
                 Pick(AllGenres, random.Next(1, 4)), i % 9 == 4 ? [random.Next(1, TagNames.Length + 1)] : [], Languages[random.Next(Languages.Length)], Math.Round(4.8 + random.NextDouble() * 4.3, 1),
@@ -119,6 +199,7 @@ public sealed class FakeLibrary
             // Some titles were deleted since: they are only left in the watch history.
             var isGone = i % 17 == 16;
             if (!isGone) library.Titles.Add(title);
+            else gone.Add(title);
 
             var requester = random.Next(5) < 3 ? People[random.Next(People.Length)] : null;
             if (requester is not null && !isGone)
@@ -150,6 +231,7 @@ public sealed class FakeLibrary
 
         library.Usenet.Add(new FakeUsenetDownload(library.Usenet.Count + 1, "Forgotten.Parade.2011.1080p.WEB", "movies", 11 * Gigabyte, "FAILURE/HEALTH", now.AddDays(-12)));
         library.Usenet.Add(new FakeUsenetDownload(library.Usenet.Count + 1, "Second.Lantern.S02E04.1080p.WEB", "tv", 2 * Gigabyte, "DELETED/COPY", now.AddDays(-3)));
+        library.AddDownloads(gone, now);
         return library;
 
         IReadOnlyList<string> Pick(string[] from, int count) => Enumerable.Range(0, count).Select(_ => from[random.Next(from.Length)]).Distinct().Order().ToList();
@@ -178,12 +260,33 @@ public sealed class FakeLibrary
 
     private void AddTorrent(FakeTitle title, Random random, DateTime now)
     {
-        var isBusy = Torrents.Count % 37 == 36;
+        var index = Torrents.Count;
+        var isBusy = index % 37 == 11;
         var state = isBusy ? "downloading" : random.Next(8) == 0 ? "stoppedUP" : "stalledUP";
-        Torrents.Add(new FakeTorrent($"{title.Title.Replace(' ', '.')}.{(title.IsMovie ? title.Year : "S01")}.{(title.Is4K ? "2160p" : "1080p")}", $"/downloads/{(title.IsMovie ? "movies" : "tv")}", title.IsMovie ? "radarr" : "sonarr",
-            Trackers[random.Next(Trackers.Length)], title.SizeBytes, isBusy ? 0.43 : 1, state, isBusy ? now.AddHours(-2) : title.AddedAt.AddHours(-3), isBusy ? 0.02 : Math.Round(random.NextDouble() * random.NextDouble() * 12, 2)));
+        var season = title.Seasons.FirstOrDefault(s => s.OnDisk.Count > 0);
+        var name = $"{title.Title.Replace(' ', '.')}.{(title.IsMovie ? title.Year : $"S{season?.Number ?? 1:00}")}.{(title.Is4K ? "2160p" : "1080p")}";
+        // Most are still in use. Of some the library has a better version by now, and of some seasons a part was removed.
+        var isUpgraded = index % 5 == 3 || isBusy;
+        List<FakeTorrentFile> files = title.IsMovie
+            ? [new($"{name}/{name}.mkv", isUpgraded ? title.SizeBytes / 5 * 3 : title.SizeBytes, isUpgraded ? null : title.MovieFile)]
+            : [.. (season?.OnDisk ?? []).Select((episode, i) => new FakeTorrentFile($"{name}/{name.Replace($"S{season!.Number:00}", $"S{season.Number:00}E{episode:00}")}.mkv", season.SizeBytes / season.OnDisk.Count / 5 * (isUpgraded ? 3 : 5), isUpgraded || (index % 4 == 1 && i % 3 != 0) ? null : title.EpisodeFile(season.Number, episode)))];
+        files.Add(new FakeTorrentFile($"{name}/{name}.nfo", 4_321));
+        var torrent = new FakeTorrent(name, $"/downloads/{(title.IsMovie ? "movies" : "tv")}", title.IsMovie ? "radarr" : "sonarr", Trackers[random.Next(Trackers.Length)], files.Sum(f => f.SizeBytes), isBusy ? 0.43 : 1, state,
+            isBusy ? now.AddHours(-2) : title.AddedAt.AddHours(-3), isBusy ? 0.02 : Math.Round(random.NextDouble() * random.NextDouble() * 12, 2)) { Files = files };
+        Torrents.Add(torrent);
+        if (!isBusy && title.IsManaged) AddImports(title, torrent.Hash.ToUpperInvariant(), torrent.Name, files.Where(f => f.Path.EndsWith(".mkv")).Select(f => $"{torrent.Folder}/{f.Path}"), title.AddedAt);
     }
 
-    private void AddUsenet(FakeTitle title, Random random) => Usenet.Add(new FakeUsenetDownload(Usenet.Count + 1, $"{title.Title.Replace(' ', '.')}.{title.Year}.{(title.Is4K ? "2160p" : "1080p")}.WEB", title.IsMovie ? "movies" : "tv", title.SizeBytes,
-        random.Next(9) == 0 ? "FAILURE/PAR" : "SUCCESS/ALL", title.AddedAt.AddMinutes(-10)));
+    private void AddUsenet(FakeTitle title, Random random)
+    {
+        var download = new FakeUsenetDownload(Usenet.Count + 1, $"{title.Title.Replace(' ', '.')}.{title.Year}.{(title.Is4K ? "2160p" : "1080p")}.WEB", title.IsMovie ? "movies" : "tv", title.SizeBytes, random.Next(9) == 0 ? "FAILURE/PAR" : "SUCCESS/ALL", title.AddedAt.AddMinutes(-10));
+        // After an import nothing is left most of the time, and sometimes a few small files.
+        if (download.Status.StartsWith("FAILURE")) download = download with { Files = [new($"{download.Name}.part01.rar", title.SizeBytes / 3), new($"{download.Name}.part02.rar", title.SizeBytes / 5)] };
+        else if (download.Id % 4 == 1) download = download with { Files = [new($"{download.Name}.nfo", 3_210), new("sample/sample.mkv", 40L << 20)] };
+        Usenet.Add(download);
+        if (download.Status.StartsWith("SUCCESS") && title.IsManaged) AddImports(title, download.DownloadId.ToUpperInvariant(), download.Name, [$"/downloads/completed/{download.Category}/{download.Name}/{download.Name}.mkv"], title.AddedAt);
+    }
+
+    private void AddImports(FakeTitle title, string downloadId, string source, IEnumerable<string> files, DateTime at) =>
+        Imports.AddRange(files.Select((file, i) => new FakeImport(Imports.Count + 1 + i, title.IsMovie, title.Id, downloadId, source, file, at)).ToList());
 }

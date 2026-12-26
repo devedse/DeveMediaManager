@@ -34,7 +34,7 @@ public class LibraryTests
             {
                 var item = library.Items.Single(i => i.Title == title.Title);
                 Assert.AreEqual(title.IsManaged ? kind == MediaKind.Movie ? "radarr" : "sonarr" : "plex", item.Server, title.Title);
-                Assert.AreEqual(kind == MediaKind.Movie ? "Movies" : "TV Shows", item.Library);
+                Assert.AreEqual(title.Section.Title, item.Library);
                 // Plex doesn't divide the size of a season exactly over its episodes.
                 Assert.IsTrue(Math.Abs(title.SizeBytes - item.SizeBytes) < 200, $"{title.Title}: {title.SizeBytes} and {item.SizeBytes}");
                 Assert.AreEqual((title.Is4K ? 2160 : 1080, title.Is4K ? "H.265" : "H.264", title.Rating, title.Minutes, title.Certification, title.Studio), (item.Resolution, item.VideoCodec, item.Rating, item.RuntimeMinutes, item.Certification, item.Studio));
@@ -162,6 +162,28 @@ public class LibraryTests
     }
 
     [TestMethod]
+    public async Task Losing_a_big_part_of_the_watch_history_is_seen_as_a_mistake()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.AddServicesAsync("tautulli");
+        await app.SyncAsync();
+        var known = app.Fakes.Plays.Where(app.Fakes.IsKnownToTautulli).ToList();
+        Assert.IsTrue(known.Count > 40);
+        var few = known.Take(known.Count / 5).ToHashSet();
+        app.Fakes.Plays.RemoveAll(few.Contains);
+        Assert.AreEqual(ActivityStatus.Succeeded, (await app.SyncAsync()).Status);
+        var left = known.Count - few.Count;
+        Assert.AreEqual(left, await app.QueryAsync(db => db.MediaPlays.CountAsync()), "someone can clean up a part of it");
+
+        var many = known.Skip(few.Count).Take(left / 3).ToHashSet();
+        app.Fakes.Plays.RemoveAll(many.Contains);
+        var activity = await app.SyncAsync();
+        Assert.AreEqual(ActivityStatus.Warning, activity.Status);
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("are suddenly gone from tautulli")));
+        Assert.AreEqual(left, await app.QueryAsync(db => db.MediaPlays.CountAsync()), "otherwise a movie would look as if nobody watched it");
+    }
+
+    [TestMethod]
     public async Task What_counts_as_watched_is_a_choice()
     {
         await using var app = await TestApp.StartAsync();
@@ -230,6 +252,39 @@ public class LibraryTests
             var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == type).Select(c => c.Id).SingleAsync());
             Assert.AreEqual(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/services/{id}")).StatusCode);
         }
+    }
+
+    [TestMethod]
+    [DataRow("radarr")]
+    [DataRow("plex")]
+    [DataRow("tautulli")]
+    [DataRow("seerr")]
+    public async Task A_service_can_be_disconnected_during_a_sync(string type)
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        await app.AddServicesAsync("radarr", "sonarr", "plex", "tautulli", "seerr");
+        app.Fakes.Faults[type] = FakeFault.Slow;
+        (await client.PostAsync("/api/library/sync", null)).EnsureSuccessStatusCode();
+        await TestApp.WaitUntilAsync(() => Task.FromResult(app.Fakes.IsWaiting(type)), "the sync asks it something");
+
+        var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == type).Select(c => c.Id).SingleAsync());
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/services/{id}")).StatusCode);
+        await TestApp.WaitUntilAsync(() => app.QueryAsync(db => db.Activities.AnyAsync(a => a.Kind == ActivityKind.Sync && a.Status == ActivityStatus.Succeeded && a.Reason == $"{type} was disconnected")), "the sync after that");
+        var stopped = await app.QueryAsync(db => db.Activities.Where(a => a.Kind == ActivityKind.Sync).OrderBy(a => a.Id).FirstAsync());
+        Assert.AreEqual("Stopped, because a service was disconnected. It starts again right away.", stopped.Summary);
+        Assert.IsTrue(await app.QueryAsync(db => db.MediaItems.AnyAsync()));
+    }
+
+    /// <summary>Radarr forgets its history together with a title, and later someone may connect a download client.</summary>
+    [TestMethod]
+    public async Task What_was_imported_is_remembered_without_a_download_client()
+    {
+        await using var app = await TestApp.StartAsync();
+        await app.LoginAsync();
+        await app.AddServicesAsync("radarr");
+        await app.SyncAsync();
+        Assert.AreEqual(app.Fakes.Imports.Count(i => i.IsMovie), await app.QueryAsync(db => db.ImportRecords.CountAsync()));
     }
 
     [TestMethod]

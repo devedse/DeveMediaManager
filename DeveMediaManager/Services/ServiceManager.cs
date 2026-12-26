@@ -2,6 +2,7 @@ using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
 using DeveMediaManager.Infrastructure;
 using DeveMediaManager.Library;
+using DeveMediaManager.Removal;
 using DeveMediaManager.Services.PlexAccount;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,7 +18,7 @@ public record ConnectionInput(string Type, string? Name = null, string? Url = nu
 public record SaveResult(string? Invalid, ServiceConnection Connection, CheckResult? Check);
 
 /// <summary>Adds, changes and removes services.</summary>
-public sealed class ServiceManager(AppDbContext db, ServiceStore services, ServiceChecker checker, SecretProtector secrets, PlexSignIns signIns, PlexTvClient plex, IActivityRunner activities, SyncWorker sync, TimeProvider time)
+public sealed class ServiceManager(AppDbContext db, ServiceStore services, ServiceChecker checker, SecretProtector secrets, PlexSignIns signIns, PlexTvClient plex, IActivityRunner activities, SyncWorker sync, AutoPauser pauser, TimeProvider time)
 {
     public async Task<CheckResult> TestAsync(ConnectionInput input, int? id, CancellationToken ct)
     {
@@ -36,10 +37,12 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
     public async Task<bool> RemoveAsync(int id, string user)
     {
         if (await db.ServiceConnections.FindAsync(id) is not { } connection) return false;
+        using var pause = await sync.PauseAsync();
 
         var titles = await db.MediaItems.CountAsync(m => m.ServiceConnectionId == id);
         var plays = await db.MediaPlays.CountAsync(p => p.ServiceConnectionId == id);
         var requests = await db.MediaRequests.CountAsync(r => r.ServiceConnectionId == id);
+        await pauser.PauseForAsync(connection, ServiceChange.Disconnected, user);
         await activities.RunAsync(new(ActivityKind.Services, $"Disconnect {connection.Name}", "Removed on the Services page", user), async log =>
         {
             db.ServiceConnections.Remove(connection);
@@ -55,7 +58,7 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
     private async Task<SaveResult> SaveAsync(ServiceConnection connection, ConnectionInput input, string reason, string user, bool syncAfter, CancellationToken ct)
     {
         var isNew = connection.Id == 0;
-        var old = new ServiceConnection { Type = connection.Type, Name = connection.Name, Url = connection.Url, EncryptedApiKey = connection.EncryptedApiKey, HasOwnSignIn = connection.HasOwnSignIn };
+        var old = new ServiceConnection { Type = connection.Type, Name = connection.Name, Url = connection.Url, EncryptedApiKey = connection.EncryptedApiKey, HasOwnSignIn = connection.HasOwnSignIn, ServerId = connection.ServerId };
         if ((Apply(input, connection) ?? await FindConflictAsync(connection, input, ct)) is { } invalid) return new SaveResult(invalid, connection, null);
 
         // Saved even when the test fails: a service that is down for a moment should not stop you from setting it up.
@@ -66,6 +69,8 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
         connection.DownSince = check.Succeeded ? null : connection.CheckedAt;
         connection.ServerId = check.ServerId ?? input.ServerId ?? (connection.Url == old.Url ? connection.ServerId : null);
         connection.SyncProblem = null;
+        // Before it is saved, because from then on a sync that is already running can use it.
+        if (isNew || (connection.Url != old.Url && (old.ServerId is null || connection.ServerId != old.ServerId))) await pauser.PauseForAsync(connection, isNew ? ServiceChange.Connected : ServiceChange.Moved, user, CancellationToken.None);
         if (isNew) db.ServiceConnections.Add(connection);
         await db.SaveChangesAsync(CancellationToken.None);
         if (old.EncryptedApiKey != connection.EncryptedApiKey) await SignOutAsync(old);

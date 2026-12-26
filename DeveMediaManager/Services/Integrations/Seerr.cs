@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using DeveMediaManager.Data;
 
@@ -47,8 +48,23 @@ public sealed class SeerrIntegration(ServiceHttp http) : IRequestSource
         var isMovie = (row.Text("type") ?? media.Text("mediaType")) == "movie";
         return new RequestEntry(isMovie ? MediaKind.Movie : MediaKind.Series, media.Id("tmdbId"), media.Id("tvdbId"), requestedAt,
             isMovie ? [] : row.Get("seasons").Items().Where(season => season.Int("status") != Declined).Select(season => season.Int("seasonNumber")).OfType<int>().Distinct().Order().ToList(),
-            name, user.Long("plexId") is > 0 and var account ? account : null, user.Text("plexUsername"));
+            name, user.Long("plexId") is > 0 and var account ? account : null, user.Text("plexUsername")) { ExternalId = row.Id("id"), ExternalMediaId = media.Id("id") };
     }
+
+    public async Task ForgetTitleAsync(ServiceEndpoint service, int mediaId, CancellationToken ct)
+    {
+        try
+        {
+            await http.ChangeAsync(service, HttpMethod.Delete, $"/api/v1/media/{mediaId}", ct, headers => headers.Add("X-Api-Key", service.ApiKey));
+        }
+        catch (ServiceException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            await TestAsync(service, ct); // It is forgotten already, unless this isn't Seerr at all.
+        }
+    }
+
+    public Task CheckAvailabilityAsync(ServiceEndpoint service, CancellationToken ct) =>
+        http.ChangeAsync(service, HttpMethod.Post, "/api/v1/settings/jobs/availability-sync/run", ct, headers => headers.Add("X-Api-Key", service.ApiKey));
 
     private Task<JsonElement> GetAsync(ServiceEndpoint service, string path, CancellationToken ct) =>
         http.GetJsonAsync(service, path, ct, headers => headers.Add("X-Api-Key", service.ApiKey));

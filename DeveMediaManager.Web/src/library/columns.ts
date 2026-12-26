@@ -32,6 +32,7 @@ const columns: Column[] = [
   { key: 'trend', title: 'Last 12 months', width: 150, sortValue: (i) => i.monthlyMinutes.reduce((a, b) => a + b, 0) },
   { key: 'plays', title: 'Plays', align: 'end', width: 90, sortValue: (i) => i.playCount, text: (i) => formatNumber(i.playCount) },
   { key: 'added', title: 'Added', width: 140, sortValue: (i) => time(i.addedAt) },
+  { key: 'newestEpisode', title: 'Newest episode', kind: 'Series', width: 140, sortValue: (i) => time(i.newestEpisodeAt) },
   { key: 'year', title: 'Year', align: 'end', width: 90, sortValue: (i) => i.year ?? 0, text: (i) => i.year?.toString() },
   { key: 'rating', title: 'Rating', align: 'end', width: 90, sortValue: (i) => i.rating ?? 0, text: (i) => i.rating?.toFixed(1) },
   { key: 'genres', title: 'Genres', width: 190, grow: 100, sortValue: (i) => i.genres[0] ?? '\uffff', text: (i) => i.genres.join(', ') },

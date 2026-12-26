@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using DeveMediaManager.Data;
 
@@ -51,7 +53,8 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         foreach (var (section, kind) in await GetSectionsAsync(service, kinds, ct))
         {
             var rows = await GetPagesAsync(service, $"/library/sections/{section.Text("key")}/all?includeGuids=1", $"titles in {section.Text("title")}", "ratingKey", ct);
-            items.AddRange(rows.Select(row => Parse(row, kind, serverId, section.Text("title"))));
+            // What is in its trash has no files anymore. Plex keeps it there until it is sure that the disk wasn't just gone for a moment.
+            items.AddRange(rows.Where(row => row.Get("deletedAt") is null).Select(row => Parse(row, kind, serverId, section.Text("title"))));
         }
 
         return items;
@@ -59,6 +62,67 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
 
     public async Task<IReadOnlyList<EpisodeFile>> GetEpisodesAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct) =>
         (await GetPagesAsync(service, $"/library/metadata/{ratingKey}/allLeaves", "episodes", "ratingKey", ct)).Select(ParseEpisode).ToList();
+
+    public async Task<IReadOnlyList<PlayingEntry>> GetPlayingAsync(ServiceEndpoint service, CancellationToken ct) =>
+        (await GetAsync(service, "/status/sessions", ct)).Get("Metadata").Items().Where(session => session.Text("ratingKey") is not null)
+            .Select(session => new PlayingEntry(session.Text("grandparentRatingKey") ?? session.Text("ratingKey")!, session.Get("User")?.Text("title") ?? "Someone")).ToList();
+
+    public async Task RefreshAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct)
+    {
+        if (await FindAsync(service, ratingKey, ct) is not { } item || item.Id("librarySectionID") is not { } section) return;
+        var isMovie = item.Text("type") == "movie";
+        var file = isMovie ? Files(item).Select(part => part.Path).FirstOrDefault() : null;
+        var folder = isMovie ? file?[..Math.Max(0, file.LastIndexOfAny(['/', '\\']))] : item.Get("Location").Items().Select(location => location.Text("path")).FirstOrDefault();
+        await http.ChangeAsync(service, HttpMethod.Get, $"/library/sections/{section}/refresh{(string.IsNullOrEmpty(folder) ? "" : $"?path={Uri.EscapeDataString(folder)}")}", ct, headers => AddHeaders(headers, service));
+    }
+
+    public async Task<TitleDetails?> FindTitleAsync(ServiceEndpoint service, MediaKind kind, int externalId, CancellationToken ct)
+    {
+        if (await FindAsync(service, externalId.ToString(CultureInfo.InvariantCulture), ct) is not { } item) return null;
+        if (item.Text("type") != (kind == MediaKind.Movie ? "movie" : "show")) return null; // The number was used again for something else.
+        var ids = item.Get("Guid").Items().Select(guid => guid.Text("id") ?? "").ToList();
+        int? Id(string name) => ids.Where(id => id.StartsWith(name + "://", StringComparison.Ordinal)).Select(id => int.TryParse(id[(name.Length + 3)..], out var number) ? number : (int?)null).FirstOrDefault();
+        var files = kind == MediaKind.Movie ? Files(item) : (await GetEpisodesAsync(service, externalId.ToString(CultureInfo.InvariantCulture), ct)).Where(episode => episode.Path is not null).Select(episode => new TitleFile(episode.Path!, episode.SizeBytes, episode.SeasonNumber)).DistinctBy(file => file.Path).ToList();
+        return new TitleDetails(item.Text("title") ?? "Unknown", Id("tmdb"), Id("tvdb"), files);
+    }
+
+    public Task RemoveTitleAsync(ServiceEndpoint service, MediaKind kind, int externalId, CancellationToken ct) => DeleteAsync(service, externalId.ToString(CultureInfo.InvariantCulture), ct);
+
+    public async Task<IReadOnlyList<string>> RemoveSeasonsAsync(ServiceEndpoint service, int externalId, IReadOnlySet<int> seasons, CancellationToken ct)
+    {
+        var children = (await GetAsync(service, $"/library/metadata/{externalId}/children", ct)).Get("Metadata").List(service, "list of seasons");
+        foreach (var season in children.Where(season => season.Text("ratingKey") is not null && seasons.Contains(season.Int("index") ?? -1))) await DeleteAsync(service, season.Text("ratingKey")!, ct);
+        return [];
+    }
+
+    private async Task DeleteAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct)
+    {
+        try
+        {
+            await http.ChangeAsync(service, HttpMethod.Delete, $"/library/metadata/{ratingKey}", ct, headers => AddHeaders(headers, service));
+        }
+        catch (ServiceException ex) when (ex.Problem is ServiceProblem.Refused || ex.Status == HttpStatusCode.BadRequest)
+        {
+            throw new ServiceException(ServiceProblem.Refused, $"{service.Name} doesn't allow this app to remove files. Turn on \"Allow media deletion\" in Plex, under Settings → Library.", ex);
+        }
+    }
+
+    /// <summary>Returns null when it isn't there anymore.</summary>
+    private async Task<JsonElement?> FindAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct)
+    {
+        try
+        {
+            return (await GetAsync(service, $"/library/metadata/{ratingKey}?includeGuids=1", ct)).Get("Metadata").Items().Select(item => (JsonElement?)item).FirstOrDefault();
+        }
+        catch (ServiceException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            await GetServerIdAsync(service, ct); // With a wrong address nothing is found either.
+            return null;
+        }
+    }
+
+    private static List<TitleFile> Files(JsonElement item) =>
+        item.Get("Media").Items().SelectMany(version => version.Get("Part").Items()).Where(part => part.Text("file") is not null).Select(part => new TitleFile(part.Text("file")!, part.Long("size"))).ToList();
 
     public async Task<PlayHistory> GetPlaysAsync(ServiceEndpoint service, IReadOnlySet<MediaKind> kinds, CancellationToken ct)
     {
@@ -107,6 +171,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
             TvdbId = ParseId(ids, "tvdb"),
             ImdbId = ids.GetValueOrDefault("imdb"),
             Path = parts.Select(part => part.Text("file")).FirstOrDefault(),
+            OtherPaths = parts.Skip(1).Select(part => part.Text("file")).OfType<string>().ToList(),
             FileKey = MediaNames.FileKey(parts.Select(part => part.Text("file")).FirstOrDefault()),
             Library = library,
             SizeBytes = parts.Sum(part => part.Long("size")),
@@ -129,7 +194,11 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         var parts = versions.SelectMany(version => version.Get("Part").Items()).ToList();
         var best = versions.OrderByDescending(version => version.Int("height") ?? 0).FirstOrDefault();
         return new EpisodeFile(episode.Int("parentIndex") ?? 0, episode.Int("index") ?? 0, parts.Sum(part => part.Long("size")), parts.Select(part => part.Text("file")).FirstOrDefault(), null,
-            MediaNames.Resolution(best.Text("videoResolution")), MediaNames.Codec(best.Text("videoCodec")), []);
+            MediaNames.Resolution(best.Text("videoResolution")), MediaNames.Codec(best.Text("videoCodec")), [])
+        {
+            AddedAt = episode.UnixDate("addedAt"),
+            OtherPaths = parts.Skip(1).Select(part => part.Text("file")).OfType<string>().ToList()
+        };
     }
 
     /// <summary>
