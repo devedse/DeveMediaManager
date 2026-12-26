@@ -147,9 +147,12 @@ test('titles are removed by hand', async () => {
   await expect(toolbar()).toContainText('2 selected')
 
   await toolbar().getByRole('button', { name: 'Remove' }).click()
+  // Otherwise it can be done before the page says that it is busy.
+  await setFault(page, 'radarr', 'Slow')
   await dialog().getByRole('button', { name: /^Remove 2 movies, [\d.]+ GB$/ }).click()
   await expect(dialog()).toHaveCount(0)
   await expect(page.locator('.job-status')).toBeVisible()
+  await setFault(page, 'radarr')
   await waitForJobs(page)
   await expect(summary()).toHaveText(new RegExp(`${all - 2} movies`))
   await expect(row(first!)).toHaveCount(0)
