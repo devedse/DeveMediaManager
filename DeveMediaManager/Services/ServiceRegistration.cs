@@ -1,3 +1,4 @@
+using System.Net.Security;
 using DeveMediaManager.Services.Import;
 using DeveMediaManager.Services.Integrations;
 using DeveMediaManager.Services.PlexAccount;
@@ -50,7 +51,8 @@ public static class ServiceRegistration
             {
                 // The cookies of one service must not end up in the requests to another, so no shared cookie container.
                 var handler = new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(10), AutomaticDecompression = System.Net.DecompressionMethods.All };
-                if (acceptAnyCertificate) handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                // Its own exception, because without it every operating system describes this problem in another way.
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, problems) => acceptAnyCertificate || problems == SslPolicyErrors.None ? true : throw new UntrustedCertificateException();
                 return handler;
             })
             .AddResilienceHandler("service", pipeline =>

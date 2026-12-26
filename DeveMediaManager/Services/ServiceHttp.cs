@@ -109,8 +109,7 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
             : new ServiceException(ServiceProblem.Moved, $"{service.Name} is at {suggestion}.") { SuggestedUrl = suggestion };
     }
 
-    private static bool IsUntrustedCertificate(Exception ex) =>
-        ex is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError, InnerException: AuthenticationException { InnerException: null } };
+    private static bool IsUntrustedCertificate(Exception? ex) => ex is not null && (ex is UntrustedCertificateException || IsUntrustedCertificate(ex.InnerException));
 
     private static string? Describe(Exception ex) => ex switch
     {
@@ -124,6 +123,9 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
         _ => null
     };
 }
+
+/// <summary>Nobody that this computer trusts has signed the certificate, or it is for another address.</summary>
+internal sealed class UntrustedCertificateException() : AuthenticationException("The certificate isn't trusted.");
 
 /// <summary>Reads JSON of services that don't always use the same type for a value: 5, "5", "" and null all occur.</summary>
 internal static class JsonExtensions
