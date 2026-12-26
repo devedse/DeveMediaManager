@@ -1,0 +1,186 @@
+<script setup lang="ts">
+import { mdiOpenInNew } from '@mdi/js'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { api, type Connection, type PlexServer } from '@/api'
+import FormField from '@/components/FormField.vue'
+import ServiceLogo from '@/components/ServiceLogo.vue'
+
+/** Which Plex server to use: chosen from the account of the user, or entered by hand. */
+const props = defineProps<{ connection: Connection | null }>()
+const url = defineModel<string>('url', { required: true })
+const serverId = defineModel<string | undefined>('serverId', { required: true })
+const signIn = defineModel<string | undefined>('signIn', { required: true })
+const token = defineModel<string>('token', { required: true })
+
+const isManual = ref(props.connection !== null && !props.connection.followsServer)
+const servers = ref<PlexServer[] | null>(null)
+const step = ref<'idle' | 'waiting' | 'loading'>('idle')
+const signInUrl = ref('')
+const problem = ref('')
+let popup: Window | null = null
+let timer = 0
+let attempt = 0
+
+const kinds = { Local: 'your network', LocalSecure: 'your network, encrypted', Remote: 'over the internet', Relay: 'through Plex, slow' }
+const server = computed(() => servers.value?.find((item) => item.id === serverId.value))
+const addresses = computed(() => server.value?.addresses.map((address) => ({ value: address.url, title: address.url, subtitle: `${kinds[address.kind]}, answers in ${address.milliseconds} ms` })) ?? [])
+
+function stop() {
+  attempt++
+  clearTimeout(timer)
+  step.value = 'idle'
+}
+
+async function start() {
+  stop()
+  const current = attempt
+  problem.value = ''
+  step.value = 'waiting'
+  // Opened right away and filled later: browsers block a window that doesn't open directly after a click.
+  popup = window.open('', 'plex-sign-in', 'width=620,height=780')
+  try {
+    const started = await api.startPlexSignIn()
+    if (current !== attempt) return
+    signInUrl.value = started.url
+    if (popup) popup.location.href = started.url
+    poll(started.id, current)
+  } catch (error) {
+    fail(error)
+  }
+}
+
+async function poll(id: string, current: number) {
+  try {
+    const { signedIn } = await api.plexSignIn(id)
+    if (current !== attempt) return
+    if (!signedIn) {
+      timer = window.setTimeout(() => poll(id, current), 2000)
+      return
+    }
+    popup?.close()
+    signIn.value = id
+    await find(() => api.plexServers(id))
+  } catch (error) {
+    if (current === attempt) fail(error)
+  }
+}
+
+async function find(load: () => Promise<PlexServer[]>) {
+  step.value = 'loading'
+  problem.value = ''
+  try {
+    servers.value = await load()
+    if (servers.value.length === 0) problem.value = 'This account has no Plex server of its own. Sign in with the account of the owner.'
+    else choose(servers.value.find((item) => item.id === serverId.value) ?? servers.value[0]!)
+    step.value = 'idle'
+  } catch (error) {
+    fail(error)
+  }
+}
+
+function choose(value: PlexServer) {
+  serverId.value = value.id
+  if (value.addresses.some((address) => address.url === url.value)) return
+  url.value = value.addresses[0]?.url ?? ''
+  if (!url.value) problem.value = `${value.name} doesn't answer at any address that this app can reach. Is it on?`
+}
+
+function fail(error: unknown) {
+  popup?.close()
+  step.value = 'idle'
+  problem.value = (error as Error).message
+}
+
+function enterByHand() {
+  stop()
+  isManual.value = true
+  serverId.value = undefined
+}
+
+onBeforeUnmount(stop)
+</script>
+
+<template>
+  <template v-if="isManual">
+    <FormField label="Address">
+      <template #default="{ id }"><v-text-field :id="id" v-model="url" placeholder="http://192.168.1.10:32400" autocomplete="off" inputmode="url" spellcheck="false" /></template>
+      <template #help>With an address that you enter by hand, the app can't find the server again when its address changes.</template>
+    </FormField>
+    <FormField label="Token">
+      <template #default="{ id }"><v-text-field :id="id" v-model="token" type="password" :placeholder="connection?.hasApiKey ? 'Saved. Leave empty to keep it.' : ''" autocomplete="new-password" spellcheck="false" /></template>
+      <template #help><a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener">How to find your token</a></template>
+    </FormField>
+    <button type="button" class="switch" @click="isManual = false">Sign in with Plex instead</button>
+  </template>
+
+  <template v-else>
+    <template v-if="servers?.length">
+      <FormField v-slot="{ id }" label="Server">
+        <v-select :id="id" :model-value="serverId" :items="servers" item-title="name" item-value="id" @update:model-value="(id: string) => choose(servers!.find((item) => item.id === id)!)" />
+      </FormField>
+      <FormField label="Address">
+        <template #default="{ id }"><v-select :id="id" v-model="url" :items="addresses" item-props no-data-text="No address answers" /></template>
+        <template #help>Only addresses that work from here are in the list, the best one first. If it changes later, the app finds the new one.</template>
+      </FormField>
+    </template>
+    <div v-else-if="connection?.followsServer" class="known">
+      <div class="small soft">Address</div>
+      <div class="address">{{ connection.url }}</div>
+      <div class="small soft">If this changes, the app finds the new address through your Plex account.</div>
+      <v-btn variant="tonal" size="small" height="34" class="mt-3" :loading="step === 'loading'" @click="find(() => api.plexServersOf(connection!.id))">Choose another server or address</v-btn>
+    </div>
+
+    <div class="sign-in">
+      <template v-if="step === 'waiting'">
+        <div class="d-flex align-center ga-3"><v-progress-circular indeterminate size="20" width="2" color="accent" /><span>Sign in at the Plex window that just opened.</span></div>
+        <div class="d-flex flex-wrap ga-3 mt-3">
+          <v-btn :href="signInUrl || undefined" target="plex-sign-in" :prepend-icon="mdiOpenInNew" variant="tonal" size="small" height="34" :disabled="!signInUrl">Open it again</v-btn>
+          <v-btn variant="text" size="small" height="34" @click="stop">Cancel</v-btn>
+        </div>
+      </template>
+      <div v-else-if="step === 'loading'" class="d-flex align-center ga-3"><v-progress-circular indeterminate size="20" width="2" color="accent" />Looking for your servers</div>
+      <template v-else>
+        <v-btn :color="connection || servers ? undefined : 'primary'" :variant="connection || servers ? 'tonal' : 'flat'" height="42" @click="start">
+          <template #prepend><ServiceLogo type="plex" :size="22" /></template>
+          {{ connection || servers ? 'Sign in again' : 'Sign in with Plex' }}
+        </v-btn>
+        <p class="small soft mt-2">You sign in at plex.tv itself, so your password stays there.</p>
+      </template>
+      <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    </div>
+    <button type="button" class="switch" @click="enterByHand">Enter an address and token by hand</button>
+  </template>
+</template>
+
+<style scoped>
+.sign-in {
+  background: var(--raised);
+  border-radius: 10px;
+  min-height: 106px;
+  padding: 16px;
+}
+
+.address {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  color: rgb(var(--v-theme-error));
+  font-size: 0.875rem;
+  margin-top: 8px;
+}
+
+.switch {
+  align-self: start;
+  color: var(--accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.switch:hover,
+.switch:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+</style>

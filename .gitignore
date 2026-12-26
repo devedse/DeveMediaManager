@@ -431,3 +431,5 @@ dist/
 *.tsbuildinfo
 /DeveMediaManager/config/
 /DeveMediaManager/wwwroot/
+test-results/
+playwright-report/

@@ -1,31 +1,70 @@
 :root {
   --app-font: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --surface: #171b22;
-  --surface-raised: #1e242e;
-  --line: rgba(255, 255, 255, 0.08);
-  --ink: #eceff4;
-  --ink-soft: #9aa5b5;
+  --background: #18181b;
+  --menu: linear-gradient(180deg, #2d2d33, #1a1a1d 60%);
+  --glow: radial-gradient(900px 420px at 70% -120px, #29292e, transparent);
+  --panel: #26262a;
+  --raised: #323238;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.26);
+  --ink: #f4f4f5;
+  --ink-soft: #a9a9b3;
+  --accent: #f7a440;
+  --active: linear-gradient(135deg, #bd5f0b, #873009);
+  --tip: #3b3b42;
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+  --placeholder: #3a3a41;
 
-  /* Charts. Checked for contrast and color blindness against --surface. */
-  --mark: #338ced;
-  --mark-muted: #3a4352;
-  --grid: #2a313d;
-  --heat-0: #1f2631;
-  --heat-1: #1757ac;
-  --heat-2: #2370cd;
-  --heat-3: #338ced;
-  --heat-4: #6aabf1;
-  --heat-5: #b6d5f8;
+  /* Charts. Checked for contrast and color blindness against --panel. */
+  --mark: #4a9af2;
+  --mark-muted: #52525c;
+  --mark-track: #26405f;
+  --grid: #3b3b42;
+  --heat-0: #323238;
+  --heat-1: #1d5fb4;
+  --heat-2: #2a78d6;
+  --heat-3: #4a9af2;
+  --heat-4: #7db6f5;
+  --heat-5: #c0dbfa;
 }
 
+:root[data-theme='light'] {
+  --background: #f3f3f5;
+  --menu: linear-gradient(180deg, #ffffff, #f0f0f3);
+  --glow: none;
+  --panel: #ffffff;
+  --raised: #f0f0f3;
+  --line: rgba(0, 0, 0, 0.11);
+  --line-strong: rgba(0, 0, 0, 0.3);
+  --ink: #1c1c20;
+  --ink-soft: #5f5f6b;
+  --accent: #a84b06;
+  --tip: #ffffff;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  --placeholder: #e1e1e6;
+
+  --mark: #2f7dd6;
+  --mark-muted: #c3c3cc;
+  --mark-track: #d3e4f8;
+  --grid: #dcdce2;
+  --heat-0: #ececf0;
+  --heat-1: #82b2ee;
+  --heat-2: #5796e6;
+  --heat-3: #2f7dd6;
+  --heat-4: #1c5cab;
+  --heat-5: #123e78;
+}
+
+/* The space for the scrollbar is always there, so nothing moves sideways when a page gets longer. */
 html {
   overflow-y: auto;
-  scrollbar-color: #3a4352 transparent;
+  scrollbar-color: var(--mark-muted) transparent;
+  scrollbar-gutter: stable;
 }
 
-/* This layer comes before those of Vuetify, so its components and utility classes win from what is in here. */
+/* The components and utility classes of Vuetify win from what is in here. index.html sets the order of the layers. */
 @layer app {
-  :where(h1, h2, p, dl, dd, ol, ul) {
+  :where(h1, h2, h3, p, dl, dd, ol, ul) {
     margin: 0;
     padding: 0;
   }
@@ -39,23 +78,28 @@ html {
     padding: 0;
   }
 
+  :where(a) {
+    color: var(--accent);
+    text-underline-offset: 3px;
+  }
+
   .page {
     margin: 0 auto;
     max-width: 1720px;
-    padding: 24px 28px 32px;
+    padding: 32px 32px 48px;
   }
 
   .panel {
-    background: var(--surface);
+    background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 16px;
-    padding: 20px;
+    border-radius: 14px;
+    padding: 22px;
   }
 
   .panel-title {
-    font-size: 0.95rem;
-    font-weight: 600;
-    line-height: 1.3;
+    font-size: 1.0625rem;
+    font-weight: 650;
+    line-height: 1.35;
   }
 
   .soft {
@@ -64,6 +108,7 @@ html {
 
   .small {
     font-size: 0.8125rem;
+    line-height: 1.5;
   }
 
   .num {
@@ -84,9 +129,70 @@ html {
     overflow-wrap: anywhere;
   }
 
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 30px;
+  }
+
+  .facts dt {
+    color: var(--ink-soft);
+    font-size: 0.75rem;
+  }
+
+  .facts dd {
+    font-weight: 600;
+  }
+
+  .table {
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    width: 100%;
+  }
+
+  .table th {
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .table th:not(.text-end) {
+    text-align: start;
+  }
+
+  .table th,
+  .table td {
+    border-bottom: 1px solid var(--line);
+    padding: 9px 16px 9px 0;
+  }
+
+  .table tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .scroller {
+    overflow-x: auto;
+  }
+
+  .link {
+    font-weight: 600;
+    text-align: start;
+  }
+
+  .link:hover,
+  .link:focus-visible {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
   @media (max-width: 700px) {
     .page {
-      padding: 16px 14px 24px;
+      padding: 18px 14px 28px;
+    }
+
+    .panel {
+      padding: 16px;
     }
   }
 }
@@ -94,6 +200,15 @@ html {
 body,
 .v-application {
   font-family: var(--app-font) !important;
+}
+
+.v-application {
+  background: var(--glow), var(--background) !important;
+}
+
+/* The menu is there from the start, so the page doesn't have to slide aside for it. */
+.v-main {
+  transition: none !important;
 }
 
 .v-application [class*='text-'],
@@ -104,15 +219,29 @@ body,
 }
 
 .v-btn {
+  font-weight: 600;
   letter-spacing: 0;
-  text-transform: none;
 }
 
-.v-menu > .v-overlay__content > .v-card,
-.v-menu > .v-overlay__content > .v-list {
-  background: #232a35;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5) !important;
+.v-btn--disabled:not(.v-btn--variant-text) {
+  background: var(--raised) !important;
+  color: var(--ink-soft) !important;
+  opacity: 0.75;
+}
+
+.v-btn--disabled .v-btn__overlay {
+  display: none;
+}
+
+.v-field {
+  border-radius: 8px;
+}
+
+.v-overlay__content > .v-card,
+.v-overlay__content > .v-list {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow) !important;
 }
 
 .v-list-item__spacer {

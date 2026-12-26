@@ -32,6 +32,21 @@ export function formatDuration(minutes: number) {
   return `${hours < 10 ? hours.toFixed(1).replace('.0', '') : formatNumber(Math.round(hours))} h`
 }
 
+const DAYS_PER_MONTH = 365.25 / 12
+export const monthsToDays = (months: number) => Math.round(months * DAYS_PER_MONTH)
+
+/** A number of days in the largest unit that fits: 10 days, 3 weeks, 6 months, 2.5 years. */
+export function formatDays(days: number) {
+  if (days >= 14 && days < 60 && days % 7 === 0) return plural(days / 7, 'week')
+  const months = Math.round(days / DAYS_PER_MONTH)
+  if (months < 1 || Math.abs(monthsToDays(months) - days) > 1) return plural(days, 'day')
+  return months >= 12 && months % 6 === 0 && months !== 18 ? plural(months / 12, 'year') : plural(months, 'month')
+}
+
+export function formatRuntime(minutes: number) {
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
+}
+
 /** Midnight of the day in local time, as a number that can be compared across daylight saving time. */
 export function dayNumber(date: string | Date) {
   const local = new Date(date)
@@ -48,6 +63,9 @@ export function formatAgo(date: string | Date, now = new Date()) {
   const years = Math.floor(days / 365.25) || 1
   return `${plural(years, 'year')} ago`
 }
+
+/** For a narrow column: 6 mo ago. */
+export const formatShortAgo = (date: string | Date, now = new Date()) => formatAgo(date, now).replace(/months?/, 'mo').replace(/weeks?/, 'wk').replace(/years?/, 'yr')
 
 export function formatAgoWithTime(date: string | Date, now = new Date()) {
   const minutes = Math.floor((now.getTime() - new Date(date).getTime()) / 60_000)

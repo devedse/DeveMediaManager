@@ -3,12 +3,12 @@ defineProps<{ icon: string; title: string; text: string }>()
 </script>
 
 <template>
-  <div class="empty">
-    <v-icon :icon="icon" size="44" color="primary" />
+  <section class="panel empty">
+    <span class="circle"><v-icon :icon="icon" size="34" color="accent" /></span>
     <h2>{{ title }}</h2>
     <p class="soft">{{ text }}</p>
-    <slot />
-  </div>
+    <div class="d-flex flex-wrap justify-center ga-3"><slot /></div>
+  </section>
 </template>
 
 <style scoped>
@@ -16,18 +16,28 @@ defineProps<{ icon: string; title: string; text: string }>()
   align-items: center;
   display: flex;
   flex-direction: column;
-  padding: 56px 20px;
+  padding: 64px 20px;
   text-align: center;
 }
 
+.circle {
+  align-items: center;
+  background: var(--raised);
+  border-radius: 50%;
+  display: flex;
+  height: 72px;
+  justify-content: center;
+  width: 72px;
+}
+
 h2 {
-  font-size: 1.15rem;
-  font-weight: 600;
-  margin: 14px 0 6px;
+  font-size: 1.25rem;
+  font-weight: 650;
+  margin: 18px 0 6px;
 }
 
 p {
-  margin: 0 0 20px;
-  max-width: 460px;
+  margin: 0 0 22px;
+  max-width: 480px;
 }
 </style>

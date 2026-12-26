@@ -8,7 +8,7 @@ import { formatDate, formatDuration, plural } from '@/format'
 import { buildYear, groupByTitle } from './viewing'
 
 /** The last year: who watched when, and below it what. */
-const props = defineProps<{ plays: Play[]; now: Date }>()
+const props = defineProps<{ plays: Play[]; now: Date; historyStartsAt: string | null }>()
 defineEmits<{ open: [itemId: number] }>()
 
 const ROWS = 100
@@ -30,8 +30,8 @@ const heading = computed(() => (selected.value ? `${selected.value.user}, ${year
   <EmptyState v-if="year.people.length === 0" :icon="mdiEyeOffOutline" title="Nothing watched" text="Nobody watched any of these titles in the last year." />
   <template v-else>
     <section class="panel">
-      <div class="panel-title mb-1">Who watched when</div>
-      <p class="small soft mb-3">Every square is a week. Choose one to see what was watched.</p>
+      <div class="panel-title">Who watched when</div>
+      <p class="small soft mb-4">Every square is a week. Choose one to see what was watched.<template v-if="historyStartsAt"> The watch history starts on {{ formatDate(historyStartsAt) }}.</template></p>
       <PeopleHeatmap v-model="selected" is-selectable :weeks="year.weeks" :people="year.people" />
     </section>
 
@@ -42,7 +42,7 @@ const heading = computed(() => (selected.value ? `${selected.value.user}, ${year
         <span class="small soft ml-auto">{{ plural(titles.length, 'title') }}</span>
       </div>
       <div class="scroller">
-        <table>
+        <table class="table">
           <thead>
             <tr><th>Title</th><th class="bar-column">Watched</th><th v-if="hasEpisodes" class="text-end">Episodes</th><th>By</th><th>Last time</th></tr>
           </thead>
@@ -50,7 +50,7 @@ const heading = computed(() => (selected.value ? `${selected.value.user}, ${year
             <tr v-for="title in titles.slice(0, ROWS)" :key="title.key">
               <td>
                 <button v-if="title.itemId !== null" type="button" class="link" @click="$emit('open', title.itemId)">{{ title.title }}</button>
-                <template v-else>{{ title.title }} <span class="small soft">no longer in the library</span></template>
+                <template v-else>{{ title.title }} <span class="small soft">not in the library</span></template>
               </td>
               <td class="bar-column">
                 <span class="d-flex align-center ga-2"><span class="bar" :style="{ width: `${(title.minutes / longest) * 90}px` }" /><span class="num">{{ formatDuration(title.minutes) }}</span></span>
@@ -68,32 +68,6 @@ const heading = computed(() => (selected.value ? `${selected.value.user}, ${year
 </template>
 
 <style scoped>
-.scroller {
-  overflow-x: auto;
-}
-
-table {
-  border-collapse: collapse;
-  font-size: 0.875rem;
-  width: 100%;
-}
-
-th {
-  color: var(--ink-soft);
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-
-th:not(.text-end) {
-  text-align: start;
-}
-
-th,
-td {
-  border-bottom: 1px solid var(--line);
-  padding: 9px 12px 9px 0;
-}
-
 .bar-column {
   width: 170px;
 }
@@ -103,16 +77,5 @@ td {
   border-radius: 0 4px 4px 0;
   height: 8px;
   min-width: 3px;
-}
-
-.link {
-  font-weight: 600;
-  text-align: start;
-}
-
-.link:hover,
-.link:focus-visible {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 </style>

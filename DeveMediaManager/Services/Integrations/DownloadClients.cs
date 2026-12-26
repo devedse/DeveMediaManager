@@ -7,7 +7,7 @@ namespace DeveMediaManager.Services.Integrations;
 public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refusedLogins) : IDownloadSource
 {
     public ServiceDefinition Definition { get; } = new("qbittorrent", "qBittorrent", ServiceGroups.Downloads,
-        "Your torrents: where they come from, how big they are and how long they have been seeding.", CredentialKind.LoginOrApiKey, 8080, "https://github.com/qbittorrent/qBittorrent/wiki",
+        "Your torrents per tracker, with their size, ratio and seeding time.", CredentialKind.LoginOrApiKey, 8080, "https://github.com/qbittorrent/qBittorrent/wiki",
         KeyHelp: "Tools → Options → Web UI. Needs qBittorrent 5.2 or newer.");
 
     public async Task<ServiceInfo> TestAsync(ServiceEndpoint service, CancellationToken ct)
@@ -116,7 +116,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
 public sealed class NzbGetIntegration(ServiceHttp http) : IDownloadSource
 {
     public ServiceDefinition Definition { get; } = new("nzbget", "NZBGet", ServiceGroups.Downloads,
-        "Your Usenet downloads: what was downloaded, what failed and which folder it ended up in.", CredentialKind.Login, 6789, "https://nzbget.com/documentation/");
+        "Your Usenet downloads, with what failed and where they ended up.", CredentialKind.Login, 6789, "https://nzbget.com/documentation/");
 
     public async Task<ServiceInfo> TestAsync(ServiceEndpoint service, CancellationToken ct) =>
         new($"NZBGet {(await CallAsync(service, "version", ct)).GetString()}");

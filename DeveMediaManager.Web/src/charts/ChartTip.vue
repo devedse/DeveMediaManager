@@ -23,10 +23,10 @@ const style = computed(() => {
 
 <style>
 .chart-tip {
-  background: #2a313d;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--tip);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow);
   color: var(--ink);
   font-family: var(--app-font);
   font-size: 0.8125rem;

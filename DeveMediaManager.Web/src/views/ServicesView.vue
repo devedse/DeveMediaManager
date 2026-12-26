@@ -1,155 +1,127 @@
 <script setup lang="ts">
-import { mdiAlertCircle, mdiCheckCircle, mdiPlus } from '@mdi/js'
-import { computed, ref, shallowRef } from 'vue'
-import { api, type Connection, type ServiceDefinition } from '@/api'
+import { mdiChevronRight, mdiDatabaseImportOutline, mdiRefresh } from '@mdi/js'
+import { computed, ref } from 'vue'
+import { api } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
-import ServiceDialog from '@/components/ServiceDialog.vue'
-import ServiceIcon from '@/components/ServiceIcon.vue'
-import { notifyError } from '@/state'
+import PlaceHolder from '@/components/PlaceHolder.vue'
+import ServiceLogo from '@/components/ServiceLogo.vue'
+import ImportDialog from '@/services/ImportDialog.vue'
+import { describeServers } from '@/services/status'
+import { loadServices, notify, notifyError, services } from '@/state'
 
-const definitions = shallowRef<ServiceDefinition[]>([])
-const connections = shallowRef<Connection[]>([])
-const editing = ref<{ definition: ServiceDefinition; connection: Connection | null } | null>(null)
+const isImporting = ref(false)
+const isChecking = ref(false)
 
-const groups = computed(() =>
-  [...new Set(definitions.value.map((definition) => definition.group))].map((group) => ({
-    name: group,
-    services: definitions.value
-      .filter((definition) => definition.group === group)
-      .map((definition) => ({ definition, connections: connections.value.filter((connection) => connection.type === definition.key) })),
-  })),
-)
+const groups = computed(() => {
+  const { definitions, connections } = services.value ?? { definitions: [], connections: [] }
+  return [...new Set(definitions.map((definition) => definition.group))].map((name) => ({
+    name,
+    services: definitions.filter((definition) => definition.group === name).map((definition) => ({ definition, status: describeServers(connections.filter((connection) => connection.type === definition.key)) })),
+  }))
+})
 
-async function load() {
+async function check() {
+  isChecking.value = true
   try {
-    const result = await api.services()
-    definitions.value = result.definitions
-    connections.value = result.connections
+    services.value = await api.checkServices()
+    notify('All services were checked')
   } catch (error) {
     notifyError(error)
+  } finally {
+    isChecking.value = false
   }
 }
 
-load()
+loadServices().catch(notifyError)
 </script>
 
 <template>
   <div class="page">
-    <PageHeader title="Services" subtitle="The apps that DeveMediaManager works with." />
-    <div class="groups">
-      <section v-for="group in groups" :key="group.name" :class="{ wide: group.services.length > 1 }">
-        <div class="d-flex align-center">
-          <h2 class="flex-grow-1">{{ group.name }}</h2>
-          <template v-for="{ definition, connections: connected } in group.services" :key="definition.key">
-            <v-btn v-if="connected.length > 0" :prepend-icon="mdiPlus" size="small" variant="text" class="soft" @click="editing = { definition, connection: null }">{{ definition.name }}</v-btn>
-          </template>
-        </div>
-        <div class="grid">
-          <template v-for="{ definition, connections: connected } in group.services" :key="definition.key">
-            <button v-for="connection in connected" :key="connection.id" type="button" class="panel tile" @click="editing = { definition, connection }">
-              <ServiceIcon :type="definition.key" />
-              <span class="text">
-                <span class="name">{{ connection.name }}</span>
-                <span class="small soft truncate d-block">{{ connection.url }}</span>
-                <span class="small status">
-                  <v-icon :icon="connection.checkSucceeded ? mdiCheckCircle : mdiAlertCircle" :color="connection.checkSucceeded ? 'success' : 'error'" size="16" />
-                  {{ connection.checkMessage }}
-                </span>
-              </span>
-            </button>
-            <button v-if="connected.length === 0" type="button" class="panel tile another" @click="editing = { definition, connection: null }">
-              <ServiceIcon :type="definition.key" muted />
-              <span class="text">
-                <span class="name">{{ definition.name }}</span>
-                <span class="small soft d-block">{{ definition.description }}</span>
-              </span>
-              <v-icon :icon="mdiPlus" class="soft" />
-            </button>
-          </template>
+    <PageHeader title="Services" subtitle="Connect DeveMediaManager to your media server and the apps around it.">
+      <v-btn :prepend-icon="mdiDatabaseImportOutline" variant="tonal" height="40" @click="isImporting = true">Import from Maintainerr</v-btn>
+      <v-btn :prepend-icon="mdiRefresh" variant="tonal" height="40" :loading="isChecking" @click="check">Check all</v-btn>
+    </PageHeader>
+
+    <template v-if="services">
+      <section v-for="group in groups" :key="group.name">
+        <h2>{{ group.name }}</h2>
+        <div class="tiles">
+          <router-link v-for="{ definition, status } in group.services" :key="definition.key" :to="`/services/${definition.key}`" class="panel tile">
+            <ServiceLogo :type="definition.key" />
+            <span class="flex-grow-1 truncate">
+              <span class="name">{{ definition.name }}</span>
+              <span class="status"><v-icon :icon="status.icon" :color="status.color" size="16" />{{ status.text }}</span>
+            </span>
+            <v-icon :icon="mdiChevronRight" class="soft" />
+          </router-link>
         </div>
       </section>
-    </div>
-    <ServiceDialog v-if="editing" :definition="editing.definition" :connection="editing.connection" @close="editing = null" @changed="load" />
+    </template>
+    <template v-else>
+      <section v-for="(count, i) in [1, 1, 2, 1, 2]" :key="i">
+        <h2><PlaceHolder :width="140" /></h2>
+        <div class="tiles">
+          <div v-for="tile in count" :key="tile" class="panel tile">
+            <PlaceHolder :width="40" :height="40" />
+            <span><span class="name"><PlaceHolder :width="90" /></span><span class="status"><PlaceHolder :width="120" /></span></span>
+          </div>
+        </div>
+      </section>
+    </template>
+
+    <ImportDialog v-model="isImporting" />
   </div>
 </template>
 
 <style scoped>
+section + section {
+  margin-top: 28px;
+}
+
 h2 {
-  color: var(--ink-soft);
-  font-size: 0.875rem;
-  font-weight: 600;
-  margin-left: 4px;
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.5;
+  margin-bottom: 10px;
 }
 
-.groups {
+.tiles {
   display: grid;
-  gap: 22px 28px;
-}
-
-.grid {
-  margin-top: 8px;
-}
-
-@media (min-width: 1145px) {
-  .groups {
-    grid-auto-flow: dense;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .wide {
-    grid-column: span 2;
-  }
-
-  .wide .grid {
-    gap: 28px;
-  }
-}
-
-.grid {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 }
 
 .tile {
   align-items: center;
+  color: inherit;
   display: flex;
-  gap: 16px;
-  text-align: start;
+  gap: 18px;
+  height: 84px;
+  padding: 0 18px;
+  text-decoration: none;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.tile:hover,
-.tile:focus-visible {
-  background: var(--surface-raised);
-  border-color: rgba(255, 255, 255, 0.2);
+a.tile:hover,
+a.tile:focus-visible {
+  background: var(--raised);
+  border-color: var(--line-strong);
   outline: none;
-}
-
-.another {
-  background: transparent;
-  border-style: dashed;
-}
-
-.text {
-  flex: 1 1 0;
-  min-width: 0;
 }
 
 .name {
   display: block;
-  font-weight: 600;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  line-height: 1.5;
 }
 
 .status {
-  align-items: start;
+  align-items: center;
+  color: var(--ink-soft);
   display: flex;
+  font-size: 0.875rem;
   gap: 6px;
-  margin-top: 6px;
-}
-
-.status .v-icon {
-  flex: none;
-  margin-top: 2px;
+  line-height: 1.5;
 }
 </style>

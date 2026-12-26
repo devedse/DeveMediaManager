@@ -1,133 +1,142 @@
 <script setup lang="ts">
-import { mdiChartTimelineVariant, mdiCogOutline, mdiConnection, mdiFilterVariant, mdiPowerStandby, mdiTable } from '@mdi/js'
+import { mdiChartTimelineVariant, mdiFilterVariant, mdiServerNetworkOutline, mdiTable } from '@mdi/js'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useDisplay } from 'vuetify'
-import { api, type Kind, type Library, type LibraryItem, type Play } from '@/api'
+import type { Kind, LibraryItem } from '@/api'
 import EmptyState from '@/components/EmptyState.vue'
+import FeatureOff from '@/components/FeatureOff.vue'
+import FeatureSettings from '@/components/FeatureSettings.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import SyncButton from '@/components/SyncButton.vue'
-import { formatDate, formatNumber, formatSize } from '@/format'
+import PlaceHolder from '@/components/PlaceHolder.vue'
+import SyncStatus from '@/components/SyncStatus.vue'
+import { formatNumber, formatSize } from '@/format'
 import ColumnPicker from '@/library/ColumnPicker.vue'
 import { defaultColumns } from '@/library/columns'
 import FilterPanel from '@/library/FilterPanel.vue'
-import { applyFilters, buildScales, countActive, noFilters } from '@/library/filters'
+import { applyFilters, countActive, prepare, readFilters } from '@/library/filters'
 import LibraryTable from '@/library/LibraryTable.vue'
+import { featureOf, useLibrary } from '@/library/store'
 import TitleDrawer from '@/library/TitleDrawer.vue'
 import ViewingPanel from '@/library/ViewingPanel.vue'
-import { features, notifyError, setFeature, sync, usePreference } from '@/state'
+import { features, isOn, sync, usePreference } from '@/state'
 
 const props = defineProps<{ kind: Kind }>()
 
 const { lgAndUp } = useDisplay()
-const feature = props.kind === 'Movie' ? 'movies' : 'series'
-const name = props.kind === 'Movie' ? 'Movies' : 'Series'
+const feature = featureOf(props.kind)
+const { name } = features[feature]!
+const plural = name.toLowerCase()
 const now = new Date()
 
-const library = shallowRef<Library | null>(null)
-const year = shallowRef<Play[]>([])
-const filters = ref(noFilters())
+const { library, year } = useLibrary(props.kind)
+const stored = usePreference<unknown>(`filters.${feature}`, null)
+const filters = computed({ get: () => readFilters(stored.value, props.kind), set: (value) => (stored.value = value) })
 const columns = usePreference<string[]>(`columns.${feature}`, defaultColumns(props.kind))
 const view = usePreference<'table' | 'viewing'>(`view.${feature}`, 'table')
 const opened = shallowRef<LibraryItem | null>(null)
 const areFiltersOpen = ref(false)
-const isSwitching = ref(false)
 
 const items = computed(() => library.value?.items ?? [])
 const totalSize = computed(() => items.value.reduce((sum, item) => sum + item.sizeBytes, 0))
-const scales = computed(() => buildScales(items.value, now))
-const result = computed(() => applyFilters(items.value, filters.value, scales.value))
+const prepared = computed(() => prepare(props.kind, items.value, now))
+const result = computed(() => applyFilters(prepared.value, filters.value))
 const activeFilters = computed(() => countActive(filters.value))
 const plays = computed(() => {
-  if (activeFilters.value === 0) return year.value
+  if (activeFilters.value === 0) return year.value ?? []
   const ids = new Set(result.value.items.map((item) => item.id))
-  return year.value.filter((play) => play.itemId !== null && ids.has(play.itemId))
+  return year.value?.filter((play) => play.itemId !== null && ids.has(play.itemId)) ?? []
 })
 
-async function load() {
-  try {
-    ;[library.value, year.value] = await Promise.all([api.library(props.kind), api.lastYear(props.kind)])
-  } catch (error) {
-    notifyError(error)
-  }
-}
-
-async function toggle(enabled: boolean) {
-  isSwitching.value = true
-  try {
-    await setFeature(feature, enabled)
-  } catch (error) {
-    notifyError(error)
-  } finally {
-    isSwitching.value = false
-  }
-}
-
-watch(() => [features[feature], sync.syncedAt], () => features[feature] && load(), { immediate: true })
+// After a sync the same title is a new object.
+watch(items, (list) => opened.value && (opened.value = list.find((item) => item.id === opened.value!.id) ?? null))
 </script>
 
 <template>
-  <div class="page">
-    <PageHeader :title="name" :subtitle="library?.historyStartsAt ? `Watch history since ${formatDate(library.historyStartsAt)}` : undefined">
-      <template v-if="features[feature]">
-        <SyncButton />
-        <v-menu :close-on-content-click="false" location="bottom end">
-          <template #activator="{ props: activator }"><v-btn v-bind="activator" :icon="mdiCogOutline" variant="tonal" size="small" :aria-label="`${name} settings`" /></template>
-          <v-card width="320" class="pa-5">
-            <v-switch :model-value="true" :label="`Use ${name}`" :loading="isSwitching" @update:model-value="toggle(false)" />
-            <p class="small soft mt-2">When this is off, {{ name.toLowerCase() }} are no longer synced. What is stored stays, and nothing is deleted.</p>
-          </v-card>
-        </v-menu>
+  <div class="page" :class="{ full: isOn(feature) }">
+    <PageHeader :title="name" subtitle="What you have, who asked for it and who watched it.">
+      <template v-if="isOn(feature)">
+        <SyncStatus />
+        <FeatureSettings :feature="feature" :off-text="`When this is off, ${plural} are no longer synced. What is stored stays, and nothing is deleted.`" />
       </template>
     </PageHeader>
 
-    <section v-if="!features[feature]" class="panel">
-      <EmptyState :icon="mdiPowerStandby" :title="`${name} is turned off`" :text="`Turn it on to see how much space your ${name.toLowerCase()} take, who requested them, and who watched them when.`">
-        <v-btn color="primary" size="large" :loading="isSwitching" @click="toggle(true)">Turn on {{ name }}</v-btn>
-      </EmptyState>
-    </section>
+    <FeatureOff v-if="!isOn(feature)" :feature="feature" :text="`Turn it on to see how much space your ${plural} take, who asked for them, and who watched them when.`" />
+    <EmptyState v-else-if="library && items.length === 0" :icon="mdiServerNetworkOutline" :title="sync.busy ? 'Syncing' : `No ${plural} yet`" :text="sync.busy ? 'Your library shows up here in a moment.' : `Connect ${kind === 'Movie' ? 'Radarr' : 'Sonarr'} or Plex to see your ${plural} here.`">
+      <v-progress-circular v-if="sync.busy" indeterminate color="accent" />
+      <v-btn v-else color="primary" size="large" to="/services">Go to Services</v-btn>
+    </EmptyState>
 
-    <section v-else-if="library && items.length === 0" class="panel">
-      <EmptyState :icon="mdiConnection" :title="sync.busy ? 'Syncing' : `No ${name.toLowerCase()} yet`" :text="sync.busy ? 'Your library shows up here in a moment.' : `Connect ${kind === 'Movie' ? 'Radarr' : 'Sonarr'} to see your ${name.toLowerCase()} here.`">
-        <v-progress-circular v-if="sync.busy" indeterminate color="primary" />
-        <v-btn v-else color="primary" size="large" to="/services">Go to Services</v-btn>
-      </EmptyState>
-    </section>
-
-    <div v-else-if="library" class="layout">
-      <aside v-if="lgAndUp" class="panel side"><FilterPanel v-model="filters" :kind="kind" :items="items" :scales="scales" :histograms="result.histograms" /></aside>
+    <div v-else class="layout">
+      <aside v-if="lgAndUp" class="panel side">
+        <FilterPanel v-if="library" v-model="filters" :prepared="prepared" :histograms="result.histograms" />
+        <div v-else class="side-loading">
+          <PlaceHolder :width="70" height="28px" />
+          <PlaceHolder height="40px" />
+          <PlaceHolder v-for="i in 4" :key="i" height="84px" />
+          <PlaceHolder v-for="i in 4" :key="i" height="66px" />
+        </div>
+      </aside>
       <div class="content">
-        <div class="d-flex align-end flex-wrap ga-3 mb-4">
+        <div class="toolbar">
           <div class="summary">
-            <div class="total">{{ formatSize(result.sizeBytes) }} <span class="soft">{{ activeFilters ? `of ${formatSize(totalSize)}` : '' }}</span></div>
-            <div class="small soft num">{{ activeFilters ? `${formatNumber(result.items.length)} of ${formatNumber(items.length)}` : formatNumber(items.length) }} {{ name.toLowerCase() }}</div>
-            <div class="share" aria-hidden="true"><span :style="{ width: `${(result.sizeBytes / Math.max(1, totalSize)) * 100}%` }" /></div>
+            <div class="total">
+              <template v-if="library">{{ formatSize(result.sizeBytes) }} <span v-if="activeFilters" class="soft">of {{ formatSize(totalSize) }}</span></template>
+              <PlaceHolder v-else :width="130" />
+            </div>
+            <div class="small soft num">
+              <template v-if="library">{{ activeFilters ? `${formatNumber(result.items.length)} of ${formatNumber(items.length)}` : formatNumber(items.length) }} {{ plural }}</template>
+              <PlaceHolder v-else :width="90" />
+            </div>
+            <div class="share" aria-hidden="true"><span :style="{ width: library ? `${(result.sizeBytes / Math.max(1, totalSize)) * 100}%` : 0 }" /></div>
           </div>
-          <v-btn v-if="!lgAndUp" :prepend-icon="mdiFilterVariant" variant="tonal" @click="areFiltersOpen = !areFiltersOpen">Filters{{ activeFilters ? ` (${activeFilters})` : '' }}</v-btn>
-          <ColumnPicker v-if="view === 'table'" v-model="columns" :kind="kind" />
-          <v-btn-toggle v-model="view" mandatory class="view-toggle" rounded="lg" color="primary" variant="tonal">
+          <v-btn v-if="!lgAndUp" :prepend-icon="mdiFilterVariant" variant="tonal" height="40" :disabled="!library" @click="areFiltersOpen = !areFiltersOpen">Filters{{ activeFilters ? ` (${activeFilters})` : '' }}</v-btn>
+          <ColumnPicker v-model="columns" :kind="kind" :disabled="view !== 'table'" />
+          <v-btn-toggle v-model="view" mandatory variant="tonal" rounded="lg" class="view-toggle" aria-label="View">
             <v-btn value="table" :prepend-icon="mdiTable">Titles</v-btn>
             <v-btn value="viewing" :prepend-icon="mdiChartTimelineVariant">Last year</v-btn>
           </v-btn-toggle>
         </div>
-        <section v-if="!lgAndUp && areFiltersOpen" class="panel mb-4"><FilterPanel v-model="filters" :kind="kind" :items="items" :scales="scales" :histograms="result.histograms" /></section>
-        <section v-if="view === 'table'" class="panel table-panel"><LibraryTable :kind="kind" :items="result.items" :columns="columns" @open="opened = $event" /></section>
-        <ViewingPanel v-else :plays="plays" :now="now" @open="(id) => (opened = items.find((item) => item.id === id) ?? null)" />
+        <section v-if="!lgAndUp && areFiltersOpen && library" class="panel"><FilterPanel v-model="filters" :prepared="prepared" :histograms="result.histograms" /></section>
+        <section v-if="view === 'table'" class="panel table-panel">
+          <LibraryTable v-if="library" :kind="kind" :items="result.items" :columns="columns" @open="opened = $event" />
+          <div v-else>
+            <div class="row-loading head-loading"><PlaceHolder width="100%" /></div>
+            <div v-for="i in 9" :key="i" class="row-loading"><PlaceHolder :width="44" :height="66" /><span><PlaceHolder :width="160" /><br /><PlaceHolder :width="50" /></span></div>
+          </div>
+        </section>
+        <div v-else class="viewing">
+          <ViewingPanel v-if="library && year" :plays="plays" :now="now" :history-starts-at="library.historyStartsAt" @open="(id) => (opened = items.find((item) => item.id === id) ?? null)" />
+          <section v-else class="panel"><PlaceHolder height="280px" /></section>
+        </div>
       </div>
     </div>
-    <v-progress-linear v-else indeterminate color="primary" rounded />
 
-    <TitleDrawer v-model="opened" :kind="kind" />
+    <TitleDrawer v-model="opened" :kind="kind" :minimum-percent="library?.minimumPercent ?? 0" />
   </div>
 </template>
 
 <style scoped>
+.page {
+  max-width: 2400px;
+}
+
 .layout {
   display: grid;
-  gap: 20px;
+  gap: 22px;
 }
 
 .content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
+}
+
+.toolbar {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .summary {
@@ -135,28 +144,24 @@ watch(() => [features[feature], sync.syncedAt], () => features[feature] && load(
 }
 
 .total {
-  font-size: 1.75rem;
-  font-weight: 650;
+  font-size: 1.875rem;
+  font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
 
 .total .soft {
-  font-size: 1rem;
+  font-size: 1.0625rem;
   font-weight: 400;
   letter-spacing: 0;
 }
 
-.view-toggle {
-  height: 36px !important;
-}
-
 .share {
-  background: #1d3553;
+  background: var(--mark-track);
   border-radius: 3px;
   height: 6px;
   margin-top: 8px;
-  max-width: 360px;
+  max-width: 380px;
   overflow: hidden;
 }
 
@@ -168,9 +173,12 @@ watch(() => [features[feature], sync.syncedAt], () => features[feature] && load(
   transition: width 0.25s ease;
 }
 
+.view-toggle {
+  height: 40px !important;
+}
+
 .table-panel {
-  height: calc(100dvh - 210px);
-  min-height: 420px;
+  height: calc(100dvh - 140px);
   overflow: hidden;
   padding: 0;
 }
@@ -179,17 +187,63 @@ watch(() => [features[feature], sync.syncedAt], () => features[feature] && load(
   height: 100%;
 }
 
+.side-loading {
+  display: grid;
+  gap: 18px;
+}
+
+.row-loading {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: 14px;
+  height: 84px;
+  padding: 0 16px;
+}
+
+.head-loading {
+  height: 56px;
+}
+
+/* On a large screen the page is as high as the window, and the filters and the titles each scroll by themselves. */
 @media (min-width: 1145px) {
-  .layout {
-    grid-template-columns: 280px minmax(0, 1fr);
+  .full {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 640px;
+    padding-bottom: 24px;
+  }
+
+  .full .layout {
+    flex: 1 1 0;
+    grid-template-columns: 288px minmax(0, 1fr);
+    min-height: 0;
   }
 
   .side {
-    align-self: start;
-    max-height: calc(100dvh - 48px);
     overflow-y: auto;
-    position: sticky;
-    top: 24px;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+
+  .content {
+    min-height: 0;
+  }
+
+  .table-panel {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+
+  .viewing {
+    flex: 1 1 0;
+    margin-right: -14px;
+    min-height: 0;
+    overflow-y: scroll;
+    padding-right: 6px;
+    scrollbar-width: thin;
   }
 }
 </style>

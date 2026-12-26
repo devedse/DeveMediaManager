@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { mdiAccountOutline, mdiAlert, mdiAlertCircle, mdiCheckCircle, mdiChevronDown, mdiCogOutline, mdiConnection, mdiInformationOutline, mdiPauseCircle, mdiSync } from '@mdi/js'
+import { mdiAccountOutline, mdiAlert, mdiAlertCircle, mdiCheckCircle, mdiChevronDown, mdiCogOutline, mdiInformationOutline, mdiPauseCircle, mdiServerNetworkOutline, mdiSync } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, type Activity, type ActivityStep } from '@/api'
 import { formatAgoWithTime, formatDate, formatSize, formatTime } from '@/format'
 import { notifyError } from '@/state'
+import PlaceHolder from './PlaceHolder.vue'
 
 const props = defineProps<{ activity: Activity }>()
 
-const kindIcons = { Sync: mdiSync, Services: mdiConnection, Settings: mdiCogOutline, Account: mdiAccountOutline }
+const kindIcons = { Sync: mdiSync, Services: mdiServerNetworkOutline, Settings: mdiCogOutline, Account: mdiAccountOutline }
 const statuses = {
-  Running: { icon: mdiSync, color: 'primary', label: 'Running' },
+  Running: { icon: mdiSync, color: 'accent', label: 'Running' },
   Succeeded: { icon: mdiCheckCircle, color: 'success', label: 'Done' },
   Warning: { icon: mdiAlert, color: 'warning', label: 'Done, with problems' },
   Failed: { icon: mdiAlertCircle, color: 'error', label: 'Failed' },
@@ -22,7 +23,7 @@ const levels = {
 }
 
 const isOpen = ref(false)
-const steps = ref<ActivityStep[]>([])
+const steps = ref<ActivityStep[] | null>(null)
 let timer = 0
 const status = computed(() => statuses[props.activity.status])
 const seconds = computed(() => (props.activity.finishedAt ? (Date.parse(props.activity.finishedAt) - Date.parse(props.activity.startedAt)) / 1000 : 0))
@@ -53,7 +54,7 @@ onBeforeUnmount(() => {
       <span class="main">
         <span class="d-flex align-center ga-2">
           <span class="font-weight-bold truncate">{{ activity.title }}</span>
-          <v-progress-circular v-if="activity.status === 'Running'" indeterminate size="15" width="2" color="primary" />
+          <v-progress-circular v-if="activity.status === 'Running'" indeterminate size="15" width="2" color="accent" />
           <v-icon v-else :icon="status.icon" :color="status.color" size="16" :aria-label="status.label" />
           <v-chip v-if="activity.bytesFreed > 0" size="small" color="success" variant="tonal">{{ formatSize(activity.bytesFreed) }} freed</v-chip>
         </span>
@@ -63,14 +64,17 @@ onBeforeUnmount(() => {
       <v-icon :icon="mdiChevronDown" size="20" class="chevron" :class="{ open: isOpen }" />
     </button>
     <div v-if="isOpen" class="details">
-      <dl>
+      <dl class="facts">
         <div><dt>Why</dt><dd>{{ activity.reason }}</dd></div>
         <div><dt>Started by</dt><dd>{{ activity.triggeredBy }}</dd></div>
         <div><dt>When</dt><dd>{{ formatDate(activity.startedAt) }}, {{ formatTime(activity.startedAt) }}</dd></div>
         <div v-if="seconds >= 1"><dt>Took</dt><dd>{{ seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min` }}</dd></div>
         <div><dt>Result</dt><dd>{{ status.label }}</dd></div>
       </dl>
-      <ol v-if="steps.length > 0">
+      <ol v-if="!steps && activity.stepCount > 0" aria-hidden="true">
+        <li v-for="i in Math.min(activity.stepCount, 14)" :key="i"><PlaceHolder width="70%" /></li>
+      </ol>
+      <ol v-else-if="steps?.length">
         <li v-for="step in steps" :key="step.id">
           <span class="small soft num">{{ formatTime(step.at) }}</span>
           <v-icon :icon="levels[step.level].icon" :color="levels[step.level].color" size="16" :class="{ soft: step.level === 'Info' }" :aria-label="step.level" />
@@ -92,25 +96,26 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   display: flex;
   gap: 14px;
-  padding: 12px 4px;
+  min-height: 68px;
+  padding: 10px 4px;
   text-align: start;
   width: 100%;
 }
 
 .head:focus-visible {
-  outline: 2px solid var(--mark);
+  outline: 2px solid var(--accent);
 }
 
 .kind {
   align-items: center;
-  background: var(--surface-raised);
+  background: var(--raised);
   border-radius: 10px;
   color: var(--ink-soft);
   display: flex;
   flex: none;
-  height: 38px;
+  height: 40px;
   justify-content: center;
-  width: 38px;
+  width: 40px;
 }
 
 .main {
@@ -141,24 +146,8 @@ onBeforeUnmount(() => {
   margin: 0 0 16px 56px;
 }
 
-dl {
-  display: flex;
-  flex-wrap: wrap;
-  font-size: 0.875rem;
-  gap: 8px 32px;
-}
-
-dt {
-  color: var(--ink-soft);
-  font-size: 0.75rem;
-}
-
-dd {
-  margin: 0;
-}
-
 ol {
-  background: var(--surface-raised);
+  background: var(--raised);
   border-radius: 12px;
   list-style: none;
   margin: 14px 0 0;
@@ -172,6 +161,7 @@ li {
   display: flex;
   font-size: 0.875rem;
   gap: 12px;
+  min-height: 34px;
   padding: 6px 0;
 }
 

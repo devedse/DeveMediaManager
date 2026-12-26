@@ -115,7 +115,7 @@ async function move(event: KeyboardEvent) {
 }
 
 .name {
-  background: var(--surface);
+  background: var(--panel);
   font-size: 0.8125rem;
   left: 0;
   position: sticky;

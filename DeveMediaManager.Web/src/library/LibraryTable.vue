@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { mdiImageOffOutline } from '@mdi/js'
 import { computed } from 'vue'
 import { api, type Kind, type LibraryItem } from '@/api'
 import SparkBars from '@/charts/SparkBars.vue'
-import { formatAgo, formatDate, formatNumber, formatSize } from '@/format'
+import { formatAgo, formatDate, formatSize } from '@/format'
 import { usePreference } from '@/state'
 import { columnsOf, titleColumn } from './columns'
 import WatcherLine from './WatcherLine.vue'
@@ -12,18 +13,23 @@ defineEmits<{ open: [item: LibraryItem] }>()
 
 const sortBy = usePreference<{ key: string; order: 'asc' | 'desc' }[]>(`sort.${props.kind}`, [{ key: 'size', order: 'desc' }])
 
+const shown = computed(() => columnsOf(props.kind).filter((column) => props.columns.includes(column.key)))
+const textColumns = computed(() => shown.value.filter((column) => column.text))
 const headers = computed(() =>
-  [titleColumn, ...columnsOf(props.kind).filter((column) => props.columns.includes(column.key))].map((column) => ({
+  [titleColumn, ...shown.value].map((column) => ({
     key: column.key,
     title: column.title,
     align: column.align ?? ('start' as const),
     width: column.width,
-    minWidth: column.width ?? 200,
+    minWidth: column.width ?? 190,
     value: column.sortValue,
     sort: (a: number | string, b: number | string) => (typeof a === 'number' ? a - (b as number) : a.localeCompare(b as string)),
   })),
 )
 
+const tableWidth = computed(() => `${headers.value.reduce((sum, header) => sum + (header.width ?? header.minWidth), 0)}px`)
+
+const requesters = (item: LibraryItem) => [...new Set(item.requests.map((request) => request.user))]
 const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibility = 'hidden')
 </script>
 
@@ -42,10 +48,11 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
   >
     <template #[`item.title`]="{ item }">
       <div class="title-cell">
-        <img :src="api.posterUrl(item.id)" alt="" loading="lazy" width="44" height="66" @error="hidePoster" />
+        <img v-if="item.poster" :src="api.posterUrl(item)" alt="" loading="lazy" width="44" height="66" @error="hidePoster" />
+        <span v-else class="no-poster"><v-icon :icon="mdiImageOffOutline" size="20" /></span>
         <button type="button" class="title-button" @click.stop="$emit('open', item)">
           <span class="name">{{ item.title }}</span>
-          <span class="small soft">{{ item.year }}</span>
+          <span class="small soft d-block">{{ item.year }}</span>
         </button>
       </div>
     </template>
@@ -66,7 +73,10 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
     </template>
     <template #[`item.requestedBy`]="{ item }">
       <span v-if="item.requests.length === 0" class="soft">–</span>
-      <div v-for="request in item.requests.slice(0, 3)" v-else :key="request.user + request.requestedAt" class="truncate">{{ request.user }}</div>
+      <template v-else>
+        <div v-for="user in requesters(item).slice(0, 3)" :key="user" class="truncate">{{ user }}</div>
+        <div v-if="requesters(item).length > 3" class="small soft">and {{ requesters(item).length - 3 }} more</div>
+      </template>
     </template>
     <template #[`item.requestedAt`]="{ item }">
       <span v-if="item.requests.length === 0" class="soft">–</span>
@@ -76,7 +86,6 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
       </template>
     </template>
     <template #[`item.trend`]="{ item }"><SparkBars :minutes="item.monthlyMinutes" /></template>
-    <template #[`item.plays`]="{ item }"><span class="num">{{ formatNumber(item.playCount) }}</span></template>
     <template #[`item.added`]="{ item }">
       <template v-if="item.addedAt">
         <div>{{ formatAgo(item.addedAt) }}</div>
@@ -84,13 +93,10 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
       </template>
       <span v-else class="soft">–</span>
     </template>
-    <template #[`item.year`]="{ item }"><span class="num">{{ item.year ?? '–' }}</span></template>
-    <template #[`item.quality`]="{ item }">{{ item.quality ?? '–' }}</template>
-    <template #[`item.seasons`]="{ item }"><span class="num">{{ item.seasons.length }}</span></template>
-    <template #[`item.episodes`]="{ item }"><span class="num">{{ item.episodeFileCount }}</span></template>
-    <template #[`item.episodeSize`]="{ item }"><span class="num">{{ item.episodeFileCount ? formatSize(item.sizeBytes / item.episodeFileCount) : '–' }}</span></template>
-    <template #[`item.status`]="{ item }"><span class="text-capitalize">{{ item.status ?? '–' }}</span></template>
-    <template #[`item.server`]="{ item }">{{ item.server }}</template>
+    <template v-for="column in textColumns" :key="column.key" #[`item.${column.key}`]="{ item }">
+      <span v-if="column.text!(item)" class="text" :class="{ num: column.align }" :title="column.text!(item)!">{{ column.text!(item) }}</span>
+      <span v-else class="soft">–</span>
+    </template>
     <template #[`item.path`]="{ item }"><span class="path">{{ item.path }}</span></template>
     <template #no-data>
       <div class="py-12 soft">No titles match these filters.</div>
@@ -102,6 +108,12 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
 .library-table {
   background: transparent;
   font-size: 0.875rem;
+}
+
+/* The widths don't depend on what is in the rows, so the columns stay in place while you scroll. */
+.library-table :deep(table) {
+  min-width: v-bind(tableWidth);
+  table-layout: fixed;
 }
 
 .library-table :deep(tbody tr) {
@@ -121,7 +133,7 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
 }
 
 .library-table :deep(th) {
-  background: var(--surface) !important;
+  background: var(--panel) !important;
   color: var(--ink-soft);
   font-size: 0.8125rem;
   white-space: nowrap;
@@ -133,11 +145,28 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
   gap: 14px;
 }
 
-.title-cell img {
-  background: var(--surface-raised);
+.title-cell img,
+.no-poster {
+  background: var(--raised);
   border-radius: 6px;
   flex: none;
   object-fit: cover;
+}
+
+.no-poster {
+  align-items: center;
+  color: var(--ink-soft);
+  display: flex;
+  height: 66px;
+  justify-content: center;
+  width: 44px;
+}
+
+.text {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  display: -webkit-box;
+  overflow: hidden;
 }
 
 .title-button {

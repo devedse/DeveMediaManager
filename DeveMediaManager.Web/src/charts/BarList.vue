@@ -41,6 +41,7 @@ const highest = computed(() => Math.max(1, ...props.bars.map((bar) => bar.value)
 .bar-list {
   display: grid;
   gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .item {
@@ -58,7 +59,7 @@ const highest = computed(() => Math.max(1, ...props.bars.map((bar) => bar.value)
 
 .link:hover,
 .link:focus-visible {
-  background: var(--surface-raised);
+  background: var(--raised);
   outline: none;
 }
 

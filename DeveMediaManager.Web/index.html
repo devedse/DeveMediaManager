@@ -3,12 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0e1116" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#18181b" />
     <title>DeveMediaManager</title>
+    <script>
+      // Before anything is drawn, so the page never flashes in the wrong colors. The rest is in theme.ts.
+      const choice = localStorage.getItem('theme')
+      document.documentElement.dataset.theme = choice === 'light' || choice === 'dark' ? choice : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+    </script>
+    <style>
+      /* From weakest to strongest. It has to be here, because the order of the CSS files is up to the build. */
+      @layer app, vuetify-core, vuetify-components, vuetify-overrides, vuetify-utilities, vuetify-final;
+      html { background: #18181b; color-scheme: dark; }
+      html[data-theme='light'] { background: #f3f3f5; color-scheme: light; }
+    </style>
   </head>
-  <body style="background: #0e1116">
+  <body>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

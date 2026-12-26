@@ -1,27 +1,46 @@
 <script setup lang="ts">
-defineProps<{ title: string; subtitle?: string }>()
+defineProps<{ title: string; subtitle: string }>()
 </script>
 
 <template>
-  <header class="d-flex align-center flex-wrap ga-3 mb-5">
-    <div class="flex-grow-1">
+  <header>
+    <div class="text">
       <h1>{{ title }}</h1>
-      <p v-if="subtitle" class="soft">{{ subtitle }}</p>
+      <p class="soft">{{ subtitle }}</p>
     </div>
-    <slot />
+    <div v-if="$slots.default" class="actions"><slot /></div>
   </header>
 </template>
 
 <style scoped>
+header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  margin-bottom: 24px;
+}
+
+.text {
+  flex: 1 1 320px;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 h1 {
-  font-size: 1.6rem;
-  font-weight: 650;
+  font-size: 1.75rem;
+  font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
 }
 
 p {
-  font-size: 0.9rem;
-  margin: 2px 0 0;
+  font-size: 1rem;
+  margin-top: 4px;
 }
 </style>

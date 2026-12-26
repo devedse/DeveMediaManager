@@ -1,55 +1,107 @@
 <script setup lang="ts">
-import { mdiMagnify } from '@mdi/js'
-import { computed } from 'vue'
-import type { Kind, LibraryItem } from '@/api'
+import { mdiChevronDown, mdiFilterRemoveOutline, mdiMagnify } from '@mdi/js'
+import { computed, ref } from 'vue'
+import FormField from '@/components/FormField.vue'
 import HistogramSlider from '@/charts/HistogramSlider.vue'
-import { countActive, distinct, noFilters, NOBODY, type FilterResult, type Scales } from './filters'
+import ChoiceField from './ChoiceField.vue'
+import { countActive, noFilters, type ChoiceDefinition, type FilterResult, type Filters, type Prepared } from './filters'
 
-const props = defineProps<{ kind: Kind; items: LibraryItem[]; scales: Scales; histograms: FilterResult['histograms'] }>()
-const filters = defineModel<ReturnType<typeof noFilters>>({ required: true })
+const props = defineProps<{ prepared: Prepared; histograms: FilterResult['histograms'] }>()
+const filters = defineModel<Filters>({ required: true })
 
-const watchers = computed(() => distinct(props.items.flatMap((item) => item.watchers.map((watcher) => watcher.user))))
-const requesters = computed(() => [{ title: 'Nobody', value: NOBODY }, ...distinct(props.items.flatMap((item) => item.requests.map((request) => request.user))).map((user) => ({ title: user, value: user }))])
-const qualities = computed(() => distinct(props.items.map((item) => item.quality)))
-const statuses = computed(() => distinct(props.items.map((item) => item.status)).map((status) => ({ title: status.charAt(0).toUpperCase() + status.slice(1), value: status })))
-const servers = computed(() => distinct(props.items.map((item) => item.server)))
+const active = computed(() => countActive(filters.value))
+const activeMore = computed(() => countActive(filters.value, false))
+const isMoreOpen = ref(activeMore.value > 0)
 
-const describeSize = (from: string, to: string, isOpenStart: boolean, isOpenEnd: boolean) => (isOpenEnd ? `${from.replace('+', '')} or more` : isOpenStart ? `up to ${to}` : `${from} – ${to}`)
-const describeTime = (from: string, to: string, isOpenStart: boolean, isOpenEnd: boolean) =>
-  from === 'Never' ? 'Never' : isOpenEnd ? `Over ${from} ago` : isOpenStart ? `Up to about ${to}` : from === to ? `About ${from} ago` : `${from} – ${to} ago`
-const describeIdle = (from: string, to: string, isOpenStart: boolean, isOpenEnd: boolean) => (isOpenEnd && from !== 'Never' ? `Not in ${from}` : describeTime(from, to, isOpenStart, isOpenEnd))
-const describePeople = (from: string, to: string, isOpenStart: boolean, isOpenEnd: boolean) => (from === to ? (from === '0' ? 'Nobody' : from) : isOpenEnd ? `${from} or more` : `${from} – ${to}`)
+const isUseful = (choice: ChoiceDefinition & { options: string[] }) => choice.options.length > 1 || (choice.isExclusion && choice.options.length > 0) || (filters.value.choices[choice.key]?.length ?? 0) > 0
+const groups = computed(() =>
+  [true, false].map((isMain) => ({
+    isMain,
+    sliders: props.prepared.sliders.filter((slider) => (slider.isMain ?? false) === isMain),
+    choices: props.prepared.choices.filter((choice) => (choice.isMain ?? false) === isMain && (isMain || isUseful(choice))),
+  })),
+)
+
+const requesters = [
+  { title: "Doesn't matter", value: 'any' },
+  { title: 'Has watched it', value: 'watched' },
+  { title: 'Never watched it', value: 'not-watched' },
+]
+
+function set<T extends 'ranges' | 'choices'>(part: T, key: keyof Filters[T], value: Filters[T][keyof Filters[T]] | undefined) {
+  const next = { ...filters.value[part] }
+  if (value === undefined) delete next[key]
+  else next[key] = value
+  filters.value = { ...filters.value, [part]: next }
+}
 </script>
 
 <template>
   <div class="filters">
-    <v-text-field v-model="filters.search" :prepend-inner-icon="mdiMagnify" placeholder="Search titles" aria-label="Search titles" density="compact" hide-details clearable @click:clear="filters.search = ''" />
-    <HistogramSlider v-model="filters.size" title="Size" :labels="scales.size.labels" :counts="histograms.size" :describe="describeSize" />
-    <HistogramSlider v-model="filters.idle" title="Last watched" :labels="scales.idle.labels" :counts="histograms.idle" :describe="describeIdle" />
-    <HistogramSlider v-model="filters.age" title="Added" :labels="scales.age.labels" :counts="histograms.age" :describe="describeTime" />
-    <HistogramSlider v-model="filters.watchers" title="People who watched" :labels="scales.watchers.labels" :counts="histograms.watchers" :describe="describePeople" />
-    <v-select v-model="filters.requestedBy" :items="requesters" label="Requested by" multiple clearable />
-    <v-select
-      v-model="filters.requester"
-      label="The one who requested it"
-      :items="[
-        { title: 'Doesn\'t matter', value: 'any' },
-        { title: 'Has watched it', value: 'watched' },
-        { title: 'Never watched it', value: 'not-watched' },
-      ]"
-    />
-    <v-select v-model="filters.watchedBy" :items="watchers" label="Watched by" multiple clearable />
-    <v-select v-model="filters.notWatchedBy" :items="watchers" label="Not watched by" multiple clearable />
-    <v-select v-if="qualities.length > 1" v-model="filters.quality" :items="qualities" label="Quality" multiple clearable />
-    <v-select v-if="kind === 'Series' && statuses.length > 1" v-model="filters.status" :items="statuses" label="Status" multiple clearable />
-    <v-select v-if="servers.length > 1" v-model="filters.server" :items="servers" label="Service" multiple clearable />
-    <v-btn variant="text" color="primary" :disabled="countActive(filters) === 0" @click="filters = noFilters()">Clear filters</v-btn>
+    <div class="head">
+      <h2>Filters</h2>
+      <v-btn variant="text" size="small" :prepend-icon="mdiFilterRemoveOutline" :disabled="active === 0" @click="filters = noFilters()">Clear{{ active ? ` ${active}` : '' }}</v-btn>
+    </div>
+    <v-text-field :model-value="filters.search" :prepend-inner-icon="mdiMagnify" placeholder="Search titles" aria-label="Search titles" clearable @update:model-value="(value: string | null) => (filters = { ...filters, search: value ?? '' })" />
+
+    <template v-for="group in groups" :key="String(group.isMain)">
+      <button v-if="!group.isMain" type="button" class="more" :aria-expanded="isMoreOpen" @click="isMoreOpen = !isMoreOpen">
+        <v-icon :icon="mdiChevronDown" size="20" :class="{ open: isMoreOpen }" />{{ isMoreOpen ? 'Fewer filters' : 'More filters' }}<span v-if="activeMore" class="count">{{ activeMore }}</span>
+      </button>
+      <template v-if="group.isMain || isMoreOpen">
+        <HistogramSlider v-for="slider in group.sliders" :key="slider.key" :slider="slider" :counts="histograms[slider.key]!" :model-value="filters.ranges[slider.key]" @update:model-value="(value) => set('ranges', slider.key, value)" />
+        <template v-for="choice in group.choices" :key="choice.key">
+          <ChoiceField :title="choice.title" :options="choice.options" :label="choice.label" :model-value="filters.choices[choice.key]" @update:model-value="(value) => set('choices', choice.key, value)" />
+          <FormField v-if="choice.key === 'requestedBy'" v-slot="{ id }" label="The one who requested it">
+            <v-select :id="id" :model-value="filters.requester" :items="requesters" @update:model-value="(value: Filters['requester']) => (filters = { ...filters, requester: value })" />
+          </FormField>
+        </template>
+      </template>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .filters {
   display: grid;
-  gap: 16px;
+  gap: 18px;
+}
+
+.head {
+  align-items: center;
+  display: flex;
+  height: 28px;
+  justify-content: space-between;
+}
+
+h2 {
+  font-size: 1.0625rem;
+  font-weight: 650;
+}
+
+.more {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  color: var(--accent);
+  display: flex;
+  font-size: 0.875rem;
+  font-weight: 600;
+  gap: 6px;
+  padding-top: 16px;
+}
+
+.more .v-icon {
+  transition: transform 0.2s ease;
+}
+
+.more .open {
+  transform: rotate(180deg);
+}
+
+.count {
+  background: var(--raised);
+  border-radius: 20px;
+  font-size: 0.75rem;
+  padding: 1px 8px;
 }
 </style>

@@ -1,58 +1,53 @@
 <script setup lang="ts">
-import { mdiConnection } from '@mdi/js'
-import { computed, shallowRef, watch } from 'vue'
+import { mdiChevronRight, mdiDatabaseImportOutline, mdiServerNetworkOutline } from '@mdi/js'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, type Activity, type Library, type LibraryItem, type Play } from '@/api'
+import { api, type Activity, type LibraryItem } from '@/api'
+import BarList from '@/charts/BarList.vue'
+import PeopleHeatmap from '@/charts/PeopleHeatmap.vue'
 import ActivityRow from '@/components/ActivityRow.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import SyncButton from '@/components/SyncButton.vue'
-import BarList from '@/charts/BarList.vue'
-import PeopleHeatmap from '@/charts/PeopleHeatmap.vue'
+import PlaceHolder from '@/components/PlaceHolder.vue'
+import SyncStatus from '@/components/SyncStatus.vue'
 import { dayNumber, formatDuration, formatNumber, formatSize, plural } from '@/format'
+import { useLibrary } from '@/library/store'
 import { buildYear } from '@/library/viewing'
-import { features, notifyError, sync } from '@/state'
+import ImportDialog from '@/services/ImportDialog.vue'
+import { hasServices, isOn, loadServices, notifyError, services, sync, useRowCount } from '@/state'
 
+const ACTIVITIES = 6
 const router = useRouter()
 const now = new Date()
-const movies = shallowRef<Library | null>(null)
-const series = shallowRef<Library | null>(null)
-const plays = shallowRef<Play[]>([])
-const activity = shallowRef<Activity[]>([])
-const hasServices = shallowRef<boolean | null>(null)
+const isImporting = ref(false)
+const movies = useLibrary('Movie')
+const series = useLibrary('Series')
+const activity = shallowRef<Activity[] | null>(null)
+const people = useRowCount('people', 6)
 
-async function load() {
-  try {
-    const [services, recent] = await Promise.all([api.services(), api.activity({})])
-    hasServices.value = services.connections.length > 0
-    activity.value = recent.items.slice(0, 6)
-    const none = Promise.resolve(null)
-    const loaded = await Promise.all([
-      features.movies ? api.library('Movie') : none,
-      features.series ? api.library('Series') : none,
-      features.movies ? api.lastYear('Movie') : none,
-      features.series ? api.lastYear('Series') : none,
-    ])
-    movies.value = loaded[0]
-    series.value = loaded[1]
-    plays.value = [...(loaded[2] ?? []), ...(loaded[3] ?? [])]
-  } catch (error) {
-    notifyError(error)
-  }
-}
+if (!services.value) loadServices().catch(notifyError)
+watch(() => [sync.version, sync.busy], () => api.activity({}).then((page) => (activity.value = page.items.slice(0, ACTIVITIES)), notifyError), { immediate: true })
 
-watch(() => [sync.syncedAt, sync.busy], load, { immediate: true })
+const kinds = computed(() => [
+  { key: 'movies', title: 'Movies', store: movies },
+  { key: 'series', title: 'Series', store: series },
+].filter((kind) => isOn(kind.key)))
+const isLoaded = computed(() => kinds.value.every(({ store }) => store.library.value && store.year.value))
+const isEmpty = computed(() => isLoaded.value && all.value.length === 0)
+const itemsOf = (key: string) => kinds.value.find((kind) => kind.key === key)?.store.library.value?.items ?? []
+
+const all = computed(() => kinds.value.flatMap(({ key }) => itemsOf(key)))
+const year = computed(() => buildYear(kinds.value.flatMap(({ store }) => store.year.value ?? []), now))
+watch(isLoaded, (loaded) => loaded && people.remember(year.value.people.length), { immediate: true })
 
 const sizeOf = (items: LibraryItem[]) => items.reduce((sum, item) => sum + item.sizeBytes, 0)
 const daysIdle = (item: LibraryItem) => (item.lastWatchedAt ? dayNumber(now) - dayNumber(item.lastWatchedAt) : Infinity)
-const all = computed(() => [...(movies.value?.items ?? []), ...(series.value?.items ?? [])])
-const year = computed(() => buildYear(plays.value, now))
 
 const tiles = computed(() => {
   const never = all.value.filter((item) => !item.lastWatchedAt)
-  const old = all.value.filter((item) => item.lastWatchedAt && daysIdle(item) >= 365)
+  const old = all.value.filter((item) => item.lastWatchedAt && daysIdle(item) > 365)
   return [
-    { label: 'Library', value: formatSize(sizeOf(all.value)), note: `${formatNumber(movies.value?.items.length ?? 0)} movies, ${formatNumber(series.value?.items.length ?? 0)} series` },
+    { label: 'Library', value: formatSize(sizeOf(all.value)), note: kinds.value.map(({ key, title }) => `${formatNumber(itemsOf(key).length)} ${title.toLowerCase()}`).join(', ') },
     { label: 'Never watched', value: formatSize(sizeOf(never)), note: plural(never.length, 'title') },
     { label: 'Not watched for over a year', value: formatSize(sizeOf(old)), note: plural(old.length, 'title') },
     { label: 'Watched in the last year', value: formatDuration(year.value.people.reduce((sum, person) => sum + person.minutes, 0)), note: `by ${plural(year.value.people.length, 'person', 'people')}` },
@@ -60,91 +55,130 @@ const tiles = computed(() => {
 })
 
 const AGES = [
-  { label: 'Last 3 months', from: 0, to: 91 },
-  { label: '3 – 6 months ago', from: 91, to: 183 },
-  { label: '6 – 12 months ago', from: 183, to: 365 },
-  { label: '1 – 2 years ago', from: 365, to: 730 },
-  { label: 'Over 2 years ago', from: 730, to: Infinity },
+  { label: 'Last 3 months', to: 91 },
+  { label: '3 – 6 months ago', to: 183 },
+  { label: '6 – 12 months ago', to: 365 },
+  { label: '1 – 2 years ago', to: 731 },
+  { label: 'Over 2 years ago', to: Number.MAX_VALUE },
+  { label: 'Never', to: Infinity },
 ]
 
+/** The size of the titles by when they were last watched, from recent to never. */
 function byLastWatched(items: LibraryItem[]) {
-  const never = items.filter((item) => !item.lastWatchedAt)
-  const groups = [...AGES.map((age) => ({ label: age.label, items: items.filter((item) => daysIdle(item) >= age.from && daysIdle(item) < age.to && item.lastWatchedAt) })), { label: 'Never', items: never }]
-  return groups.map((group) => ({ key: group.label, label: group.label, value: sizeOf(group.items), text: formatSize(sizeOf(group.items)), note: plural(group.items.length, 'title') }))
+  const groups = AGES.map((): LibraryItem[] => [])
+  for (const item of items) groups[AGES.findIndex((age) => daysIdle(item) <= age.to)]!.push(item)
+  return AGES.map(({ label }, i) => ({ key: label, label, value: sizeOf(groups[i]!), text: formatSize(sizeOf(groups[i]!)), note: plural(groups[i]!.length, 'title') }))
 }
-
-const spaces = computed(() =>
-  [
-    { title: 'Movies', to: '/movies', items: movies.value?.items ?? [] },
-    { title: 'Series', to: '/series', items: series.value?.items ?? [] },
-  ]
-    .filter((space) => space.items.length > 0)
-    .map((space) => ({ ...space, bars: byLastWatched(space.items) })),
-)
 </script>
 
 <template>
   <div class="page">
-    <PageHeader title="Overview"><SyncButton v-if="hasServices" /></PageHeader>
+    <PageHeader title="Overview" subtitle="Your library, and who watches it."><SyncStatus v-if="hasServices !== false" /></PageHeader>
 
-    <section v-if="hasServices === false" class="panel">
-      <EmptyState :icon="mdiConnection" title="Connect your services" text="Start with Radarr and Sonarr for your library. Add Plex and Tautulli to see who watched what, and Seerr to see who requested it.">
-        <v-btn color="primary" size="large" to="/services">Go to Services</v-btn>
-      </EmptyState>
-    </section>
+    <EmptyState v-if="hasServices === false" :icon="mdiServerNetworkOutline" title="Connect your services" text="Start with Radarr and Sonarr for your library. Add Plex and Tautulli to see who watched what, and Seerr to see who asked for it.">
+      <v-btn color="primary" size="large" to="/services">Go to Services</v-btn>
+      <v-btn variant="tonal" size="large" :prepend-icon="mdiDatabaseImportOutline" @click="isImporting = true">Import from Maintainerr</v-btn>
+    </EmptyState>
+    <EmptyState v-else-if="isEmpty && !sync.busy" :icon="mdiServerNetworkOutline" title="Nothing in the library yet" text="The services that are connected have no titles. Check the last sync on the Activity page, or connect Radarr, Sonarr or Plex.">
+      <v-btn color="primary" size="large" to="/services">Go to Services</v-btn>
+    </EmptyState>
 
-    <template v-else-if="all.length > 0">
+    <template v-else>
       <div class="tiles">
-        <div v-for="tile in tiles" :key="tile.label" class="panel">
-          <div class="small soft">{{ tile.label }}</div>
-          <div class="value">{{ tile.value }}</div>
-          <div class="small soft">{{ tile.note }}</div>
+        <div v-for="(tile, i) in tiles" :key="i" class="panel">
+          <div class="label soft">{{ tile.label }}</div>
+          <div class="value"><template v-if="isLoaded">{{ tile.value }}</template><PlaceHolder v-else :width="120" /></div>
+          <div class="small soft"><template v-if="isLoaded">{{ tile.note }}</template><PlaceHolder v-else :width="100" /></div>
         </div>
       </div>
 
-      <div class="columns mt-4">
-        <section v-for="space in spaces" :key="space.title" class="panel">
-          <div class="d-flex align-center mb-3">
-            <span class="panel-title flex-grow-1">{{ space.title }}: space by when they were last watched</span>
-            <v-btn variant="text" size="small" color="primary" @click="router.push(space.to)">View</v-btn>
+      <div class="columns">
+        <section v-for="{ key, title } in kinds" :key="key" class="panel">
+          <div class="head">
+            <h2>{{ title }}, by when they were last watched</h2>
+            <v-btn :append-icon="mdiChevronRight" variant="text" size="small" color="accent" @click="router.push(`/${key}`)">View</v-btn>
           </div>
-          <BarList :bars="space.bars" />
+          <BarList v-if="isLoaded" :bars="byLastWatched(itemsOf(key))" />
+          <div v-else class="bars-loading"><PlaceHolder v-for="i in 6" :key="i" height="24px" /></div>
         </section>
       </div>
 
-      <section v-if="year.people.length > 0" class="panel mt-4">
-        <div class="panel-title mb-3">Who watched when, in the last year</div>
-        <PeopleHeatmap :weeks="year.weeks" :people="year.people" />
+      <section class="panel">
+        <div class="head"><h2>Who watched when, in the last year</h2></div>
+        <PlaceHolder v-if="!isLoaded" :height="people.expected * 26 + 58" />
+        <p v-else-if="year.people.length === 0" class="soft">Nobody watched anything in the last year. Connect Plex or Tautulli if that can't be right.</p>
+        <PeopleHeatmap v-else :weeks="year.weeks" :people="year.people" />
+      </section>
+
+      <section :key="`activity-${isLoaded}`" class="panel activity">
+        <div class="head">
+          <h2>Recent activity</h2>
+          <v-btn :append-icon="mdiChevronRight" variant="text" size="small" color="accent" to="/activity">View all</v-btn>
+        </div>
+        <template v-if="activity && isLoaded"><ActivityRow v-for="entry in activity" :key="entry.id" :activity="entry" /></template>
+        <PlaceHolder v-else :height="ACTIVITIES * 69" />
       </section>
     </template>
 
-    <section v-if="activity.length > 0" class="panel mt-4">
-      <div class="d-flex align-center mb-1">
-        <span class="panel-title flex-grow-1">Recent activity</span>
-        <v-btn variant="text" size="small" color="primary" to="/activity">View all</v-btn>
-      </div>
-      <ActivityRow v-for="entry in activity" :key="entry.id" :activity="entry" />
-    </section>
+    <ImportDialog v-model="isImporting" />
   </div>
 </template>
 
 <style scoped>
+.panel + .panel,
+.columns,
+section.panel {
+  margin-top: 20px;
+}
+
 .tiles {
   display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+
+.tiles .panel,
+.columns .panel {
+  margin-top: 0;
+}
+
+.label {
+  font-size: 0.9375rem;
 }
 
 .value {
-  font-size: 1.9rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: 2.125rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.35;
 }
 
 .columns {
   display: grid;
-  gap: 16px;
+  gap: 20px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+
+.head {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  min-height: 28px;
+}
+
+h2 {
+  font-size: 1.0625rem;
+  font-weight: 650;
+}
+
+.bars-loading {
+  display: grid;
+  gap: 26px;
+  padding: 10px 0;
+}
+
+.activity {
+  padding-bottom: 8px;
 }
 </style>

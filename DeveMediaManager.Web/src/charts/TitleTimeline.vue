@@ -143,12 +143,12 @@ function show(event: Event, dot: Dot) {
 .dot {
   background: var(--mark);
   border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--surface);
+  box-shadow: 0 0 0 2px var(--panel);
   flex: none;
 }
 
 .dot.partial {
-  background: var(--surface);
+  background: var(--panel);
   border: 2px solid var(--mark);
 }
 
@@ -159,7 +159,7 @@ function show(event: Event, dot: Dot) {
 
 .hit:hover .dot,
 .hit:focus-visible .dot {
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink-soft);
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink-soft);
 }
 
 .mark {

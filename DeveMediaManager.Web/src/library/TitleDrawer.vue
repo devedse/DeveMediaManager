@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { mdiClose } from '@mdi/js'
+import { mdiClose, mdiImageOffOutline, mdiOpenInNew } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { api, type Kind, type LibraryItem, type Play } from '@/api'
 import TitleTimeline from '@/charts/TitleTimeline.vue'
-import { formatAgo, formatDate, formatDuration, formatEpisodes, formatSize, formatTime, plural } from '@/format'
+import PlaceHolder from '@/components/PlaceHolder.vue'
+import { formatAgo, formatDate, formatDuration, formatEpisodes, formatRuntime, formatSize, formatTime, plural } from '@/format'
 import { notifyError } from '@/state'
+import { resolutionText, statusText } from './filters'
 
 /** Everything that is known about one title. */
-const props = defineProps<{ kind: Kind }>()
+const props = defineProps<{ kind: Kind; minimumPercent: number }>()
 const item = defineModel<LibraryItem | null>({ required: true })
 
-const plays = ref<Play[]>([])
+const plays = ref<Play[] | null>(null)
 const showAllPlays = ref(false)
 const now = new Date()
 
-watch(item, async (value) => {
-  plays.value = []
-  showAllPlays.value = false
+watch(item, async (value, old) => {
+  if (value?.id !== old?.id) {
+    plays.value = null
+    showAllPlays.value = false
+  }
   if (!value) return
   try {
     const loaded = await api.plays(value.id)
@@ -29,56 +33,89 @@ watch(item, async (value) => {
 const facts = computed(() => {
   const value = item.value
   if (!value) return []
-  return [
-    { label: 'Size', text: formatSize(value.sizeBytes) },
-    { label: 'Last watched', text: value.lastWatchedAt ? formatAgo(value.lastWatchedAt) : 'Never' },
-    { label: 'Added', text: value.addedAt ? formatDate(value.addedAt) : 'Unknown' },
-    ...(props.kind === 'Series' ? [{ label: 'Episodes', text: String(value.episodeFileCount) }] : value.quality ? [{ label: 'Quality', text: value.quality }] : []),
+  const list: [string, string | null | undefined][] = [
+    ['Size', formatSize(value.sizeBytes)],
+    ['Last watched', value.lastWatchedAt ? formatAgo(value.lastWatchedAt) : 'Never'],
+    ['Added', value.addedAt ? formatDate(value.addedAt) : 'Unknown'],
+    ['Episodes on disk', props.kind === 'Series' ? `${value.episodeFileCount} of ${value.episodeCount}` : null],
+    ['Quality', value.quality ?? (value.resolution ? resolutionText(value.resolution) : null)],
+    ['Video codec', value.videoCodec],
+    ['Rating', value.rating?.toFixed(1)],
+    ['Runtime', value.runtimeMinutes ? formatRuntime(value.runtimeMinutes) : null],
+    ['Age rating', value.certification],
+    ['Status', value.status ? statusText(value.status) : null],
+    ['Monitored', value.monitored === null ? null : value.monitored ? 'Yes' : 'No'],
+    [props.kind === 'Series' ? 'Network' : 'Studio', value.studio],
+    ['Genres', value.genres.join(', ')],
+    ['Languages', value.languages.join(', ')],
+    ['Tags', value.tags.join(', ')],
+    ['Plex library', value.library],
+    ['Service', value.server],
   ]
+  return list.filter((fact): fact is [string, string] => !!fact[1])
+})
+
+const links = computed(() => {
+  const value = item.value
+  if (!value) return []
+  const list: [string, string | null][] = [
+    ['TMDB', value.tmdbId ? `https://www.themoviedb.org/${props.kind === 'Movie' ? 'movie' : 'tv'}/${value.tmdbId}` : null],
+    ['IMDb', value.imdbId ? `https://www.imdb.com/title/${value.imdbId}/` : null],
+    ['TheTVDB', value.tvdbId && props.kind === 'Series' ? `https://www.thetvdb.com/dereferrer/series/${value.tvdbId}` : null],
+  ]
+  return list.filter((link): link is [string, string] => link[1] !== null)
 })
 
 const marks = computed(() => (item.value?.addedAt ? [{ at: item.value.addedAt, label: 'Added' }] : []))
 const largestSeason = computed(() => Math.max(1, ...(item.value?.seasons.map((season) => season.sizeBytes) ?? [])))
-const newestFirst = computed(() => [...plays.value].reverse())
-
-function progress(user: string, seasonNumber: number) {
-  return item.value?.watchers.find((watcher) => watcher.user === user)?.seasons.find((season) => season.number === seasonNumber)
-}
+const newestFirst = computed(() => [...(plays.value ?? [])].reverse())
+const progress = (user: string, season: number) => item.value?.watchers.find((watcher) => watcher.user === user)?.seasons.find((watched) => watched.number === season)
+const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.length === 1 ? (seasons[0] === 0 ? 'Specials' : `Season ${seasons[0]}`) : `Seasons ${seasons.join(', ')}`)
 </script>
 
 <template>
-  <v-navigation-drawer :model-value="item !== null" location="right" temporary width="720" class="drawer" @update:model-value="(open: boolean) => !open && (item = null)">
-    <div v-if="item" class="pa-6">
-      <div class="d-flex ga-5 mb-6">
-        <img :key="item.id" :src="api.posterUrl(item.id)" alt="" width="120" height="180" class="poster" />
-        <div class="flex-grow-1 min-width-0">
+  <v-navigation-drawer :model-value="item !== null" location="right" temporary width="760" class="drawer" @update:model-value="(open: boolean) => !open && (item = null)">
+    <div v-if="item" class="body">
+      <div class="top">
+        <img v-if="item.poster" :key="item.id" :src="api.posterUrl(item)" alt="" width="150" height="225" class="poster" />
+        <span v-else class="poster none"><v-icon :icon="mdiImageOffOutline" size="36" /></span>
+        <div class="text">
           <div class="d-flex ga-2">
-            <h2 class="flex-grow-1">{{ item.title }} <span class="soft font-weight-regular">{{ item.year }}</span></h2>
+            <h2>{{ item.title }} <span class="soft font-weight-regular">{{ item.year }}</span></h2>
             <v-btn :icon="mdiClose" variant="text" size="small" aria-label="Close" @click="item = null" />
           </div>
-          <dl>
-            <div v-for="fact in facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd>{{ fact.text }}</dd></div>
+          <dl class="facts">
+            <div v-for="[label, text] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ text }}</dd></div>
           </dl>
-          <p class="small mb-2">
-            <template v-if="item.requests.length === 0"><span class="soft">Nobody requested this.</span></template>
-            <span v-for="request in item.requests" v-else :key="request.user + request.requestedAt" class="d-block">Requested by <strong>{{ request.user }}</strong> <span class="soft">on {{ formatDate(request.requestedAt) }}</span></span>
-          </p>
-          <div class="path">{{ item.path }}</div>
         </div>
       </div>
 
-      <section v-if="item.watchers.length > 0" class="mb-7">
-        <div class="panel-title mb-3">Watched in the last 12 months</div>
-        <TitleTimeline :plays="plays" :marks="marks" :now="now" />
-      </section>
-      <p v-else class="soft mb-7">Nobody has watched this.</p>
+      <div v-if="links.length" class="d-flex flex-wrap ga-2">
+        <v-btn v-for="[name, url] in links" :key="name" :href="url" target="_blank" rel="noopener noreferrer" :append-icon="mdiOpenInNew" variant="tonal" size="small" height="32">{{ name }}</v-btn>
+      </div>
+      <div v-if="item.path" class="path">{{ item.path }}</div>
 
-      <section v-if="kind === 'Series'" class="mb-7">
-        <div class="panel-title mb-2">Seasons</div>
+      <section>
+        <h3>Requests</h3>
+        <p v-if="item.requests.length === 0" class="soft">Nobody asked for this.</p>
+        <ul v-else>
+          <li v-for="(request, i) in item.requests" :key="i"><strong>{{ request.user }}</strong> <span class="soft">on {{ formatDate(request.requestedAt) }}</span><template v-if="request.seasons.length">: {{ seasonsText(request.seasons) }}</template></li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>Watched in the last 12 months</h3>
+        <p v-if="item.watchers.length === 0" class="soft">Nobody has watched this.</p>
+        <TitleTimeline v-else-if="plays" :plays="plays.filter((play) => play.counts)" :marks="marks" :now="now" />
+        <PlaceHolder v-else :height="item.watchers.length * 35 + 56" />
+      </section>
+
+      <section v-if="kind === 'Series'">
+        <h3>Seasons</h3>
         <div class="scroller">
-          <table>
+          <table class="table">
             <thead>
-              <tr><th>Season</th><th>Size</th><th v-for="watcher in item.watchers" :key="watcher.user">{{ watcher.user }}</th></tr>
+              <tr><th>Season</th><th>Size</th><th>Episodes</th><th v-for="watcher in item.watchers" :key="watcher.user">{{ watcher.user }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="season in item.seasons" :key="season.number">
@@ -86,10 +123,12 @@ function progress(user: string, seasonNumber: number) {
                 <td>
                   <span class="d-flex align-center ga-2 text-no-wrap"><span class="bar" :style="{ width: `${(season.sizeBytes / largestSeason) * 56}px` }" /><span class="num">{{ formatSize(season.sizeBytes) }}</span></span>
                 </td>
+                <td class="num">{{ season.episodeFileCount }}</td>
                 <td v-for="watcher in item.watchers" :key="watcher.user">
                   <span v-if="!progress(watcher.user, season.number)" class="soft">–</span>
                   <span v-else class="d-block text-no-wrap" :title="`Last watched ${formatDate(progress(watcher.user, season.number)!.lastWatchedAt)}`">
                     <span class="num">{{ progress(watcher.user, season.number)!.completed }}/{{ season.episodeFileCount }}</span>
+                    <span v-if="progress(watcher.user, season.number)!.completedGone" class="small soft"> +{{ progress(watcher.user, season.number)!.completedGone }} gone</span>
                     <span class="meter"><span :style="{ width: `${Math.min(100, (progress(watcher.user, season.number)!.completed / Math.max(1, season.episodeFileCount)) * 100)}%` }" /></span>
                   </span>
                 </td>
@@ -97,28 +136,33 @@ function progress(user: string, seasonNumber: number) {
             </tbody>
           </table>
         </div>
+        <p v-if="item.watchers.some((watcher) => watcher.completedGone)" class="small soft mt-2">“Gone” are episodes that someone watched and that are not on disk anymore.</p>
       </section>
 
-      <section v-if="plays.length > 0">
-        <v-btn v-if="!showAllPlays" variant="tonal" @click="showAllPlays = true">Show {{ plays.length === 1 ? 'the play' : `all ${plural(plays.length, 'play')}` }}</v-btn>
+      <section v-if="plays?.length">
+        <v-btn v-if="!showAllPlays" variant="tonal" height="40" @click="showAllPlays = true">Show {{ plays.length === 1 ? 'the play' : `all ${plural(plays.length, 'play')}` }}</v-btn>
         <template v-else>
-          <div class="panel-title mb-2">All plays</div>
+          <h3>All plays</h3>
           <div class="scroller">
-            <table>
+            <table class="table">
               <thead>
                 <tr><th>When</th><th>Who</th><th v-if="kind === 'Series'">Episode</th><th class="text-end">Watched</th><th class="text-end">Until</th></tr>
               </thead>
               <tbody>
-                <tr v-for="(play, i) in newestFirst" :key="i">
+                <tr v-for="(play, i) in newestFirst" :key="i" :class="{ soft: !play.counts }">
                   <td class="text-no-wrap">{{ formatDate(play.at) }} <span class="soft">{{ formatTime(play.at) }}</span></td>
                   <td>{{ play.user }}</td>
                   <td v-if="kind === 'Series'">{{ formatEpisodes([play]) }} <span class="soft">{{ play.episodeTitle }}</span></td>
-                  <td class="text-end num text-no-wrap">{{ formatDuration(play.minutes) }}</td>
-                  <td class="text-end num">{{ play.percent }}%</td>
+                  <td v-if="play.isMarked" class="text-end" colspan="2">Marked as watched</td>
+                  <template v-else>
+                    <td class="text-end num text-no-wrap">{{ formatDuration(play.minutes) }}</td>
+                    <td class="text-end num text-no-wrap">{{ play.percent }}%<span v-if="!play.counts" class="d-block small">too short to count</span></td>
+                  </template>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p v-if="plays.some((play) => !play.counts)" class="small soft mt-2">Only plays that got to at least {{ minimumPercent }}% count. You can change that behind the gear at the top of the page.</p>
         </template>
       </section>
     </div>
@@ -127,67 +171,60 @@ function progress(user: string, seasonNumber: number) {
 
 <style scoped>
 .drawer {
+  background: var(--panel) !important;
   max-width: 100vw;
 }
 
+.body {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 28px;
+}
+
+.top {
+  display: flex;
+  gap: 24px;
+}
+
+.text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .poster {
-  background: var(--surface-raised);
+  background: var(--raised);
   border-radius: 10px;
   flex: none;
   object-fit: cover;
 }
 
-.min-width-0 {
-  min-width: 0;
+.none {
+  align-items: center;
+  color: var(--ink-soft);
+  display: flex;
+  height: 225px;
+  justify-content: center;
+  width: 150px;
 }
 
 h2 {
-  font-size: 1.35rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  flex-grow: 1;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   line-height: 1.3;
+  margin-bottom: 14px;
 }
 
-dl {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 28px;
-  margin: 14px 0;
+h3 {
+  font-size: 1.0625rem;
+  font-weight: 650;
+  margin-bottom: 8px;
 }
 
-dt {
-  color: var(--ink-soft);
-  font-size: 0.75rem;
-}
-
-dd {
-  font-weight: 600;
-  margin: 0;
-}
-
-.scroller {
-  overflow-x: auto;
-}
-
-table {
-  border-collapse: collapse;
-  font-size: 0.8125rem;
-  width: 100%;
-}
-
-th {
-  color: var(--ink-soft);
-  font-weight: 500;
-}
-
-th:not(.text-end) {
-  text-align: start;
-}
-
-th,
-td {
-  border-bottom: 1px solid var(--line);
-  padding: 8px 14px 8px 0;
+ul {
+  list-style: none;
 }
 
 .bar {
@@ -198,7 +235,7 @@ td {
 }
 
 .meter {
-  background: #1d3553;
+  background: var(--mark-track);
   border-radius: 2px;
   display: block;
   height: 4px;
@@ -211,5 +248,15 @@ td {
   background: var(--mark);
   display: block;
   height: 100%;
+}
+
+@media (max-width: 700px) {
+  .body {
+    padding: 18px;
+  }
+
+  .top {
+    flex-direction: column;
+  }
 }
 </style>
