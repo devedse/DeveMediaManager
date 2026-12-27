@@ -93,8 +93,8 @@ public sealed class JobWorker(IServiceScopeFactory scopes, JobQueue queue, WorkL
     {
         var others = await queue.CancelAsync(job.GroupKey, ct);
         if (others == 0) return;
-        await activities.RecordAsync(new(KindOf(job.Kind), $"Stop with {Text.Count(others, "other", "others")}", $"\"{job.Title}\" failed: {ex.Message}", job.TriggeredBy),
-            $"Nothing happened to {(others == 1 ? "it" : "them")}. Try again when the problem is solved.", ActivityStatus.Warning);
+        await activities.RecordAsync(new(KindOf(job.Kind), $"Cancel {Text.Count(others, "other job")}", $"\"{job.Title}\" failed: {ex.Message}", job.TriggeredBy),
+            $"{(others == 1 ? "It was" : "They were")} not started, so nothing was changed. Fix the problem and try again.", ActivityStatus.Warning);
     }
 
     private static Task RunAsync(Job job, IServiceProvider services, IActivityLog log, CancellationToken ct)
@@ -109,7 +109,7 @@ public sealed class JobWorker(IServiceScopeFactory scopes, JobQueue queue, WorkL
             JobKind.CheckTorrents => services.GetRequiredService<TorrentCheck>().RunAsync(log, isOwnActivity: true, ct),
             JobKind.CheckLeftovers => services.GetRequiredService<LeftoverCheck>().RunAsync(log, isOwnActivity: true, ct),
             JobKind.FindDuplicates => services.GetRequiredService<DuplicateFinder>().RunAsync(log, ct),
-            _ => throw new InvalidOperationException($"There is no way to do {job.Kind}")
+            _ => throw new InvalidOperationException($"Unknown job: {job.Kind}")
         };
     }
 

@@ -22,22 +22,22 @@ public sealed class TorrentRemover(AppDbContext db, ServiceStore services, Torre
         var source = (await services.GetAsync<ITorrentSource>(ct)).FirstOrDefault(s => s.Connection.Id == job.ConnectionId);
         if (known is null || source is null)
         {
-            log.Summarize("It was gone already.");
+            log.Summarize("Nothing to remove: it no longer exists.");
             return;
         }
 
         var isAutomatic = job.Tracker is not null;
         if (isAutomatic && !await db.IsEnabledAsync(FeatureCatalog.Torrents, ct))
         {
-            log.Summarize("It stays: the Torrents page is turned off.");
+            log.Summarize("Not removed: the Torrents page is turned off.");
             return;
         }
 
-        if (await folders.IsMissingAsync(disk, ct)) throw new RemovalException("The folder with your media isn't there right now, or it is empty, so this app can't see what still uses it. See Settings, Folders.");
+        if (await folders.IsMissingAsync(disk, ct)) throw new RemovalException("Not removed: the media folder is missing or empty, so DeveMediaManager can't check whether the files are still in use. Check Settings > Folders.");
         if (await check.LookAgainAsync(known, log, ct) is not { } look)
         {
             await ForgetAsync(known, ct);
-            log.Summarize($"{source.Connection.Name} didn't have it anymore.");
+            log.Summarize($"Nothing to remove: it no longer exists in {source.Connection.Name}.");
             return;
         }
 
@@ -52,44 +52,44 @@ public sealed class TorrentRemover(AppDbContext db, ServiceStore services, Torre
         if (isAutomatic && (!record.CanGo || record.Tracker != job.Tracker || rule is not { Mode: RemovalMode.Auto, Auto.PausedBecause: null }))
         {
             await check.StoreAsync(record, ct);
-            log.Summarize($"It stays: the rule of its tracker doesn't let it go anymore. {record.Explanation}");
+            log.Summarize(record.CanGo && record.Tracker == job.Tracker ? $"Not removed: Auto is turned off or paused for {record.Tracker}." : $"Not removed: it no longer matches the rule for its tracker. {record.Explanation}");
             return;
         }
 
-        if (!look.IsComplete) throw await StaysAsync($"{source.Connection.Name} only gave a part of the files of {record.Name}, so it isn't known what else would go.");
-        if (look.Link is not null) throw await StaysAsync($"{look.Link} is a link to it, so it stays.");
-        if (record.Files.Any(file => file.UsedAt == file.Path)) throw await StaysAsync("The library uses these files straight from the folder of the torrent, so it stays.");
-        if (TorrentJudge.SeenOf(record) != job.Seen) throw await StaysAsync($"What is known about {record.Name} changed since {(isAutomatic ? "the last check" : "it was chosen")}, so it stays. Look at it again first. This is known now: {record.Explanation}");
+        if (!look.IsComplete) throw await StaysAsync($"Not removed: {source.Connection.Name} returned an incomplete file list for {record.Name}, so DeveMediaManager can't tell what else would be deleted.");
+        if (look.Link is not null) throw await StaysAsync($"Not removed: {look.Link} is a symbolic link to it, so your library would lose the file.");
+        if (record.Files.Any(file => file.UsedAt == file.Path)) throw await StaysAsync("Not removed: your library uses these files directly from the torrent's folder (not hardlinked), so they would be deleted from your library too.");
+        if (TorrentJudge.SeenOf(record) != job.Seen) throw await StaysAsync($"Not removed: {record.Name} has changed since {(isAutomatic ? "the last check" : "you selected it")}. {record.Explanation}");
 
         // Its files as they were seen a moment ago, for what comes back. The other torrent with the same files can be gone by now.
         var files = record.Files.Where(file => file.FileId is not null).ToList();
-        if (files.Any(file => FileFacts.Read(file.Path) is not { } facts || facts.FileId != file.FileId || facts.Links != file.Links)) throw new RemovalException($"Something is busy with the files of {record.Name}, so it stays for now.");
+        if (files.Any(file => FileFacts.Read(file.Path) is not { } facts || facts.FileId != file.FileId || facts.Links != file.Links)) throw new RemovalException($"Not removed: the files of {record.Name} are being changed right now. Try again later.");
         var service = services.ToEndpoint(source.Connection);
         var withFiles = !record.SharesFiles;
         var hasBin = withFiles && await source.Integration.UsesRecycleBinAsync(service, ct);
 
-        await log.InfoAsync(record.Files.OrderByDescending(file => file.SizeBytes).Take(200).Select(file => new ActivityLine(!withFiles ? "Stays, because another torrent has it as well" : file.UsedAt is null ? "Goes, nothing uses it anymore" : $"Goes here, and stays at {file.UsedAt}", file.Path, file.SizeBytes)));
+        await log.InfoAsync(record.Files.OrderByDescending(file => file.SizeBytes).Take(200).Select(file => new ActivityLine(!withFiles ? "Keeping this file, because another torrent uses it too" : file.UsedAt is null ? "Deleting this file, because it is no longer in use" : $"Deleting this file. The hardlink in your library is kept: {file.UsedAt}", file.Path, file.SizeBytes)));
         disk.Forget();
         await source.Integration.RemoveAsync(service, job.Hash, withFiles, ct);
-        await log.InfoAsync($"{source.Connection.Name} removed the torrent{(withFiles ? " and its files" : ", and left the files")}");
+        await log.InfoAsync($"Removed the torrent{(withFiles ? " and its files" : "")} from {source.Connection.Name}{(withFiles ? "" : " without deleting its files")}");
 
         long freed = 0;
         if (withFiles && files.Count > 0)
         {
             var left = await WaitUntilGoneAsync(files.Select(file => file.Path).ToList(), ct);
-            foreach (var file in left) await log.WarnAsync($"{source.Connection.Name} removed the torrent, but this file is still there", file, new FileInfo(file).Length);
+            foreach (var file in left) await log.WarnAsync($"{source.Connection.Name} removed the torrent, but this file still exists", file, new FileInfo(file).Length);
             freed = hasBin ? 0 : files.Where(file => !left.Contains(file.Path)).GroupBy(file => file.FileId).Where(names => names.Count() >= names.First().Links).Sum(names => names.First().SizeBytes);
         }
         else if (withFiles)
         {
-            await log.InfoAsync(disk.IsThere ? "Its files weren't found in the media folder, so this app can't see how much space came back" : "The media folder isn't connected to this app, so it can't see how much space came back");
+            await log.InfoAsync(disk.IsThere ? "Its files were not found in the media folder, so the freed space is unknown" : "The media folder isn't mounted, so the freed space is unknown");
         }
 
         if (freed > 0) await log.FreedAsync(freed);
         if (rule is { Auto.Confirmed: > 0 }) rule.Auto.Confirmed--;
         await db.SaveChangesAsync(ct);
         await ForgetAsync(record, ct);
-        log.Summarize(freed > 0 ? $"{Text.Size(freed)} is free again. {record.Explanation}" : hasBin ? $"{source.Connection.Name} moved the files to the recycle bin of its disk, so they still take up space. {record.Explanation}" : $"This gave no space back. {record.Explanation}");
+        log.Summarize(freed > 0 ? $"Freed {Text.Size(freed)}. {record.Explanation}" : hasBin ? $"{source.Connection.Name} moved the files to the recycling bin, so no space was freed yet. {record.Explanation}" : $"Removed, but no space was freed. {record.Explanation}");
     }
 
     private Task ForgetAsync(TorrentRecord record, CancellationToken ct) => db.Torrents.Where(t => t.ServiceConnectionId == record.ServiceConnectionId && t.Hash == record.Hash).ExecuteDeleteAsync(ct);

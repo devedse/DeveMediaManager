@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { api, type Kind, type LibraryItem, type Play } from '@/api'
 import TitleTimeline from '@/charts/TitleTimeline.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import { formatAgo, formatDate, formatDuration, formatEpisodes, formatRuntime, formatSize, formatTime, plural } from '@/format'
 import { notifyError } from '@/state'
 import { describeUncertain, resolutionText, statusText } from './filters'
@@ -84,109 +85,118 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
 
 <template>
   <v-navigation-drawer :model-value="item !== null" location="right" temporary width="760" class="drawer" @update:model-value="(open: boolean) => !open && (item = null)">
-    <div v-if="item" class="body">
-      <div class="top">
-        <img v-if="item.poster" :key="item.id" :src="api.posterUrl(item)" alt="" width="150" height="225" class="poster" />
-        <span v-else class="poster none"><v-icon :icon="mdiImageOffOutline" size="36" /></span>
-        <div class="text">
-          <div class="d-flex ga-2">
-            <h2>{{ item.title }} <span class="soft font-weight-regular">{{ item.year }}</span></h2>
-            <v-btn :icon="mdiClose" variant="text" size="small" aria-label="Close" @click="item = null" />
+    <div v-if="item" class="whole">
+      <div class="body">
+        <div class="top">
+          <img v-if="item.poster" :key="item.id" :src="api.posterUrl(item)" alt="" width="150" height="225" class="poster" />
+          <span v-else class="poster none"><v-icon :icon="mdiImageOffOutline" size="36" /></span>
+          <div class="text">
+            <div class="d-flex ga-2">
+              <h2>{{ item.title }} <span class="soft font-weight-regular">{{ item.year }}</span></h2>
+              <v-btn :icon="mdiClose" variant="text" size="small" aria-label="Close" @click="item = null" />
+            </div>
+            <dl class="facts">
+              <div v-for="[label, text] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ text }}</dd></div>
+            </dl>
           </div>
-          <dl class="facts">
-            <div v-for="[label, text] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ text }}</dd></div>
-          </dl>
         </div>
-      </div>
 
-      <div class="actions">
-        <v-btn :prepend-icon="mdiTrashCanOutline" color="danger" height="40" :disabled="isExcluded || isGoing" @click="$emit('remove', item, [])">{{ isGoing ? going.get(item.id) : kind === 'Series' ? 'Remove the whole series' : 'Remove' }}</v-btn>
-        <v-btn v-if="isExcluded" :prepend-icon="mdiShieldOffOutline" variant="tonal" height="40" @click="$emit('include', item)">Stop excluding</v-btn>
-        <v-btn v-else :prepend-icon="mdiShieldCheckOutline" variant="tonal" height="40" title="No rule finds it anymore, and it can't be removed by hand" @click="$emit('exclude', item)">Exclude</v-btn>
-        <span v-if="isExcluded" class="small soft">It is excluded, so nothing removes it.</span>
-      </div>
-
-      <div v-if="links.length" class="d-flex flex-wrap ga-2">
-        <v-btn v-for="[name, url] in links" :key="name" :href="url" target="_blank" rel="noopener noreferrer" :append-icon="mdiOpenInNew" variant="tonal" size="small" height="32">{{ name }}</v-btn>
-      </div>
-      <div v-if="item.path" class="path">{{ item.path }}</div>
-
-      <section>
-        <h3>Requests</h3>
-        <p v-if="item.requests.length === 0" class="soft">Nobody asked for this.</p>
-        <ul v-else>
-          <li v-for="(request, i) in item.requests" :key="i"><strong>{{ request.user }}</strong> <span class="soft">on {{ formatDate(request.requestedAt) }}</span><template v-if="request.seasons.length">: {{ seasonsText(request.seasons) }}</template></li>
-        </ul>
-      </section>
-
-      <section>
-        <h3>Watched in the last 12 months</h3>
-        <p v-if="item.doubt" class="soft mb-2">{{ describeUncertain([item], kind, 1)[0] }}</p>
-        <p v-if="item.watchers.length === 0 && !item.doubt" class="soft">Nobody has watched this.</p>
-        <TitleTimeline v-else-if="plays && item.watchers.length > 0" :plays="plays.filter((play) => play.counts)" :marks="marks" :now="now" />
-        <PlaceHolder v-else-if="item.watchers.length > 0" :height="item.watchers.length * 35 + 56" />
-      </section>
-
-      <section v-if="kind === 'Series'">
-        <h3>Seasons</h3>
-        <div class="scroller">
-          <table class="table">
-            <thead>
-              <tr><th class="pick"><span class="d-sr-only">Select</span></th><th>Season</th><th>Size</th><th>Episodes</th><th v-for="watcher in item.watchers" :key="watcher.user">{{ watcher.user }}</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="season in item.seasons" :key="season.number">
-                <td class="pick"><v-checkbox-btn v-model="seasons" :value="season.number" density="compact" color="accent" :disabled="isExcluded || isGoing || season.episodeFileCount === 0" :aria-label="season.number === 0 ? 'Select the specials' : `Select season ${season.number}`" /></td>
-                <td class="text-no-wrap">{{ season.number === 0 ? 'Specials' : season.number }}</td>
-                <td>
-                  <span class="d-flex align-center ga-2 text-no-wrap"><span class="bar" :style="{ width: `${(season.sizeBytes / largestSeason) * 56}px` }" /><span class="num">{{ formatSize(season.sizeBytes) }}</span></span>
-                </td>
-                <td class="num">{{ season.episodeFileCount }}</td>
-                <td v-for="watcher in item.watchers" :key="watcher.user">
-                  <span v-if="!progress(watcher.user, season.number)" class="soft">–</span>
-                  <span v-else class="d-block text-no-wrap" :title="`Last watched ${formatDate(progress(watcher.user, season.number)!.lastWatchedAt)}`">
-                    <span class="num">{{ progress(watcher.user, season.number)!.completed }}/{{ season.episodeFileCount }}</span>
-                    <span v-if="progress(watcher.user, season.number)!.completedGone" class="small soft"> +{{ progress(watcher.user, season.number)!.completedGone }} gone</span>
-                    <span class="meter"><span :style="{ width: `${Math.min(100, (progress(watcher.user, season.number)!.completed / Math.max(1, season.episodeFileCount)) * 100)}%` }" /></span>
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="actions">
+          <v-btn :prepend-icon="mdiTrashCanOutline" color="danger" height="40" :disabled="isExcluded || isGoing" @click="$emit('remove', item, [])">{{ isGoing ? going.get(item.id) : kind === 'Series' ? 'Remove series' : 'Remove' }}</v-btn>
+          <v-btn v-if="isExcluded" :prepend-icon="mdiShieldOffOutline" variant="tonal" height="40" @click="$emit('include', item)">Stop excluding</v-btn>
+          <v-btn v-else :prepend-icon="mdiShieldCheckOutline" variant="tonal" height="40" title="Rules skip excluded titles, and they can't be removed manually" @click="$emit('exclude', item)">Exclude</v-btn>
+          <span v-if="isExcluded" class="small soft">Excluded titles can't be removed.</span>
         </div>
-        <div class="d-flex align-center flex-wrap ga-3 mt-3">
-          <v-btn :prepend-icon="mdiTrashCanOutline" variant="tonal" height="40" :disabled="chosenSeasons.length === 0 || isExcluded || isGoing" @click="$emit('remove', item, seasons)">{{ chosenSeasons.length === 0 ? 'Remove seasons' : `Remove ${plural(chosenSeasons.length, 'season')}, ${formatSize(chosenSize)}` }}</v-btn>
-          <span class="small soft">Select the seasons that can go. New episodes of them are not downloaded again.</span>
-        </div>
-        <p v-if="item.watchers.some((watcher) => watcher.completedGone)" class="small soft mt-2">“Gone” are episodes that someone watched and that are not on disk anymore.</p>
-      </section>
 
-      <section v-if="plays?.length">
-        <v-btn v-if="!showAllPlays" variant="tonal" height="40" @click="showAllPlays = true">Show {{ plays.length === 1 ? 'the play' : `all ${plural(plays.length, 'play')}` }}</v-btn>
-        <template v-else>
-          <h3>All plays</h3>
-          <div class="scroller">
-            <table class="table">
-              <thead>
-                <tr><th>When</th><th>Who</th><th v-if="kind === 'Series'">Episode</th><th class="text-end">Watched</th><th class="text-end">Until</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="(play, i) in newestFirst" :key="i" :class="{ soft: !play.counts }">
-                  <td class="text-no-wrap">{{ formatDate(play.at) }} <span class="soft">{{ formatTime(play.at) }}</span></td>
-                  <td>{{ play.user }}</td>
-                  <td v-if="kind === 'Series'">{{ formatEpisodes([play]) }} <span class="soft">{{ play.episodeTitle }}</span></td>
-                  <td v-if="play.isMarked" class="text-end" colspan="2">Marked as watched</td>
-                  <template v-else>
-                    <td class="text-end num text-no-wrap">{{ formatDuration(play.minutes) }}</td>
-                    <td class="text-end num text-no-wrap">{{ play.percent }}%<span v-if="!play.counts" class="d-block small">too short to count</span></td>
-                  </template>
-                </tr>
-              </tbody>
-            </table>
+        <div v-if="links.length" class="d-flex flex-wrap ga-2">
+          <v-btn v-for="[name, url] in links" :key="name" :href="url" target="_blank" rel="noopener noreferrer" :append-icon="mdiOpenInNew" variant="tonal" size="small" height="32">{{ name }}</v-btn>
+        </div>
+        <div v-if="item.path" class="path">{{ item.path }}</div>
+
+        <section>
+          <h3>Requests</h3>
+          <p v-if="item.requests.length === 0" class="soft">Nobody requested this.</p>
+          <ul v-else>
+            <li v-for="(request, i) in item.requests" :key="i"><strong>{{ request.user }}</strong> <span class="soft">on {{ formatDate(request.requestedAt) }}</span><template v-if="request.seasons.length">: {{ seasonsText(request.seasons) }}</template></li>
+          </ul>
+        </section>
+
+        <section>
+          <h3>Watched in the last 12 months</h3>
+          <p v-if="item.doubt" class="soft mb-2">{{ describeUncertain([item], kind, 1)[0] }}</p>
+          <p v-if="item.watchers.length === 0 && !item.doubt" class="soft">Nobody has watched this.</p>
+          <TitleTimeline v-else-if="plays && item.watchers.length > 0" :plays="plays.filter((play) => play.counts)" :marks="marks" :now="now" />
+          <PlaceHolder v-else-if="item.watchers.length > 0" :height="item.watchers.length * 35 + 56" />
+        </section>
+
+        <section v-if="kind === 'Series'">
+          <h3>Seasons</h3>
+          <div class="scroller-box">
+            <div class="scroller">
+              <table class="table">
+                <thead>
+                  <tr><th class="pick"><span class="d-sr-only">Select</span></th><th>Season</th><th>Size</th><th>Episodes</th><th v-for="watcher in item.watchers" :key="watcher.user">{{ watcher.user }}</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="season in item.seasons" :key="season.number">
+                    <td class="pick"><v-checkbox-btn v-model="seasons" :value="season.number" density="compact" color="accent" :disabled="isExcluded || isGoing || season.episodeFileCount === 0" :aria-label="season.number === 0 ? 'Select the specials' : `Select season ${season.number}`" /></td>
+                    <td class="text-no-wrap">{{ season.number === 0 ? 'Specials' : season.number }}</td>
+                    <td>
+                      <span class="d-flex align-center ga-2 text-no-wrap"><span class="bar" :style="{ width: `${(season.sizeBytes / largestSeason) * 56}px` }" /><span class="num">{{ formatSize(season.sizeBytes) }}</span></span>
+                    </td>
+                    <td class="num">{{ season.episodeFileCount }}</td>
+                    <td v-for="watcher in item.watchers" :key="watcher.user">
+                      <span v-if="!progress(watcher.user, season.number)" class="soft">–</span>
+                      <span v-else class="d-block text-no-wrap" :title="`Last watched ${formatDate(progress(watcher.user, season.number)!.lastWatchedAt)}`">
+                        <span class="num">{{ progress(watcher.user, season.number)!.completed }}/{{ season.episodeFileCount }}</span>
+                        <span v-if="progress(watcher.user, season.number)!.completedGone" class="small soft"> +{{ progress(watcher.user, season.number)!.completedGone }} deleted</span>
+                        <span class="meter"><span :style="{ width: `${Math.min(100, (progress(watcher.user, season.number)!.completed / Math.max(1, season.episodeFileCount)) * 100)}%` }" /></span>
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <ScrollBars />
           </div>
-          <p v-if="plays.some((play) => !play.counts)" class="small soft mt-2">Only plays that got to at least {{ minimumPercent }}% count. You can change that behind the gear at the top of the page.</p>
-        </template>
-      </section>
+          <div class="d-flex align-center flex-wrap ga-3 mt-3">
+            <v-btn :prepend-icon="mdiTrashCanOutline" variant="tonal" height="40" :disabled="chosenSeasons.length === 0 || isExcluded || isGoing" @click="$emit('remove', item, seasons)">{{ chosenSeasons.length === 0 ? 'Remove seasons' : `Remove ${plural(chosenSeasons.length, 'season')}, ${formatSize(chosenSize)}` }}</v-btn>
+            <span class="small soft">Select seasons to remove. Sonarr stops monitoring them, so they aren't downloaded again.</span>
+          </div>
+          <p v-if="item.watchers.some((watcher) => watcher.completedGone)" class="small soft mt-2">“Deleted” episodes were watched, but are no longer on disk.</p>
+        </section>
+
+        <section v-if="plays?.length">
+          <v-btn v-if="!showAllPlays" variant="tonal" height="40" @click="showAllPlays = true">Show {{ plays.length === 1 ? 'the play' : `all ${plural(plays.length, 'play')}` }}</v-btn>
+          <template v-else>
+            <h3>All plays</h3>
+            <div class="scroller-box">
+              <div class="scroller">
+                <table class="table">
+                  <thead>
+                    <tr><th>When</th><th>Who</th><th v-if="kind === 'Series'">Episode</th><th class="text-end">Watched</th><th class="text-end">Until</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(play, i) in newestFirst" :key="i" :class="{ soft: !play.counts }">
+                      <td class="text-no-wrap">{{ formatDate(play.at) }} <span class="soft">{{ formatTime(play.at) }}</span></td>
+                      <td>{{ play.user }}</td>
+                      <td v-if="kind === 'Series'">{{ formatEpisodes([play]) }} <span class="soft">{{ play.episodeTitle }}</span></td>
+                      <td v-if="play.isMarked" class="text-end" colspan="2">Marked as watched</td>
+                      <template v-else>
+                        <td class="text-end num text-no-wrap">{{ formatDuration(play.minutes) }}</td>
+                        <td class="text-end num text-no-wrap">{{ play.percent }}%<span v-if="!play.counts" class="d-block small">too short to count</span></td>
+                      </template>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <ScrollBars />
+            </div>
+            <p v-if="plays.some((play) => !play.counts)" class="small soft mt-2">Only plays of at least {{ minimumPercent }}% count as watched. You can change this in the settings of this page.</p>
+          </template>
+        </section>
+      </div>
+      <ScrollBars />
     </div>
   </v-navigation-drawer>
 </template>
@@ -197,10 +207,18 @@ const seasonsText = (seasons: number[]) => (seasons.length === 0 ? '' : seasons.
   max-width: 100%;
 }
 
+.whole {
+  height: 100%;
+  position: relative;
+}
+
 .body {
+  align-content: start;
   display: grid;
   gap: 24px;
   grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  overflow-y: auto;
   padding: 28px;
 }
 

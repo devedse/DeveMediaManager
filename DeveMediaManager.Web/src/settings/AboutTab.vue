@@ -10,7 +10,7 @@ const project = 'https://github.com/devedse/DeveMediaManager'
     <img src="/logo.svg" alt="" width="180" height="168" />
     <div>
       <h2>DeveMediaManager</h2>
-      <p class="soft">Shows what is in your library, how big it is, who asked for it and who watched it.</p>
+      <p class="soft">Shows how much space your media takes up, who requested it and who watched it, and helps you clean up the rest.</p>
       <dl class="facts">
         <div><dt>Version</dt><dd>{{ version }}</dd></div>
         <div><dt>License</dt><dd>MIT</dd></div>
@@ -18,7 +18,7 @@ const project = 'https://github.com/devedse/DeveMediaManager'
       <div class="d-flex flex-wrap ga-3">
         <v-btn :href="project" target="_blank" rel="noopener" :prepend-icon="mdiGithub" variant="tonal" height="40">Source and docs</v-btn>
         <v-btn :href="`${project}/releases`" target="_blank" rel="noopener" :prepend-icon="mdiNewBox" variant="tonal" height="40">What's new</v-btn>
-        <v-btn :href="`${project}/issues`" target="_blank" rel="noopener" :prepend-icon="mdiBugOutline" variant="tonal" height="40">Report a problem</v-btn>
+        <v-btn :href="`${project}/issues`" target="_blank" rel="noopener" :prepend-icon="mdiBugOutline" variant="tonal" height="40">Report an issue</v-btn>
       </div>
       <p class="small soft">The logos of the services belong to those projects. The files come from <a href="https://github.com/homarr-labs/dashboard-icons" target="_blank" rel="noopener">Dashboard Icons</a>.</p>
     </div>

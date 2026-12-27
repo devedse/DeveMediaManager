@@ -3,6 +3,7 @@ import { mdiImageOffOutline, mdiShieldCheckOutline } from '@mdi/js'
 import { computed, useTemplateRef } from 'vue'
 import { api, type Kind, type LibraryItem } from '@/api'
 import SparkBars from '@/charts/SparkBars.vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import { formatAgo, formatDate, formatSize } from '@/format'
 import { usePreference } from '@/state'
 import { useWidth } from '@/width'
@@ -18,20 +19,22 @@ const sortBy = usePreference<{ key: string; order: 'asc' | 'desc' }[]>(`sort.${p
 const shown = computed(() => columnsOf(props.kind).filter((column) => props.columns.includes(column.key)))
 const textColumns = computed(() => shown.value.filter((column) => column.text))
 const width = useWidth(useTemplateRef<HTMLElement>('root'))
-const TITLE_WIDTH = 188
+const TITLE_WIDTH = 180
 const SELECT_WIDTH = 44
-const SCROLLBAR = 18
 /** The width that all columns together need. */
 const needed = computed(() => shown.value.reduce((sum, column) => sum + column.width!, TITLE_WIDTH + SELECT_WIDTH))
 /** Which part of its extra width each column gets. The title gets at least as much as the others together. */
-const room = computed(() => Math.min(1, Math.max(0, width.value - SCROLLBAR - needed.value) / 2 / Math.max(1, shown.value.reduce((sum, column) => sum + (column.grow ?? 0), 0))))
+const room = computed(() => Math.min(1, Math.max(0, width.value - needed.value) / 2 / Math.max(1, shown.value.reduce((sum, column) => sum + (column.grow ?? 0), 0))))
+/** With more columns than fit, the title stays in sight while you scroll sideways. On a phone that would leave nothing to look at. */
+const isTitleFixed = computed(() => width.value >= 600 && needed.value > width.value)
 const headers = computed(() => [
-  { key: 'data-table-select', title: '', width: SELECT_WIDTH, sortable: false },
+  { key: 'data-table-select', title: '', width: SELECT_WIDTH, sortable: false, fixed: isTitleFixed.value },
   ...[titleColumn, ...shown.value].map((column) => ({
+    fixed: column === titleColumn && isTitleFixed.value,
     key: column.key,
     title: column.title,
     align: column.align ?? ('start' as const),
-    width: column.width && Math.round(column.width + (column.grow ?? 0) * room.value),
+    width: column.width ? Math.round(column.width + (column.grow ?? 0) * room.value) : isTitleFixed.value ? TITLE_WIDTH : undefined,
     value: column.sortValue,
     sort: (a: number | string, b: number | string) => (typeof a === 'number' ? a - (b as number) : a.localeCompare(b as string)),
   })),
@@ -45,7 +48,7 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
 </script>
 
 <template>
-  <div ref="root">
+  <div ref="root" class="root">
     <v-data-table-virtual
       v-model="selected"
       v-model:sort-by="sortBy"
@@ -78,7 +81,7 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
           <button type="button" class="title-button" @click.stop="$emit('open', item)">
             <span class="name">{{ item.title }}</span>
             <span v-if="going.has(item.id)" class="small going-text d-block">{{ going.get(item.id) }}</span>
-            <span v-else-if="isKept(item) || !item.title.endsWith(`(${item.year})`)" class="small soft d-block">{{ item.title.endsWith(`(${item.year})`) ? '' : item.year }} <span v-if="isKept(item)" class="kept" title="No rule finds it, and it can't be removed by hand"><v-icon :icon="mdiShieldCheckOutline" size="15" />Excluded</span></span>
+            <span v-else-if="isKept(item) || !item.title.endsWith(`(${item.year})`)" class="small soft d-block">{{ item.title.endsWith(`(${item.year})`) ? '' : item.year }} <span v-if="isKept(item)" class="kept" title="Rules skip it, and it can't be removed manually"><v-icon :icon="mdiShieldCheckOutline" size="15" />Excluded</span></span>
           </button>
         </div>
       </template>
@@ -88,7 +91,7 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
           <div>{{ formatAgo(item.lastWatchedAt) }}</div>
           <div class="small soft">{{ formatDate(item.lastWatchedAt) }}</div>
         </template>
-        <span v-else class="soft" :title="history ? `Not as far as is known. ${history}` : undefined">Never</span>
+        <span v-else class="soft" :title="history ?? undefined">Never</span>
       </template>
       <template #[`item.watchers`]="{ item }">
         <span v-if="item.watchers.length === 0" class="soft">Nobody</span>
@@ -135,10 +138,15 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
         <div class="py-12 soft">No titles match these filters.</div>
       </template>
     </v-data-table-virtual>
+    <ScrollBars />
   </div>
 </template>
 
 <style scoped>
+.root {
+  position: relative;
+}
+
 .library-table {
   background: transparent;
   height: 100%;
@@ -165,6 +173,11 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
 .library-table :deep(td:first-child),
 .library-table :deep(th:first-child) {
   padding: 0 0 0 8px !important;
+}
+
+/* What scrolls below the title may not shine through. */
+.library-table :deep(td.v-data-table-column--fixed) {
+  background: var(--panel);
 }
 
 /* Room for the bar with what you can do, so the last rows don't stay below it. */

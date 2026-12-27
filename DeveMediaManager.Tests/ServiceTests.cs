@@ -81,15 +81,15 @@ public class ServiceTests
     }
 
     [TestMethod]
-    [DataRow("sonarr", "/sonarr", "wrong", "did not accept the key")]
+    [DataRow("sonarr", "/sonarr", "wrong", "rejected the API key")]
     [DataRow("sonarr", "/radarr", "demo", "This is the address of Radarr")]
-    [DataRow("sonarr", "", "demo", "it isn't")]
-    [DataRow("plex", "/plex", "wrong", "did not accept the key")]
-    [DataRow("plex", "/sonarr", "demo", "it isn't")]
-    [DataRow("tautulli", "/tautulli", "wrong", "did not accept the key")]
-    [DataRow("seerr", "/seerr", "wrong", "did not accept the key")]
-    [DataRow("qbittorrent", "/qbittorrent", "wrong", "did not accept the username")]
-    [DataRow("nzbget", "/nzbget", "wrong", "did not accept the username")]
+    [DataRow("sonarr", "", "demo", "This is not the address of")]
+    [DataRow("plex", "/plex", "wrong", "rejected the API key")]
+    [DataRow("plex", "/sonarr", "demo", "This is not the address of")]
+    [DataRow("tautulli", "/tautulli", "wrong", "rejected the API key")]
+    [DataRow("seerr", "/seerr", "wrong", "rejected the API key")]
+    [DataRow("qbittorrent", "/qbittorrent", "wrong", "rejected the username or password")]
+    [DataRow("nzbget", "/nzbget", "wrong", "rejected the username or password")]
     [DataRow("sonarr", "/sonarr", "", "Enter the API key")]
     [DataRow("plex", "/plex", "", "Sign in with Plex")]
     public async Task A_failed_test_says_what_is_wrong(string type, string path, string secret, string expected)
@@ -103,10 +103,10 @@ public class ServiceTests
     }
 
     [TestMethod]
-    [DataRow(429, "gets too many requests")]
-    [DataRow(503, "isn't available right now (503). It may still be starting.")]
-    [DataRow(500, "answered with an error (500). Check its own logs.")]
-    [DataRow(418, "answered with an unexpected status (418)")]
+    [DataRow(429, "is receiving too many requests")]
+    [DataRow(503, "is unavailable (503). It may still be starting up.")]
+    [DataRow(500, "returned an error (500). Check the logs of")]
+    [DataRow(418, "returned an unexpected response (418)")]
     public async Task An_error_of_a_service_is_explained(int status, string expected)
     {
         await using var app = await TestApp.StartAsync();
@@ -125,7 +125,7 @@ public class ServiceTests
         await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == "radarr").ExecuteUpdateAsync(set => set.SetProperty(c => c.EncryptedApiKey, "bm90IGEga2V5")));
         var sync = await app.SyncAsync();
         Assert.AreEqual(ActivityStatus.Warning, sync.Status);
-        Assert.IsTrue(sync.Steps.Any(s => s.Message.Contains("The stored key of radarr can't be read anymore")), string.Join("\n", sync.Steps.Select(s => s.Message)));
+        Assert.IsTrue(sync.Steps.Any(s => s.Message.Contains("Unable to decrypt the API key of radarr")), string.Join("\n", sync.Steps.Select(s => s.Message)));
         Assert.AreEqual(titles, await app.QueryAsync(db => db.MediaItems.CountAsync()));
 
         var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == "radarr").Select(c => c.Id).SingleAsync());
@@ -135,11 +135,11 @@ public class ServiceTests
 
     [TestMethod]
     [DataRow("", "Enter the address")]
-    [DataRow("ftp://somewhere", "not an address")]
-    [DataRow("http://user:secret@127.0.0.1:1", "without a username")]
-    [DataRow("http://127.0.0.1:1/?key=5", "without anything after")]
-    [DataRow("127.0.0.1:1", "nothing is listening")]
-    [DataRow("http://this-does-not-exist.invalid", "can't be reached")]
+    [DataRow("ftp://somewhere", "Enter a valid address")]
+    [DataRow("http://user:secret@127.0.0.1:1", "can't contain a username or password")]
+    [DataRow("http://127.0.0.1:1/?key=5", "can't contain a ? or #")]
+    [DataRow("127.0.0.1:1", "connection refused")]
+    [DataRow("http://this-does-not-exist.invalid", "unknown host name")]
     public async Task Odd_addresses_are_explained(string url, string expected)
     {
         await using var app = await TestApp.StartAsync();
@@ -197,15 +197,15 @@ public class ServiceTests
         app.Fakes.Faults["radarr"] = FakeFault.Down;
 
         await CheckAsync(app);
-        CollectionAssert.DoesNotContain(await app.ActivityTitlesAsync(), "radarr stopped working", "a restart is not worth a line in the log");
+        CollectionAssert.DoesNotContain(await app.ActivityTitlesAsync(), "radarr is unavailable", "a restart is not worth a line in the log");
         await CheckAsync(app);
         await CheckAsync(app);
-        Assert.AreEqual(1, (await app.ActivityTitlesAsync()).Count(t => t == "radarr stopped working"));
+        Assert.AreEqual(1, (await app.ActivityTitlesAsync()).Count(t => t == "radarr is unavailable"));
         Assert.IsNotNull(await app.QueryAsync(db => db.ServiceConnections.Select(c => c.DownSince).SingleAsync()));
 
         app.Fakes.Faults.Clear();
         await CheckAsync(app);
-        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "radarr works again");
+        CollectionAssert.Contains(await app.ActivityTitlesAsync(), "radarr is available again");
         await TestApp.WaitUntilAsync(() => app.QueryAsync(db => db.MediaItems.AnyAsync()), "a sync when a service is back");
     }
 
@@ -224,11 +224,11 @@ public class ServiceTests
         // Would the app try the login, it would hear something else now.
         app.Fakes.Faults["qbittorrent"] = FakeFault.Down;
         await CheckAsync(app);
-        StringAssert.Contains(await app.QueryAsync(db => db.ServiceConnections.Select(c => c.CheckMessage).SingleAsync()), "did not accept the username");
-        StringAssert.Contains((await client.GetFromJsonAsync<DownloadEndpoints.DownloadsDto>("/api/downloads", TestApp.Json))!.Clients.Single().Problem, "did not accept the username");
+        StringAssert.Contains(await app.QueryAsync(db => db.ServiceConnections.Select(c => c.CheckMessage).SingleAsync()), "rejected the username or password");
+        StringAssert.Contains((await client.GetFromJsonAsync<DownloadEndpoints.DownloadsDto>("/api/downloads", TestApp.Json))!.Clients.Single().Problem, "rejected the username or password");
 
         // The user may try again.
-        StringAssert.Contains((await TestAsync(client, new { type = "qbittorrent", url = saved.Url, username = "demo", password = "wrong" })).Message, "isn't available right now");
+        StringAssert.Contains((await TestAsync(client, new { type = "qbittorrent", url = saved.Url, username = "demo", password = "wrong" })).Message, "is unavailable (503)");
         app.Fakes.Faults.Clear();
         Assert.IsTrue((await ReadAsync(await client.PutAsJsonAsync($"/api/services/{saved.Id}", new { type = "qbittorrent", url = saved.Url, username = "demo", password = "demo" }))).CheckSucceeded);
     }
@@ -315,7 +315,7 @@ public class ServiceTests
         await plex.PostAsync($"{app.FakeUrl}/plextv/expire", null);
         var late = await client.GetAsync($"/api/plex/sign-in/{signIn.Id}");
         Assert.AreEqual(HttpStatusCode.Gone, late.StatusCode);
-        StringAssert.Contains(await late.Content.ReadAsStringAsync(), "This sign-in took too long. Start it again.");
+        StringAssert.Contains(await late.Content.ReadAsStringAsync(), "The Plex sign-in has expired. Sign in again.");
 
         // Someone who only watches at the server of a friend.
         signIn = await StartAsync();
@@ -357,7 +357,7 @@ public class ServiceTests
         await using var app = await TestApp.StartAsync();
         var client = await app.LoginAsync();
         var database = await File.ReadAllBytesAsync(typeof(ServiceTests).Assembly.Location);
-        StringAssert.Contains(await SendAsync(database), "isn't a database");
+        StringAssert.Contains(await SendAsync(database), "is not a database");
         "SQLite format 3\0"u8.CopyTo(database);
         StringAssert.Contains(await SendAsync(database), "database");
 

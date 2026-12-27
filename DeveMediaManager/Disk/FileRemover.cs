@@ -19,21 +19,21 @@ public sealed class FileRemover(MediaDisk disk)
     /// <param name="path">The file or folder that everything has to be in.</param>
     /// <returns>How much space came back.</returns>
     /// <exception cref="DiskException">With a message for the user, when it removed nothing.</exception>
-    public async Task<long> RemoveAsync(string path, IReadOnlyList<FoundFile> files, string reason, IActivityLog log)
+    public async Task<long> RemoveAsync(string path, IReadOnlyList<FoundFile> files, IActivityLog log)
     {
         CheckPlace(path);
         var facts = new List<(FoundFile File, FileFacts Facts)>();
         foreach (var file in files)
         {
-            if (!DiskScan.IsIn(file.Path, path)) throw new DiskException($"{file.Path} is not in {path}, so nothing was removed.");
+            if (!DiskScan.IsIn(file.Path, path)) throw new DiskException($"Nothing was removed: {file.Path} is not in {path}.");
             CheckPlace(file.Path);
             if (FileFacts.Read(file.Path) is not { } now) continue; // It is gone already.
-            if (!IsSame(file, now)) throw new DiskException($"{Path.GetFileName(file.Path)} changed since it was found, so nothing was removed. Check again first.");
+            if (!IsSame(file, now)) throw new DiskException($"Nothing was removed: {Path.GetFileName(file.Path)} has changed since the last check. Check again and retry.");
             facts.Add((file, now));
         }
 
         var known = files.Select(file => file.Path).ToHashSet();
-        if (Directory.Exists(path) && FindUnknown(path, known) is { } unknown) throw new DiskException($"{Path.GetFileName(unknown)} came in after the last check, so nothing was removed. Check again first.");
+        if (Directory.Exists(path) && FindUnknown(path, known) is { } unknown) throw new DiskException($"Nothing was removed: {Path.GetFileName(unknown)} was added after the last check. Check again and retry.");
 
         long freed = 0;
         try
@@ -44,20 +44,20 @@ public sealed class FileRemover(MediaDisk disk)
                 {
                     // The others took a moment to remove, and by now the folder can be a link to somewhere else.
                     CheckPlace(name.Path);
-                    if (FileFacts.Read(name.Path) is not { } now || !IsSame(name, now)) throw new DiskException($"{name.Path} changed while the others were removed, so it stays, with what comes after it.");
+                    if (FileFacts.Read(name.Path) is not { } now || !IsSame(name, now)) throw new DiskException($"Stopped: {name.Path} changed while the files were being removed. This file and the remaining ones were not removed.");
                     Delete(name.Path);
                 }
 
                 var left = file.First().Facts.Links - file.Count();
                 if (left <= 0) freed += file.First().Facts.SizeBytes;
-                await log.InfoAsync(left <= 0 ? $"Removed: {reason}" : $"Removed: {reason}. The same file is still used in {Text.Count(left, "other place")}, so this gives no space back", file.First().File.Path, file.First().Facts.SizeBytes);
+                await log.InfoAsync(left <= 0 ? "Deleted" : $"Deleted, but no space was freed because the file has {Text.Count(left, "other hardlink")}", file.First().File.Path, file.First().Facts.SizeBytes);
             }
 
             if (Directory.Exists(path)) DeleteEmptyFolders(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new DiskException(ex is UnauthorizedAccessException ? $"This app may not remove files in {Path.GetDirectoryName(path)}. Check that the user of the container may write there." : ex.Message, ex);
+            throw new DiskException(ex is UnauthorizedAccessException ? $"Unable to delete files in {Path.GetDirectoryName(path)}: permission denied. Make sure the folder is writable by the user running DeveMediaManager." : ex.Message, ex);
         }
         finally
         {
@@ -88,7 +88,7 @@ public sealed class FileRemover(MediaDisk disk)
             if (FileFacts.Read(temporary) is not { } link || !IsSame(original, link) || FileFacts.Read(file.Path) is not { } now || !IsSame(file, now))
             {
                 File.Delete(temporary);
-                throw new DiskException($"{Path.GetFileName(file.Path)} or the file that it is a copy of changed since they were compared, so it stays as it is. Look for duplicates again first.");
+                throw new DiskException($"Not linked: {Path.GetFileName(file.Path)} or its duplicate has changed since they were compared. Look for duplicates again.");
             }
 
             File.Move(temporary, file.Path, overwrite: true);
@@ -96,7 +96,7 @@ public sealed class FileRemover(MediaDisk disk)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             if (File.Exists(temporary)) File.Delete(temporary);
-            throw new DiskException(ex is UnauthorizedAccessException ? $"This app may not change files in {Path.GetDirectoryName(file.Path)}. Check that the user of the container may write there." : $"The disk doesn't allow this link: {ex.Message}", ex);
+            throw new DiskException(ex is UnauthorizedAccessException ? $"Unable to change files in {Path.GetDirectoryName(file.Path)}: permission denied. Make sure the folder is writable by the user running DeveMediaManager." : $"Unable to create a hardlink: {ex.Message}", ex);
         }
 #pragma warning restore RS0030
         disk.Forget();
@@ -135,6 +135,6 @@ public sealed class FileRemover(MediaDisk disk)
     {
         if (Path.GetFullPath(path) != path || !DiskScan.IsIn(path, disk.Root) || path == disk.Root) throw new DiskException($"{path} is not in the media folder.");
         for (var folder = path; folder.Length > disk.Root.Length; folder = Path.GetDirectoryName(folder)!)
-            if (new FileInfo(folder).LinkTarget is not null) throw new DiskException($"{folder} is a link to another place, so this app stays away from it.");
+            if (new FileInfo(folder).LinkTarget is not null) throw new DiskException($"{folder} is a symbolic link to another folder, so DeveMediaManager won't change anything in it.");
     }
 }

@@ -3,6 +3,7 @@ import { mdiCogOutline } from '@mdi/js'
 import { computed } from 'vue'
 import type { LibraryItem } from '@/api'
 import { formatNumber } from '@/format'
+import { vMore } from '@/more'
 import { services } from '@/state'
 import { distinct, libraryOf, libraryText } from './filters'
 
@@ -25,10 +26,10 @@ const isChosen = (name: string) => model.value?.includes(name) ?? false
 </script>
 
 <template>
-  <div v-if="names.length > 1" class="libraries" role="group" aria-label="Plex library">
+  <div v-if="names.length > 1" v-more class="libraries" role="group" aria-label="Plex library">
     <button type="button" :aria-pressed="!model?.length" @click="model = undefined">All libraries</button>
     <button v-for="name in names" :key="name" type="button" :aria-pressed="isChosen(name)" @click="model = model?.length === 1 && isChosen(name) ? undefined : [name]">{{ libraryText(name) }} <span class="num">{{ formatNumber(counts.get(name) ?? 0) }}</span></button>
-    <router-link v-if="page" :to="page" aria-label="Choose which libraries this app looks at" title="Choose which libraries this app looks at"><v-icon :icon="mdiCogOutline" size="18" /></router-link>
+    <router-link v-if="page" :to="page" aria-label="Choose Plex libraries" title="Choose Plex libraries"><v-icon :icon="mdiCogOutline" size="18" /></router-link>
   </div>
 </template>
 

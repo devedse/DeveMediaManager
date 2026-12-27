@@ -35,7 +35,7 @@ public sealed class PosterStore(AppDbContext db, ServiceStore services)
         }
 
         if (stored > 0) await log.InfoAsync($"{stored} {(stored == 1 ? "poster" : "posters")} saved");
-        if (failed > 0) await log.InfoAsync($"{failed} {(failed == 1 ? "poster" : "posters")} could not be fetched; the next sync tries again");
+        if (failed > 0) await log.InfoAsync($"Failed to download {failed} {(failed == 1 ? "poster" : "posters")}. The next sync will try again");
     }
 
     public async Task<MediaPoster?> GetAsync(int itemId, CancellationToken ct)

@@ -11,6 +11,12 @@ internal static class Text
 
     public static string Count(long count, string one, string? many = null) => $"{Number(count)} {(count == 1 ? one : many ?? one + "s")}";
 
+    /// <summary>Why Auto was paused: more goes at once than someone agreed to.</summary>
+    public static string TooMany(string what, int most) => $"{what} can be removed at once, which is more than usual (at most {Number(most)}). Review the list before turning Auto back on.";
+
+    /// <summary>The end of the summary of a check.</summary>
+    public static string CanBeRemoved(int count, long freesBytes) => count == 0 ? "Nothing can be removed." : $"{Number(count)} can be removed, which frees up {Size(freesBytes)}.";
+
     public static string Size(long bytes)
     {
         double value = bytes;
@@ -23,6 +29,9 @@ internal static class Text
 
         return value.ToString(unit < 3 || value >= 99.95 ? "0" : "0.0", CultureInfo.InvariantCulture) + " " + Units[unit];
     }
+
+    /// <summary>For example "Plex, Radarr and Sonarr".</summary>
+    public static string Join(IEnumerable<string> names) => names.ToList() is [.. { Count: > 0 } first, var last] ? $"{string.Join(", ", first)} and {last}" : string.Concat(names);
 
     public static string Seasons(IEnumerable<int> seasons)
     {

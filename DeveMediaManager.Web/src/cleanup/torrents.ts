@@ -12,21 +12,21 @@ export interface UseGroup {
 
 /** What torrents are used for, in the order of the bar: from needed to not needed. */
 export const useGroups: UseGroup[] = [
-  { key: 'used', title: 'In use', text: 'Your library uses all of it', color: 'var(--use-1)', uses: ['InUse'] },
-  { key: 'partly', title: 'Partly in use', text: 'Not all of it is used', color: 'var(--use-2)', uses: ['PartlyInUse'] },
-  { key: 'done', title: 'No longer needed', text: 'It was in your library once', color: 'var(--use-3)', uses: ['NoLongerNeeded'] },
-  { key: 'never', title: 'Never imported', text: 'Maybe the only copy you have', color: 'var(--use-4)', uses: ['NeverImported'] },
-  { key: 'other', title: 'Something else', text: 'Still busy, or not known', color: 'var(--mark-muted)', uses: ['Downloading', 'WaitingForImport', 'Unknown'] },
+  { key: 'used', title: 'In use', text: 'Fully used by your library', color: 'var(--use-1)', uses: ['InUse'] },
+  { key: 'partly', title: 'Partly in use', text: 'Some files are not used', color: 'var(--use-2)', uses: ['PartlyInUse'] },
+  { key: 'done', title: 'No longer needed', text: 'Imported, no longer used', color: 'var(--use-3)', uses: ['NoLongerNeeded'] },
+  { key: 'never', title: 'Never imported', text: 'May be your only copy', color: 'var(--use-4)', uses: ['NeverImported'] },
+  { key: 'other', title: 'Other', text: 'Downloading or unknown', color: 'var(--mark-muted)', uses: ['Downloading', 'WaitingForImport', 'Unknown'] },
 ]
 
 export const useText: Record<TorrentUse, string> = {
-  InUse: 'In use', PartlyInUse: 'Partly in use', NoLongerNeeded: 'No longer needed', NeverImported: 'Never imported', Downloading: 'Downloading', WaitingForImport: 'Waiting for import', Unknown: 'Not known',
+  InUse: 'In use', PartlyInUse: 'Partly in use', NoLongerNeeded: 'No longer needed', NeverImported: 'Never imported', Downloading: 'Downloading', WaitingForImport: 'Waiting for import', Unknown: 'Unknown',
 }
 
 export const groupOf = (use: TorrentUse) => useGroups.find((group) => group.uses.includes(use))!
 
 export const describeRule = (rule: Pick<TrackerRule, 'minimumDays' | 'minimumRatio'>) =>
-  rule.minimumDays <= 0 ? 'Can go right away' : `Can go after ${plural(rule.minimumDays, 'day')}${rule.minimumRatio ? ` or a ratio of ${rule.minimumRatio}` : ''}`
+  rule.minimumDays <= 0 ? 'Remove immediately' : `Remove after ${plural(rule.minimumDays, 'day')} of seeding${rule.minimumRatio ? ` or a ratio of ${rule.minimumRatio}` : ''}`
 
 export interface TrackerRow {
   /** Null for torrents without a tracker. No rule is ever about those. */

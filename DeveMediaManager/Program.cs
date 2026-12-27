@@ -41,8 +41,8 @@ try
 }
 catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
 {
-    Console.Error.WriteLine($"Can't write to the configuration folder {configDirectory}: {ex.Message}");
-    Console.Error.WriteLine("Create the folder you mounted there yourself, and make sure the user in your compose file owns it.");
+    Console.Error.WriteLine($"Unable to write to the configuration folder {configDirectory}: {ex.Message}");
+    Console.Error.WriteLine("Make sure that the folder you mounted there exists and is writable by the user in your compose file.");
     return 1;
 }
 
@@ -116,7 +116,7 @@ await using (var db = await app.Services.GetRequiredService<IDbContextFactory<Ap
     if (args.FirstOrDefault() == PasswordReset.Command) return await PasswordReset.RunAsync(app.Services, args.ElementAtOrDefault(1), Console.Out);
     await db.Activities.Where(a => a.Status == ActivityStatus.Running).ExecuteUpdateAsync(set => set
         .SetProperty(a => a.Status, ActivityStatus.Interrupted)
-        .SetProperty(a => a.Summary, "The app stopped before this was finished."));
+        .SetProperty(a => a.Summary, "DeveMediaManager was stopped before this was finished."));
 }
 
 app.UseExceptionHandler();

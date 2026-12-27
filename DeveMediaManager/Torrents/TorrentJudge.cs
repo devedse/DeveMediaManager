@@ -52,9 +52,9 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
     private sealed record Verdict(TorrentUse Use, string Explanation, long UnusedBytes = 0, long FreesBytes = 0, int? ItemId = null, bool IsRemovable = false, bool MayBeOnlyCopy = false);
 
     /// <summary>For a file with more names than this app can find.</summary>
-    public const string Elsewhere = "a place that this app can't see";
+    public const string Elsewhere = "a hardlink outside the media folder";
 
-    private const string SharedNote = " Another torrent has the same files, so they stay as long as that one is there.";
+    private const string SharedNote = " Another torrent uses the same files, so removing this one doesn't delete them.";
 
     public static bool IsVideo(string path) => Videos.Contains(Path.GetExtension(path));
 
@@ -75,7 +75,7 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
         {
             TorrentUse.NoLongerNeeded => Apply(rule, entry),
             TorrentUse.PartlyInUse when !verdict.IsRemovable => (false, null, ""),
-            TorrentUse.PartlyInUse when verdict.FreesBytes < partlyUsedBytes => (false, null, $" It stays, because less than {Text.Size(partlyUsedBytes)} would come back."),
+            TorrentUse.PartlyInUse when verdict.FreesBytes < partlyUsedBytes => (false, null, $" Removing it would free up less than {Text.Size(partlyUsedBytes)}, so it isn't removed automatically."),
             TorrentUse.PartlyInUse => Apply(rule, entry),
             _ => (false, (DateTime?)null, "")
         };
@@ -93,15 +93,15 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
     private Verdict Decide(SeenTorrent torrent, List<(TorrentFile File, DiskFile? Here, string? UsedAt)> files)
     {
         var entry = torrent.Entry;
-        if (!torrent.IsComplete) return new(TorrentUse.Unknown, "The download client only gave a part of its list of files, so it isn't known what else is in it.");
-        if (entry.State == DownloadState.Failed) return new(TorrentUse.Unknown, "The download client says that it has an error, or that files are missing.");
-        if (entry.Percent < 100) return new(TorrentUse.Downloading, "It isn't finished yet.");
-        if (scan is null || library is null) return new(TorrentUse.Unknown, "The media folder isn't connected to this app, so it can't see what uses the files.");
+        if (!torrent.IsComplete) return new(TorrentUse.Unknown, "The download client returned an incomplete file list, so DeveMediaManager can't tell what else is in this torrent.");
+        if (entry.State == DownloadState.Failed) return new(TorrentUse.Unknown, "The download client reports an error or missing files for this torrent.");
+        if (entry.Percent < 100) return new(TorrentUse.Downloading, "Still downloading.");
+        if (scan is null || library is null) return new(TorrentUse.Unknown, "The media folder isn't mounted, so DeveMediaManager can't check whether these files are in use.");
 
         var wanted = files.Where(file => file.File.IsWanted).ToList();
         var main = wanted.Where(file => IsVideo(file.File.Path) && !IsSample(file.File)).ToList();
         if (main.Count == 0) main = wanted;
-        if (main.Count == 0 || main.Any(file => file.Here is null)) return new(TorrentUse.Unknown, "Its files can't be found in the media folder, or in more than one place. See Settings, Folders.");
+        if (main.Count == 0 || main.Any(file => file.Here is null)) return new(TorrentUse.Unknown, "Its files were not found in the media folder, or were found in more than one place. Check Settings > Folders.");
 
         var used = main.Where(file => file.UsedAt is not null).ToList();
         var unused = wanted.Where(file => file.UsedAt is null).Sum(file => file.File.SizeBytes);
@@ -113,31 +113,32 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
             var title = place?.Title ?? used[0].UsedAt!;
             // Without a second name for the files in use, removing the torrent would take them from the library.
             var isOwnCopy = used.All(file => !IsDirect(file.Here!, file.UsedAt!));
-            if (used.Count == main.Count) return new(TorrentUse.InUse, isOwnCopy ? $"{title} uses it." : $"{title} uses it, straight from the folder of the torrent.", unused, 0, place?.ItemId);
+            var describeUsed = $"{Text.Number(used.Count)} of {Text.Count(main.Count, "file")} {(used.Count == 1 ? "is" : "are")} still in use by {title}.";
+            if (used.Count == main.Count) return new(TorrentUse.InUse, isOwnCopy ? $"In use by {title}." : $"In use by {title}, directly from the torrent's folder (not hardlinked).", unused, 0, place?.ItemId);
             if (library.Problem is not null) return new(TorrentUse.Unknown, library.Problem, unused);
-            if (imports.Problem is not null) return new(TorrentUse.Unknown, $"{title} uses a part of it, but it isn't known whether the rest still has to be imported. {imports.Problem}", unused, 0, place?.ItemId);
-            if (imports.Queue[entry.DownloadId ?? ""].Any()) return new(TorrentUse.WaitingForImport, $"{title} uses a part of it, and the rest still has to be imported.", unused, 0, place?.ItemId);
-            if (never.Count > 0) return new(TorrentUse.PartlyInUse, $"{title} still uses {Text.Number(used.Count)} of the {Text.Count(main.Count, "file")}. As far as is known {Name(never)} never in your library, so this may be the only copy, and it stays.", unused, Freed(torrent), place?.ItemId, MayBeOnlyCopy: true);
-            return new(TorrentUse.PartlyInUse, $"{title} still uses {Text.Number(used.Count)} of the {Text.Count(main.Count, "file")}.{(isOwnCopy ? "" : " It stays, because the library uses the files straight from the folder of the torrent.")}", unused, Freed(torrent), place?.ItemId, isOwnCopy);
+            if (imports.Problem is not null) return new(TorrentUse.Unknown, $"Partly in use by {title}. Unable to check whether the rest still has to be imported. {imports.Problem}", unused, 0, place?.ItemId);
+            if (imports.Queue[entry.DownloadId ?? ""].Any()) return new(TorrentUse.WaitingForImport, $"Partly in use by {title}. The rest is waiting to be imported.", unused, 0, place?.ItemId);
+            if (never.Count > 0) return new(TorrentUse.PartlyInUse, $"{describeUsed} {Name(never)} never imported, so this may be your only copy.", unused, Freed(torrent), place?.ItemId, MayBeOnlyCopy: true);
+            return new(TorrentUse.PartlyInUse, $"{describeUsed}{(isOwnCopy ? "" : " Your library uses them directly from the torrent's folder (not hardlinked), so the torrent can't be removed.")}", unused, Freed(torrent), place?.ItemId, isOwnCopy);
         }
 
         if (library.Problem is not null) return new(TorrentUse.Unknown, library.Problem, unused);
-        if (imports.Problem is not null) return new(TorrentUse.Unknown, $"Nothing in the library uses it, but it isn't known whether it still has to be imported. {imports.Problem}", unused, Freed(torrent));
+        if (imports.Problem is not null) return new(TorrentUse.Unknown, $"Not in use by your library. Unable to check whether it still has to be imported. {imports.Problem}", unused, Freed(torrent));
         var waiting = imports.Queue[entry.DownloadId ?? ""].Select(queued => queued.Entry).ToList();
-        if (waiting.Count > 0) return new(TorrentUse.WaitingForImport, waiting.Select(queued => queued.Problem).FirstOrDefault(problem => problem is not null) is { } problem ? $"It can't be imported: {problem}" : "It is waiting to be imported.", unused, Freed(torrent));
+        if (waiting.Count > 0) return new(TorrentUse.WaitingForImport, waiting.Select(queued => queued.Problem).FirstOrDefault(problem => problem is not null) is { } problem ? $"Unable to import automatically: {problem}" : "Waiting to be imported.", unused, Freed(torrent));
         if (imports.Imports[entry.DownloadId ?? ""].Any())
         {
-            if (never.Count > 0) return new(TorrentUse.NeverImported, $"Only a part of it was in your library. As far as is known {Name(never)} not, so this may be the only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
+            if (never.Count > 0) return new(TorrentUse.NeverImported, $"Only partly imported. {Name(never)} never imported, so this may be your only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
             var copies = main.Select(file => FindCopy(file.Here!)).ToList();
-            return new(TorrentUse.NoLongerNeeded, copies.All(copy => copy is not null) ? $"{library.TitleAt(copies[0]!.Path)?.Title ?? "Your library"} has a copy of its own, so nothing uses these files."
-                : DescribeReplacement(entry) ?? "It was in your library once, and nothing there uses it anymore.", unused, Freed(torrent));
+            return new(TorrentUse.NoLongerNeeded, copies.All(copy => copy is not null) ? $"{library.TitleAt(copies[0]!.Path)?.Title ?? "Your library"} has its own copy of these files, so this torrent is no longer needed."
+                : DescribeReplacement(entry) ?? "It was imported, but your library no longer uses these files.", unused, Freed(torrent));
         }
 
         return entry.FinishedAt is { } finished && now - finished < TimeToImport
-            ? new(TorrentUse.WaitingForImport, "It just finished, so it may still be imported.", unused, Freed(torrent))
-            : new(TorrentUse.NeverImported, "As far as is known it was never in your library, so this may be the only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
+            ? new(TorrentUse.WaitingForImport, "Finished less than a day ago, so it may still be imported.", unused, Freed(torrent))
+            : new(TorrentUse.NeverImported, "No import found in the history of Radarr or Sonarr, so this may be your only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
 
-        static string Name(List<string> files) => files.Count == 1 ? $"{files[0]} was" : $"{Text.Number(files.Count)} of them, like {files[0]}, were";
+        static string Name(List<string> files) => files.Count == 1 ? $"{files[0]} was" : $"{Text.Number(files.Count)} files (such as {files[0]}) were";
     }
 
     /// <summary>A file in the library with the same contents. Null as well when that can't be seen.</summary>
@@ -167,8 +168,8 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
         var last = newest.MaxBy(record => record!.ImportedAt)!;
         var on = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(last.ImportedAt, DateTimeKind.Utc), zone).ToString("d MMM yyyy", CultureInfo.InvariantCulture);
         return newest.All(record => record!.SourceTitle == last.SourceTitle)
-            ? $"It was replaced on {on} by {last.SourceTitle}, and nothing in your library uses it anymore."
-            : $"All of it was replaced by other downloads, the last time on {on} by {last.SourceTitle}, and nothing in your library uses it anymore.";
+            ? $"Replaced by {last.SourceTitle} on {on}. Your library no longer uses these files."
+            : $"Replaced by other downloads, most recently by {last.SourceTitle} on {on}. Your library no longer uses these files.";
     }
 
     /// <summary>Whether something uses the very file of the torrent, and has no name of its own for it.</summary>
@@ -223,16 +224,16 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
 
     private (bool CanGo, DateTime? At, string About) Apply(TrackerRule? rule, DownloadEntry entry)
     {
-        if (entry.Source is null) return (false, null, " It has no tracker, so no rule is about it.");
-        if (rule is null) return (false, null, $" It stays, because {entry.Source} has no rule.");
+        if (entry.Source is null) return (false, null, " It has no tracker, so no rule applies to it.");
+        if (rule is null) return (false, null, $" There is no rule for {entry.Source}, so it isn't removed automatically.");
         var seeded = (entry.SeedingSeconds ?? 0) / 86_400.0;
         // Rounded down, so it never looks as if it got to what the tracker asks for while it didn't.
-        var past = $"it was uploaded for {Text.Days(Math.Floor(seeded * 10) / 10)}{(entry.Ratio is { } done ? $" with a ratio of {Math.Floor(done * 100 + 1e-6) / 100:0.##}" : "")}";
-        if (seeded >= rule.MinimumDays || (rule.MinimumRatio is { } ratio && entry.Ratio >= ratio)) return (true, null, $" It can go: {past}, and {Describe(rule)}.");
+        var past = $"Seeded for {Text.Days(Math.Floor(seeded * 10) / 10)}{(entry.Ratio is { } done ? $" with a ratio of {Math.Floor(done * 100 + 1e-6) / 100:0.##}" : "")}";
+        if (seeded >= rule.MinimumDays || (rule.MinimumRatio is { } ratio && entry.Ratio >= ratio)) return (true, null, $" {past}. {Describe(rule)}, so it can be removed.");
         var isSeeding = entry.State == DownloadState.Seeding;
-        return (false, isSeeding ? now.AddDays(rule.MinimumDays - seeded) : null, $" It has to stay for now: {past}, and {Describe(rule)}.{(isSeeding ? "" : " It is stopped, so this doesn't change.")}");
+        return (false, isSeeding ? now.AddDays(rule.MinimumDays - seeded) : null, $" {past}. {Describe(rule)}, so it can't be removed yet.{(isSeeding ? "" : " The torrent is stopped, so its seeding time doesn't go up.")}");
     }
 
     public static string Describe(TrackerRule rule) =>
-        rule.MinimumDays <= 0 ? $"{rule.Tracker} asks for nothing" : $"{rule.Tracker} asks for {Text.Days(rule.MinimumDays)}{(rule.MinimumRatio is { } ratio ? $" or a ratio of {ratio:0.##}" : "")}";
+        rule.MinimumDays <= 0 ? $"Your rule for {rule.Tracker} has no minimum seeding time" : $"Your rule for {rule.Tracker} requires {Text.Days(rule.MinimumDays)} of seeding{(rule.MinimumRatio is { } ratio ? $" or a ratio of {ratio:0.##}" : "")}";
 }

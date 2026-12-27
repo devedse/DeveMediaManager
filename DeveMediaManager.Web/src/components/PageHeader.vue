@@ -55,6 +55,10 @@ p {
     display: contents;
   }
 
+  .actions:not(.corner) {
+    width: 100%;
+  }
+
   .corner {
     gap: 8px;
     position: absolute;

@@ -28,14 +28,14 @@ public static class ImportEndpoints
         {
             var url = input.Url?.Trim().TrimEnd('/') ?? "";
             if (url.Length > 0 && !url.Contains("://")) url = "http://" + url;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https")) return Problem("That is not an address. It looks like http://192.168.1.10:6246.");
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https")) return Problem("Enter a valid address, such as http://192.168.1.10:6246.");
 
             var maintainerr = new ServiceEndpoint(0, "maintainerr", "Maintainerr", url, null, null, null);
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, ServiceHttp.BuildUri(maintainerr, "/api/settings/database/download"));
                 using var response = await http.SendAsync(maintainerr, request, ct);
-                if (response.Content.Headers.ContentType?.MediaType == "text/html") return Problem("Maintainerr answered, but without a backup. It may be too old for this. Upload the backup file instead.");
+                if (response.Content.Headers.ContentType?.MediaType == "text/html") return Problem("Maintainerr didn't return a backup. Your version may not support this. Upload the backup file instead.");
                 return await FindAsync(await response.Content.ReadAsStreamAsync(ct), pending, services, db, ct);
             }
             catch (ServiceException ex)
@@ -49,7 +49,7 @@ public static class ImportEndpoints
 
         group.MapPost("/{id:guid}", async (Guid id, ImportInput input, PendingImports pending, ServiceManager manager, SyncWorker sync, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            if (pending.Find(id) is not { } found) return Problem("This took too long. Start the import again.");
+            if (pending.Find(id) is not { } found) return Problem("The import has expired. Start again.");
             var results = new List<ImportedDto>();
             foreach (var index in input.Services.Distinct().Where(index => index >= 0 && index < found.Count))
             {
@@ -71,7 +71,7 @@ public static class ImportEndpoints
             var buffer = new byte[81920];
             for (int read; (read = await source.ReadAsync(buffer, ct)) > 0;)
             {
-                if (memory.Length + read > MaximumSize) return Problem("This file is too big to be a backup of Maintainerr.");
+                if (memory.Length + read > MaximumSize) return Problem("This file is too large to be a Maintainerr backup.");
                 memory.Write(buffer, 0, read);
             }
 

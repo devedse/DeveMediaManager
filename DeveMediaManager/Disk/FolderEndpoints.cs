@@ -41,9 +41,9 @@ public static class FolderEndpoints
 
         api.MapDelete("/folders", async (FolderSettings folders, MediaDisk disk, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            if (disk.IsThere) return Results.Problem("The media folder is there, so the app uses it.", statusCode: StatusCodes.Status400BadRequest);
+            if (disk.IsThere) return Results.Problem("The media folder is available, so it can't be skipped.", statusCode: StatusCodes.Status400BadRequest);
             await folders.ForgetFoundAsync(ct);
-            await activities.RecordAsync(new(ActivityKind.Settings, "Go on without the media folder", "Changed on the Settings page", user.UserName()), "Rules for movies and series no longer wait for it. This app can't see what else is in the folder of a title, or whether a download still uses it.");
+            await activities.RecordAsync(new(ActivityKind.Settings, "Continue without the media folder", "Changed on the Settings page", user.UserName()), "Rules for movies and series no longer wait for the media folder. DeveMediaManager can't check what else is in the folder of a title, or whether a download is still using it.");
             return Results.NoContent();
         });
 
@@ -54,17 +54,17 @@ public static class FolderEndpoints
             var checkedFolders = new List<PathMap.Folder>();
             foreach (var (service, here) in chosen)
             {
-                if (string.IsNullOrWhiteSpace(service) || string.IsNullOrWhiteSpace(here)) return Problem("Fill in both folders.");
+                if (string.IsNullOrWhiteSpace(service) || string.IsNullOrWhiteSpace(here)) return Problem("Enter both folders.");
                 var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(here.Trim()));
-                if (!DiskScan.IsIn(local, disk.Root)) return Problem($"{local} is not in {disk.Root}, and this app stays inside that folder.");
-                if (!Directory.Exists(local)) return Problem($"The folder {local} doesn't exist here.");
+                if (!DiskScan.IsIn(local, disk.Root)) return Problem($"{local} is not in the media folder ({disk.Root}).");
+                if (!Directory.Exists(local)) return Problem($"The folder {local} does not exist inside the container.");
                 checkedFolders.Add(new PathMap.Folder(service.Trim(), local, 0, true));
             }
 
-            if (checkedFolders.Select(folder => folder.Service).Distinct().Count() != checkedFolders.Count) return Problem("Every folder of the service can only be in one place.");
+            if (checkedFolders.Select(folder => folder.Service).Distinct().Count() != checkedFolders.Count) return Problem("Each folder of the service can only be mapped once.");
             await pauser.PauseForFoldersAsync(connection, user.UserName(), ct);
             await folders.SetChosenAsync(id, checkedFolders);
-            await activities.RecordAsync(new(ActivityKind.Settings, $"Change the folders of {connection.Name}", "Changed on the Settings page", user.UserName()), checkedFolders.Count == 0 ? "They are found by themselves again" : string.Join(", ", checkedFolders.Select(folder => $"{folder.Service} is {folder.Here}")));
+            await activities.RecordAsync(new(ActivityKind.Settings, $"Change the folder mappings of {connection.Name}", "Changed on the Settings page", user.UserName()), checkedFolders.Count == 0 ? "Folders are detected automatically again" : string.Join(", ", checkedFolders.Select(folder => $"{folder.Service} → {folder.Here}")));
             return Results.NoContent();
         });
     }

@@ -45,7 +45,7 @@ function apply() {
     <v-text-field v-for="(label, i) in labels" :key="label" v-model="text[i]" :label="label" :suffix="isTime ? undefined : slider.unit" inputmode="decimal" :autofocus="i === 0" />
     <v-select v-if="isTime" v-model="unit" :items="Object.keys(units)" aria-label="Unit" class="wide" />
     <v-btn variant="tonal" @click="((model = undefined), emit('close'))">Any</v-btn>
-    <v-btn type="submit" color="primary">Use this</v-btn>
+    <v-btn type="submit" color="primary">Apply</v-btn>
   </form>
 </template>
 

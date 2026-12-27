@@ -46,7 +46,7 @@ public class WaitingJobTests
         {
             var activity = await RunAsync(app, kind, payload);
             Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, activity.Summary);
-            StringAssert.Contains(activity.Summary, kind == JobKind.LinkDuplicates ? "It was done already, or the files changed." : "It was gone already.");
+            StringAssert.Contains(activity.Summary, kind == JobKind.LinkDuplicates ? "Nothing to link: these files were already hardlinked or have changed." : "Nothing to remove: it no longer exists.");
         }
     }
 
@@ -59,9 +59,9 @@ public class WaitingJobTests
         var leftover = await app.QueryAsync(db => db.Leftovers.AsNoTracking().FirstAsync(l => l.CanGo));
         var set = new DuplicateSet { State = DuplicateState.Found, Explanation = "Test", Files = [] };
         await app.ChangeAsync(db => Task.FromResult(db.DuplicateSets.Add(set)));
-        StringAssert.Contains((await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, torrent.Tracker, TorrentJudge.SeenOf(torrent)))).Summary, "the rule of its tracker doesn't let it go anymore");
-        StringAssert.Contains((await RunAsync(app, JobKind.RemoveLeftover, new LeftoverRemover.Payload(leftover.Path, true, LeftoverCheck.SeenOf(leftover)))).Summary, "the settings of the Leftovers page don't let it go anymore");
-        StringAssert.Contains((await RunAsync(app, JobKind.LinkDuplicates, new DuplicateLinker.Payload(set.Id, true))).Summary, "this is no longer automatic");
+        StringAssert.Contains((await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, torrent.Tracker, TorrentJudge.SeenOf(torrent)))).Summary, "it no longer matches the rule for its tracker.");
+        StringAssert.Contains((await RunAsync(app, JobKind.RemoveLeftover, new LeftoverRemover.Payload(leftover.Path, true, LeftoverCheck.SeenOf(leftover)))).Summary, "Auto is turned off or paused for leftovers.");
+        StringAssert.Contains((await RunAsync(app, JobKind.LinkDuplicates, new DuplicateLinker.Payload(set.Id, true))).Summary, "Auto has been turned off for duplicates.");
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
         Assert.IsTrue(torrent.Files.Concat(leftover.Files).All(f => File.Exists(f.Path)));
     }
@@ -87,12 +87,12 @@ public class WaitingJobTests
             return (await app.FinishJobsAsync(last)).Single(a => a.Kind == ActivityKind.Titles);
         }
 
-        Assert.AreEqual("It was gone already.", (await RemoveAsync(MediaKind.Movie, movie, null)).Summary);
+        Assert.AreEqual("Nothing to remove: it no longer exists in radarr.", (await RemoveAsync(MediaKind.Movie, movie, null)).Summary);
         Assert.IsFalse(await app.QueryAsync(db => db.MediaItems.AnyAsync(m => m.Kind == MediaKind.Movie && m.ExternalId == movie.Id && m.ServiceConnection!.Type == "radarr")));
-        Assert.AreEqual("There are no files of it anymore.", (await RemoveAsync(MediaKind.Series, series, [season])).Summary);
+        Assert.AreEqual("Nothing to remove: the files no longer exist.", (await RemoveAsync(MediaKind.Series, series, [season])).Summary);
 
         var client1 = await app.QueryAsync(db => db.Torrents.Where(t => t.Hash == torrent.Hash).Select(t => t.ServiceConnectionId).SingleAsync());
-        Assert.AreEqual("qbittorrent didn't have it anymore.", (await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(client1, torrent.Hash, torrent.Name, null, ""))).Summary);
+        Assert.AreEqual("Nothing to remove: it no longer exists in qbittorrent.", (await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(client1, torrent.Hash, torrent.Name, null, ""))).Summary);
         Assert.IsFalse(await app.QueryAsync(db => db.Torrents.AnyAsync(t => t.Hash == torrent.Hash)));
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
     }
@@ -107,8 +107,8 @@ public class WaitingJobTests
         (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Warning, activity.Status, activity.Summary);
-        Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.EndsWith("So it isn't known whether someone is watching it right now.")));
-        Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.EndsWith($"It may still show {item.Title} until its next scan.")));
+        Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.EndsWith("Unable to check whether someone is watching it right now.")));
+        Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.EndsWith($"plex may keep showing {item.Title} until its next library scan.")));
         Assert.IsFalse(app.Fakes.Titles.Any(t => t.IsMovie && t.Title == item.Title && t.IsManaged));
     }
 
@@ -148,7 +148,7 @@ public class WaitingJobTests
         await client.DeleteAsync("/api/jobs");
         Assert.AreEqual(0, (await client.GetFromJsonAsync<JobEndpoints.JobsDto>("/api/jobs", TestApp.Json))!.Jobs.Count);
         var page = (await client.GetFromJsonAsync<ActivityEndpoints.ActivityPage>("/api/activity?kind=Settings", TestApp.Json))!;
-        Assert.AreEqual("3 jobs will not be done. Nothing happened to what they were about.", page.Items.Single(a => a.Title == "Stop what was still waiting").Summary);
+        Assert.AreEqual("Cancelled 3 jobs before they started. Nothing was changed.", page.Items.Single(a => a.Title == "Cancel the queue").Summary);
         Assert.AreEqual(0, app.Fakes.Changes.Count);
     }
 

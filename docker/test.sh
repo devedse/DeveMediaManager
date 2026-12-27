@@ -67,4 +67,4 @@ docker exec "$name" reset-password | grep -q 'new password of demo' || fail "a r
 
 docker rm -f "$name" >/dev/null
 output="$(docker run --rm --name "$name" --user 1600:1600 -v "$volume:/config" "$image" 2>&1)" && fail "it started without a config folder it can write to"
-grep -q "can't be written to by 1600:1600" <<< "$output" && echo "ok: says so when the config folder can't be written to" || fail "$output"
+grep -q "is not writable by 1600:1600" <<< "$output" && echo "ok: says so when the config folder can't be written to" || fail "$output"

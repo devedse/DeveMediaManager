@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import type { Play } from '@/api'
 import PeopleHeatmap from '@/charts/PeopleHeatmap.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import { formatDate, formatDuration, plural } from '@/format'
 import { buildYear, groupByTitle } from './viewing'
 
@@ -27,42 +28,45 @@ const heading = computed(() => (selected.value ? `${selected.value.user}, ${year
 </script>
 
 <template>
-  <EmptyState v-if="year.people.length === 0" :icon="mdiEyeOffOutline" title="Nothing watched" text="Nobody watched any of these titles in the last year." />
+  <EmptyState v-if="year.people.length === 0" :icon="mdiEyeOffOutline" title="Nothing watched" text="None of these titles were watched in the last year." />
   <template v-else>
     <section class="panel">
-      <div class="panel-title">Who watched when</div>
-      <p class="small soft mb-4">Every square is a week. Choose one to see what was watched.{{ history ? ` ${history}` : '' }}</p>
+      <div class="panel-title">Watch activity</div>
+      <p class="small soft mb-4">Every square is a week. Select one to see what was watched.{{ history ? ` ${history}` : '' }}</p>
       <PeopleHeatmap v-model="selected" is-selectable :weeks="year.weeks" :people="year.people" />
     </section>
 
     <section class="panel mt-4">
       <div class="d-flex align-center ga-2 mb-2">
         <span class="panel-title">{{ heading }}</span>
-        <v-btn v-if="selected" :prepend-icon="mdiClose" size="small" variant="tonal" @click="selected = null">Show the whole year</v-btn>
+        <v-btn v-if="selected" :prepend-icon="mdiClose" size="small" variant="tonal" @click="selected = null">Show entire year</v-btn>
         <span class="small soft ml-auto">{{ plural(titles.length, 'title') }}</span>
       </div>
-      <div class="scroller">
-        <table class="table">
-          <thead>
-            <tr><th>Title</th><th class="bar-column">Watched</th><th v-if="hasEpisodes" class="text-end">Episodes</th><th>By</th><th>Last time</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="title in titles.slice(0, ROWS)" :key="title.key">
-              <td>
-                <button v-if="title.itemId !== null" type="button" class="link" @click="$emit('open', title.itemId)">{{ title.title }}</button>
-                <template v-else>{{ title.title }} <span class="small soft">not in the library</span></template>
-              </td>
-              <td class="bar-column">
-                <span class="d-flex align-center ga-2"><span class="bar" :style="{ width: `${(title.minutes / longest) * 90}px` }" /><span class="num">{{ formatDuration(title.minutes) }}</span></span>
-              </td>
-              <td v-if="hasEpisodes" class="text-end num" :title="title.episodes">{{ selected && title.episodes.length < 40 ? title.episodes : title.episodeCount || '–' }}</td>
-              <td>{{ title.users.join(', ') }}</td>
-              <td class="text-no-wrap">{{ formatDate(title.last) }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="scroller-box">
+        <div class="scroller">
+          <table class="table">
+            <thead>
+              <tr><th>Title</th><th class="bar-column">Watched</th><th v-if="hasEpisodes" class="text-end">Episodes</th><th>By</th><th>Last time</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="title in titles.slice(0, ROWS)" :key="title.key">
+                <td>
+                  <button v-if="title.itemId !== null" type="button" class="link" @click="$emit('open', title.itemId)">{{ title.title }}</button>
+                  <template v-else>{{ title.title }} <span class="small soft">not in your library</span></template>
+                </td>
+                <td class="bar-column">
+                  <span class="d-flex align-center ga-2"><span class="bar" :style="{ width: `${(title.minutes / longest) * 90}px` }" /><span class="num">{{ formatDuration(title.minutes) }}</span></span>
+                </td>
+                <td v-if="hasEpisodes" class="text-end num" :title="title.episodes">{{ selected && title.episodes.length < 40 ? title.episodes : title.episodeCount || '–' }}</td>
+                <td>{{ title.users.join(', ') }}</td>
+                <td class="text-no-wrap">{{ formatDate(title.last) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ScrollBars />
       </div>
-      <p v-if="titles.length > ROWS" class="small soft mt-3">The first {{ ROWS }} are shown. Use the filters to find another title.</p>
+      <p v-if="titles.length > ROWS" class="small soft mt-3">Only the first {{ ROWS }} titles are shown. Use the filters to find others.</p>
     </section>
   </template>
 </template>

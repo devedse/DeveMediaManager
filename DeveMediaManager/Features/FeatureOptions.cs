@@ -15,7 +15,7 @@ public abstract record FeatureOptions
 /// <param name="PartlyUsedGigabytes">A torrent that is still used for a part may go when that gives back at least this much.</param>
 public sealed record TorrentOptions(double PartlyUsedGigabytes = 5) : FeatureOptions
 {
-    public override string? FindMistake() => PartlyUsedGigabytes is < 0 or > 10_000 ? "Choose a size between 0 and 10,000 GB." : null;
+    public override string? FindMistake() => PartlyUsedGigabytes is < 0 or > 10_000 ? "The size must be between 0 and 10,000 GB." : null;
 }
 
 /// <param name="MinimumDays">Something only counts as left behind when nothing changed in it for this long.</param>
@@ -26,14 +26,14 @@ public sealed record LeftoverOptions(int MinimumDays = 7, IReadOnlyList<Leftover
 
     public IReadOnlyList<LeftoverReason> Reasons { get; init; } = Reasons ?? Safe;
 
-    public override string? FindMistake() => MinimumDays is < 1 or > 365 ? "Choose between 1 and 365 days." : Reasons.Contains(LeftoverReason.Busy) ? "What is still busy can't be removed." : null;
+    public override string? FindMistake() => MinimumDays is < 1 or > 365 ? "The number of days must be between 1 and 365." : Reasons.Contains(LeftoverReason.Busy) ? "Items that are still in use can't be removed." : null;
 }
 
 /// <param name="Hour">When it looks for duplicates, because reading that much is best done at night.</param>
 /// <param name="EveryDays">After how many days it looks again.</param>
 public sealed record DuplicateOptions(int Hour = 4, int EveryDays = 7, int MinimumMegabytes = 100) : FeatureOptions
 {
-    public override string? FindMistake() => Hour is < 0 or > 23 ? "Choose an hour of the day." : EveryDays is < 1 or > 60 ? "Choose between 1 and 60 days." : MinimumMegabytes is < 1 or > 100_000 ? "Choose a size between 1 MB and 100,000 MB." : null;
+    public override string? FindMistake() => Hour is < 0 or > 23 ? "Choose an hour between 0 and 23." : EveryDays is < 1 or > 60 ? "The number of days must be between 1 and 60." : MinimumMegabytes is < 1 or > 100_000 ? "The size must be between 1 and 100,000 MB." : null;
 }
 
 public static class FeatureOptionsReader

@@ -67,7 +67,7 @@ function show(event: Event, dot: Dot) {
       <span class="name truncate small" :title="person.user">{{ person.user }}</span>
       <div class="track">
         <span v-for="mark in visibleMarks" :key="mark.label" class="mark" :style="{ left: `${mark.left}%` }" />
-        <span v-if="person.dots.length === 0" class="small soft none">Longer ago</span>
+        <span v-if="person.dots.length === 0" class="small soft none">Over a year ago</span>
         <button
           v-for="dot in person.dots"
           :key="dot.left"
@@ -91,8 +91,8 @@ function show(event: Event, dot: Dot) {
       </div>
     </div>
     <div class="legend small soft">
-      <span class="d-inline-flex align-center ga-2"><span class="dot static" />{{ hasPartial ? 'Watched to the end' : 'Watched' }}, larger is longer</span>
-      <span v-if="hasPartial" class="d-inline-flex align-center ga-2"><span class="dot static partial" />Stopped halfway</span>
+      <span class="d-inline-flex align-center ga-2"><span class="dot static" />{{ hasPartial ? 'Watched to the end' : 'Watched' }}, larger dots are longer plays</span>
+      <span v-if="hasPartial" class="d-inline-flex align-center ga-2"><span class="dot static partial" />Partly watched</span>
       <span v-for="mark in visibleMarks" :key="mark.label" class="d-inline-flex align-center ga-2"><span class="mark static" />{{ mark.label }} {{ formatShortDate(mark.at) }}</span>
     </div>
 

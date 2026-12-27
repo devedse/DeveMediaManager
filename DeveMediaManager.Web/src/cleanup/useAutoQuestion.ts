@@ -25,5 +25,5 @@ export function useAutoQuestion<T extends { seen: Seen }>(data: Ref<CheckedList 
   }
 
   watch(isOld, (old) => !old && isOpen.value && look())
-  return { isOpen, items, ask, agree, isOld, warning: computed(() => isOld.value && 'A setting or a service changed since the last check, so this list can be different now. Check again first.') }
+  return { isOpen, items, ask, agree, isOld, warning: computed(() => isOld.value && 'Settings or services have changed since the last check, so this list may be outdated. Check again first.') }
 }

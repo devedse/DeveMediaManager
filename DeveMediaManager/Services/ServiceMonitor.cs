@@ -23,7 +23,7 @@ public sealed class ServiceMonitor(IServiceScopeFactory scopes, SyncWorker sync,
             await using var scope = scopes.CreateAsyncScope();
             var recovered = await scope.ServiceProvider.GetRequiredService<ServiceChecker>().CheckAllAsync(ct);
             _checkedAt = time.GetUtcNow();
-            if (recovered.Count > 0) sync.Request($"{string.Join(" and ", recovered)} can be reached again", ActivityStart.Schedule);
+            if (recovered.Count > 0) sync.Request($"{Text.Join(recovered)} {(recovered.Count == 1 ? "is" : "are")} available again", ActivityStart.Schedule);
         }
         finally
         {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
+import { vMore } from '@/more'
 import AboutTab from '@/settings/AboutTab.vue'
 import AccountsTab from '@/settings/AccountsTab.vue'
 import FoldersTab from '@/settings/FoldersTab.vue'
@@ -19,9 +20,9 @@ const view = computed(() => ({ folders: FoldersTab, accounts: AccountsTab, about
 
 <template>
   <div class="page">
-    <PageHeader title="Settings" subtitle="For the app as a whole. Every page has its own settings behind the gear at the top." />
-    <nav aria-label="Settings">
-      <router-link v-for="item in tabs" :key="item.key" :to="item.to" :class="{ active: item.key === (tab ?? '') }">{{ item.title }}</router-link>
+    <PageHeader title="Settings" subtitle="General settings. Settings for a single page are behind the gear icon on that page." />
+    <nav v-more aria-label="Settings">
+      <router-link v-for="item in tabs" :key="item.key" :to="item.to" :class="{ active: item.key === (tab ?? '') }" :aria-current="item.key === (tab ?? '') ? 'page' : undefined">{{ item.title }}</router-link>
     </nav>
     <component :is="view" />
   </div>

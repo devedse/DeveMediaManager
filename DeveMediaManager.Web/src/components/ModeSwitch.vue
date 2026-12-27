@@ -9,8 +9,8 @@ defineEmits<{ choose: [mode: RemovalMode] }>()
 
 <template>
   <v-btn-toggle :model-value="mode" mandatory variant="tonal" rounded="lg" class="mode-switch" aria-label="Manual or automatic" :disabled="disabled" @update:model-value="(value: RemovalMode) => value !== mode && $emit('choose', value)">
-    <v-btn value="Manual" :prepend-icon="modeIcon.Manual" title="Only when you ask for it">Manual</v-btn>
-    <v-btn value="Auto" :prepend-icon="modeIcon.Auto" title="By itself">Auto</v-btn>
+    <v-btn value="Manual" :prepend-icon="modeIcon.Manual" title="Only when you start it yourself">Manual</v-btn>
+    <v-btn value="Auto" :prepend-icon="modeIcon.Auto" title="Runs automatically">Auto</v-btn>
   </v-btn-toggle>
 </template>
 

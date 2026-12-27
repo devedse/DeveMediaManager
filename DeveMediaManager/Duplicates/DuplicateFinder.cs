@@ -45,7 +45,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
         return CreateCheck($"Runs every {(options.EveryDays == 1 ? "day" : $"{options.EveryDays} days")} at {options.Hour:00}:00", ActivityStart.Schedule);
     }
 
-    public static Job CreateCheck(string reason, string triggeredBy) => JobQueue.Create(JobKind.FindDuplicates, new { }, "Look for duplicate files", reason, triggeredBy, "find-duplicates");
+    public static Job CreateCheck(string reason, string triggeredBy) => JobQueue.Create(JobKind.FindDuplicates, new { }, "Look for duplicates", reason, triggeredBy, "find-duplicates");
 
     public async Task RunAsync(IActivityLog log, CancellationToken ct)
     {
@@ -55,11 +55,11 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
         var options = await db.GetOptionsAsync<DuplicateOptions>(FeatureCatalog.Duplicates, ct);
         disk.Forget();
         var scan = await disk.ScanAsync(ct);
-        foreach (var folder in scan.Unreadable) await log.WarnAsync("This app may not look in this folder", folder);
+        foreach (var folder in scan.Unreadable) await log.WarnAsync("Permission denied: unable to read this folder", folder);
 
         var files = scan.Files.Where(file => file.SizeBytes >= (long)options.MinimumMegabytes << 20 && now - file.Facts.ChangedAt >= StillBusy && NeverChanges(file.Path)).ToList();
         var candidates = files.GroupBy(file => file.SizeBytes).Where(group => group.Select(file => file.FileId).Distinct().Count() > 1).ToList();
-        await log.InfoAsync($"{Text.Count(files.Count, "file")} of at least {options.MinimumMegabytes} MB, of which {Text.Number(candidates.Sum(group => group.Count()))} have the same size as another one", bytes: files.DistinctBy(file => file.FileId).Sum(file => file.SizeBytes));
+        await log.InfoAsync($"Checked {Text.Count(files.Count, "file")} of at least {options.MinimumMegabytes} MB. {Text.Number(candidates.Sum(group => group.Count()))} have the same size as another file", bytes: files.DistinctBy(file => file.FileId).Sum(file => file.SizeBytes));
 
         var different = (await db.DuplicateSets.AsNoTracking().ToListAsync(ct)).Where(set => set.State == DuplicateState.Different).ToDictionary(FilesOf);
         var sets = new List<DuplicateSet>();
@@ -78,7 +78,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
                 if (same.Select(file => file.FileId).Distinct().Count() > 1) sets.AddRange(Describe(same.ToList()));
         }
 
-        if (apart > 0) await log.InfoAsync($"{Text.Count(apart, "file is", "files are")} only as big as another one: what is in them is different");
+        if (apart > 0) await log.InfoAsync($"{Text.Count(apart, "file has", "files have")} the same size as another file, but different contents");
         foreach (var set in sets.Where(set => different.ContainsKey(FilesOf(set)))) (set.State, set.FreesBytes, set.Explanation) = (DuplicateState.Different, 0, different[FilesOf(set)].Explanation);
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
@@ -91,8 +91,8 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
 
         await lists.SetAsync(FeatureCatalog.Duplicates, inputs);
         var ready = sets.Where(set => set.State == DuplicateState.Found).ToList();
-        await log.InfoAsync(ready.OrderByDescending(set => set.FreesBytes).Take(500).Select(set => new ActivityLine($"The same {Text.Number(set.Files.Select(file => file.FileId).Distinct().Count())} times", set.Files[0].Path, set.FreesBytes)));
-        log.Summarize(ready.Count == 0 ? "No files take up space twice." : $"{Text.Count(ready.Count, "file takes", "files take")} up space more than once. Linking them gives back {Text.Size(ready.Sum(set => set.FreesBytes))}.");
+        await log.InfoAsync(ready.OrderByDescending(set => set.FreesBytes).Take(500).Select(set => new ActivityLine($"{Text.Number(set.Files.Select(file => file.FileId).Distinct().Count())} identical copies", set.Files[0].Path, set.FreesBytes)));
+        log.Summarize(ready.Count == 0 ? "No duplicates found." : $"{Text.Count(ready.Count, "file is", "files are")} stored more than once. Hardlinking them frees up {Text.Size(ready.Sum(set => set.FreesBytes))}.");
         await RunAutoAsync(ct);
     }
 
@@ -110,7 +110,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
         var perVolume = same.GroupBy(file => file.Volume).Where(volume => volume.Select(file => file.FileId).Distinct().Count() > 1).ToList();
         if (perVolume.Count == 0)
         {
-            yield return Create(same, DuplicateState.Impossible, 0, "They are on different disks or mounts, and a hard link can't go from one to the other.");
+            yield return Create(same, DuplicateState.Impossible, 0, "These copies are on different disks or volumes, so they can't be hardlinked.");
             yield break;
         }
 
@@ -122,11 +122,11 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
             var possible = copies.Skip(1).Where(names => copies[0].First().Facts.IsAsReadableAs(names.First().Facts)).ToList();
             var freed = possible.Where(names => names.Count() >= names.First().Links).Sum(names => names.First().SizeBytes);
             yield return Create(copies.SelectMany(names => names), freed > 0 ? DuplicateState.Found : DuplicateState.Impossible, freed,
-                freed > 0 ? null : possible.Count == 0 ? NotReadable : "They also have names outside the media folder, so linking them here gives no space back.");
+                freed > 0 ? null : possible.Count == 0 ? NotReadable : "These files are also hardlinked outside the media folder, so linking them here doesn't free up any space.");
         }
     }
 
-    public const string NotReadable = "They have different owners or permissions. As a link, not everyone who uses them could still read them.";
+    public const string NotReadable = "These files have different owners or permissions. If they were hardlinked, some programs might no longer be able to read them.";
 
     private static DuplicateSet Create(IEnumerable<DiskFile> files, DuplicateState state, long frees, string? explanation) =>
         new() { SizeBytes = files.First().SizeBytes, FreesBytes = frees, State = state, Explanation = explanation, Files = files.Select(file => file.ToFound()).ToList() };
@@ -140,7 +140,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            await log.WarnAsync("This file can't be read", file.Path);
+            await log.WarnAsync("Unable to read this file", file.Path);
             return null;
         }
     }
@@ -154,5 +154,5 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
     }
 
     public static Job CreateJob(DuplicateSet set, bool isAutomatic, string triggeredBy, string group) => JobQueue.Create(JobKind.LinkDuplicates, new DuplicateLinker.Payload(set.Id, isAutomatic),
-        $"Link the copies of {Path.GetFileName(set.Files[0].Path)}", $"{(isAutomatic ? "" : "Chosen by hand. ")}The same file takes up space {Text.Number(set.Files.Select(file => file.FileId).Distinct().Count())} times.", triggeredBy, group);
+        $"Hardlink the copies of {Path.GetFileName(set.Files[0].Path)}", $"{(isAutomatic ? "" : "Selected manually. ")}This file is stored {Text.Number(set.Files.Select(file => file.FileId).Distinct().Count())} times.", triggeredBy, group);
 }

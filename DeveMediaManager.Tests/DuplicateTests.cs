@@ -93,8 +93,8 @@ public class DuplicateTests
         Create(app, "c.mkv", at: 10); // And this one is.
         var set = (await CheckAsync(app, client)).Single();
         Assert.AreEqual(2, set.Files.Count);
-        var found = await app.QueryAsync(db => db.Activities.Include(a => a.Steps).Where(a => a.Title == "Look for duplicate files").OrderByDescending(a => a.Id).FirstAsync());
-        Assert.AreEqual(1, found.Steps.Count(s => s.Message == "1 file is only as big as another one: what is in them is different"), string.Join("\n", found.Steps.Select(s => s.Message)));
+        var found = await app.QueryAsync(db => db.Activities.Include(a => a.Steps).Where(a => a.Title == "Look for duplicates").OrderByDescending(a => a.Id).FirstAsync());
+        Assert.AreEqual(1, found.Steps.Count(s => s.Message == "1 file has the same size as another file, but different contents"), string.Join("\n", found.Steps.Select(s => s.Message)));
         var activity = await LinkAsync(app, client, set.Id);
         Assert.AreEqual((ActivityStatus.Warning, 0L), (activity.Status, activity.BytesFreed), activity.Summary);
         Assert.AreNotEqual(IdOf(one), IdOf(other));
@@ -177,7 +177,7 @@ public class DuplicateTests
         Create(app, set.Files[1].Path[(app.MediaDirectory.Length + 1)..], at: 5, hoursOld: 1);
         var activity = await LinkAsync(app, client, set.Id);
         Assert.AreEqual((ActivityStatus.Failed, 0L), (activity.Status, activity.BytesFreed));
-        StringAssert.Contains(activity.Summary, "changed since it was found");
+        StringAssert.Contains(activity.Summary, "has changed since the last check");
         Assert.AreNotEqual(IdOf(one), IdOf(other));
     }
 
@@ -216,7 +216,7 @@ public class DuplicateTests
             foreach (var name in new[] { "a.mkv", "b.mkv" }) Link($"{elsewhere}/{name}", Create(app, name));
             var set = (await CheckAsync(app, client)).Single();
             Assert.AreEqual((DuplicateState.Impossible, 0L), (set.State, set.FreesBytes));
-            StringAssert.StartsWith(set.Explanation, "They also have names outside the media folder");
+            StringAssert.StartsWith(set.Explanation, "These files are also hardlinked outside the media folder");
             Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/duplicates/link", new[] { set.Id })).StatusCode);
         }
         finally
@@ -239,7 +239,7 @@ public class DuplicateTests
         await Task.Delay(300);
         Assert.AreEqual(0, (await app.FinishJobsAsync()).Count(a => a.Kind == ActivityKind.Duplicates), "it is not four o'clock yet");
         app.Clock.SetUtcNow(night);
-        await TestApp.WaitUntilAsync(async () => (await app.ActivityTitlesAsync()).Contains("Look for duplicate files"), "it looks at four o'clock");
+        await TestApp.WaitUntilAsync(async () => (await app.ActivityTitlesAsync()).Contains("Look for duplicates"), "it looks at four o'clock");
         var check = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Duplicates);
         Assert.AreEqual(("Runs every 7 days at 04:00", "Schedule"), (check.Reason, check.TriggeredBy));
         Assert.AreNotEqual(IdOf(one), IdOf(other), "it is still Manual");
@@ -250,7 +250,7 @@ public class DuplicateTests
         Assert.AreEqual(1, (await app.FinishJobsAsync()).Count(a => a.Kind == ActivityKind.Duplicates), "once every seven days is enough");
 
         var seen = (await client.GetFromJsonAsync<DuplicateEndpoints.DuplicatesDto>("/api/duplicates", TestApp.Json))!.Sets.Select(s => s.Seen).ToArray();
-        foreach (var (confirmed, because) in new[] { ((string[]?)null, "Look at what it would do"), ([], "The list changed since you looked at it: 1 item") })
+        foreach (var (confirmed, because) in new[] { ((string[]?)null, "Review the list before you turn on Auto."), ([], "The list has changed: 1 item is new or different.") })
             StringAssert.Contains(await (await client.PutAsJsonAsync("/api/features/duplicates", new { enabled = true, mode = "Auto", confirmed })).Content.ReadAsStringAsync(), because);
         (await client.PutAsJsonAsync("/api/features/duplicates", new { enabled = true, mode = "Auto", confirmed = seen })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();

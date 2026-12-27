@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { whenLoggedOut } from './api'
-import { loadSession, session } from './state'
+import { loadSession, notifyError, session } from './state'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -32,6 +32,20 @@ router.beforeEach(async (to) => {
 
 router.afterEach((to) => {
   document.title = `${to.meta.title} · DeveMediaManager`
+})
+
+/**
+ * After an update of the app, a tab that was still open asks for the files of the old version, which are gone. A phone that
+ * goes from wifi to mobile also drops what it was loading. The whole page is loaded again then, once: when that doesn't
+ * help, it says what is wrong.
+ */
+const RELOADED = 'reloaded-at'
+router.onError(async (error, to) => {
+  const isThere = await fetch('/health').then((response) => response.ok, () => false)
+  if (!isThere) return notifyError(new Error('Unable to connect to DeveMediaManager. Check that it is running.'))
+  if (Date.now() - Number(sessionStorage.getItem(RELOADED)) < 30_000) return notifyError(error)
+  sessionStorage.setItem(RELOADED, String(Date.now()))
+  location.assign(to.fullPath)
 })
 
 whenLoggedOut(() => {

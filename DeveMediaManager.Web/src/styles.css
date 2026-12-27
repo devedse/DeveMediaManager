@@ -14,6 +14,7 @@
   --tip: #3b3b42;
   --shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
   --placeholder: #3a3a41;
+  --scroll: #75757f;
 
   /* Charts. Checked for contrast and color blindness against --panel. */
   --mark: #4a9af2;
@@ -53,6 +54,7 @@
   --tip: #ffffff;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
   --placeholder: #e1e1e6;
+  --scroll: #8b8b96;
 
   --mark: #2f7dd6;
   --mark-muted: #c3c3cc;
@@ -78,8 +80,30 @@
 /* The space for the scrollbar is always there, so nothing moves sideways when a page gets longer. */
 html {
   overflow-y: auto;
-  scrollbar-color: var(--mark-muted) transparent;
+  scrollbar-color: var(--scroll) transparent;
   scrollbar-gutter: stable;
+}
+
+/* These have ScrollBars, which can always be seen. */
+[data-scroller] {
+  scrollbar-width: none;
+}
+
+[data-scroller]::-webkit-scrollbar {
+  display: none;
+}
+
+/* The side of a row on which there is more. See more.ts. */
+[data-more-end] {
+  mask-image: linear-gradient(to left, transparent, #000 56px);
+}
+
+[data-more-start] {
+  mask-image: linear-gradient(to right, transparent, #000 56px);
+}
+
+[data-more-start][data-more-end] {
+  mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
 }
 
 /* The components and utility classes of Vuetify win from what is in here. index.html sets the order of the layers. */
@@ -193,6 +217,11 @@ html {
 
   .scroller {
     overflow-x: auto;
+    padding-bottom: 12px;
+  }
+
+  .scroller-box {
+    position: relative;
   }
 
   .link {

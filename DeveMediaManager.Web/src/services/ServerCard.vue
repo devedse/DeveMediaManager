@@ -45,12 +45,12 @@ const keyPage = computed(() => {
 })
 
 const status = computed(() => {
-  if (result.value) return { ...result.value, note: result.value.succeeded ? 'The test succeeded.' : 'The test failed.' }
+  if (result.value) return { ...result.value, note: result.value.succeeded ? 'Test successful.' : 'Test failed.' }
   const connection = props.connection
   if (!connection?.checkedAt) return null
   const checked = `Checked ${formatAgoWithTime(connection.checkedAt)}.`
-  if (connection.checkSucceeded === false) return { succeeded: false, message: connection.checkMessage ?? 'It does not work.', suggestedUrl: null, note: connection.downSince ? `Not working since ${formatDate(connection.downSince)} ${formatTime(connection.downSince)}. ${checked}` : checked }
-  if (connection.syncProblem) return { succeeded: false, message: connection.syncProblem, suggestedUrl: null, note: 'This happened during the last sync.' }
+  if (connection.checkSucceeded === false) return { succeeded: false, message: connection.checkMessage ?? 'Unable to connect.', suggestedUrl: null, note: connection.downSince ? `Unavailable since ${formatDate(connection.downSince)} ${formatTime(connection.downSince)}. ${checked}` : checked }
+  if (connection.syncProblem) return { succeeded: false, message: connection.syncProblem, suggestedUrl: null, note: 'Reported during the last sync.' }
   return { succeeded: true, message: connection.checkMessage ?? 'Connected', suggestedUrl: null, note: checked }
 })
 
@@ -84,7 +84,7 @@ const save = () =>
     const connection = await api.saveService(toInput(), props.connection?.id)
     result.value = null
     await loadServices()
-    notify(connection.checkSucceeded ? `${connection.name} is connected` : `${connection.name} was saved, but it does not work yet`)
+    notify(connection.checkSucceeded ? `${connection.name} is connected` : `${connection.name} was saved, but DeveMediaManager is unable to connect to it`)
     if (connection.checkSucceeded) watchServer()
     if (!props.connection) return emit('close')
     Object.assign(form, read())
@@ -94,7 +94,7 @@ const save = () =>
 const remove = () =>
   run('remove', async () => {
     await api.removeService(props.connection!.id)
-    notify(`${props.connection!.name} is no longer connected`)
+    notify(`${props.connection!.name} was disconnected`)
     await loadServices().catch(notifyError)
     watchServer()
   })
@@ -114,10 +114,10 @@ const remove = () =>
     <template v-else>
       <FormField label="Address">
         <template #default="{ id }"><v-text-field :id="id" v-model="form.url" :placeholder="`http://${host}:${definition.defaultPort}`" autocomplete="off" inputmode="url" spellcheck="false" /></template>
-        <template #help>For example http://192.168.1.10:{{ definition.defaultPort }} or https://{{ host }}.example.com. If it has a base path, add it at the end.</template>
+        <template #help>For example http://192.168.1.10:{{ definition.defaultPort }} or https://{{ host }}.example.com. Include the URL base if you use one.</template>
       </FormField>
 
-      <v-btn-toggle v-if="definition.credentials === 'LoginOrApiKey'" v-model="form.usesKey" mandatory density="compact" variant="tonal" rounded="lg" class="method" aria-label="How to log in">
+      <v-btn-toggle v-if="definition.credentials === 'LoginOrApiKey'" v-model="form.usesKey" mandatory density="compact" variant="tonal" rounded="lg" class="method" aria-label="Authentication">
         <v-btn :value="false">Username and password</v-btn>
         <v-btn :value="true">API key</v-btn>
       </v-btn-toggle>
@@ -136,8 +136,8 @@ const remove = () =>
           />
         </template>
         <template #help>
-          <a v-if="keyPage" :href="keyPage" target="_blank" rel="noopener noreferrer">Find it here: {{ definition.keyHelp }}</a>
-          <template v-else>You find it at {{ definition.keyHelp }}</template>
+          <a v-if="keyPage" :href="keyPage" target="_blank" rel="noopener noreferrer">{{ definition.keyHelp }}</a>
+          <template v-else>{{ definition.keyHelp }}</template>
         </template>
       </FormField>
       <div v-else class="pair">
@@ -159,7 +159,7 @@ const remove = () =>
       </template>
       <template v-else>
         <v-icon :icon="mdiInformationOutline" size="20" class="soft" />
-        <div class="small soft">Your key and password are stored encrypted, and never shown again.</div>
+        <div class="small soft">API keys and passwords are stored encrypted and never shown again.</div>
       </template>
     </div>
 

@@ -31,14 +31,14 @@ async function run(action: string, work: () => Promise<void>, done: string) {
 }
 
 function changePassword() {
-  if (password.value.new !== password.value.repeated) return notifyError('The new passwords are not the same.')
+  if (password.value.new !== password.value.repeated) return notifyError("The new passwords don't match.")
   return run(
     'password',
     async () => {
       await api.changePassword(password.value.current, password.value.new)
       password.value = { current: '', new: '', repeated: '' }
     },
-    'Your password was changed',
+    'Password changed',
   )
 }
 
@@ -50,10 +50,10 @@ const add = () =>
       added.value = { username: '', password: '' }
       await load()
     },
-    'The account was added',
+    'Account added',
   )
 
-const remove = (user: User) => run(`remove-${user.id}`, () => api.removeUser(user.id).then(load), `The account ${user.username} was removed`)
+const remove = (user: User) => run(`remove-${user.id}`, () => api.removeUser(user.id).then(load), `Account ${user.username} removed`)
 
 load().catch(notifyError)
 </script>
@@ -61,21 +61,21 @@ load().catch(notifyError)
 <template>
   <div class="columns">
     <form class="panel" @submit.prevent="changePassword">
-      <h2>Your password</h2>
+      <h2>Change password</h2>
       <FormField v-slot="{ id }" label="Current password"><v-text-field :id="id" v-model="password.current" type="password" autocomplete="current-password" required /></FormField>
       <FormField label="New password">
         <template #default="{ id }"><v-text-field :id="id" v-model="password.new" type="password" autocomplete="new-password" required /></template>
         <template #help>At least 8 characters.</template>
       </FormField>
-      <FormField v-slot="{ id }" label="New password again"><v-text-field :id="id" v-model="password.repeated" type="password" autocomplete="new-password" required /></FormField>
+      <FormField v-slot="{ id }" label="Confirm new password"><v-text-field :id="id" v-model="password.repeated" type="password" autocomplete="new-password" required /></FormField>
       <v-btn type="submit" :prepend-icon="mdiLockOutline" color="primary" height="40" class="justify-self-end" :loading="busy === 'password'">Change password</v-btn>
     </form>
 
     <div class="stack">
       <form class="panel" @submit.prevent="add">
         <div>
-          <h2>Add an account</h2>
-          <p class="small soft">Everyone with an account can see and change everything.</p>
+          <h2>Add account</h2>
+          <p class="small soft">Every account has full access.</p>
         </div>
         <FormField v-slot="{ id }" label="Username"><v-text-field :id="id" v-model="added.username" autocomplete="off" required /></FormField>
         <FormField label="Password">
@@ -92,7 +92,7 @@ load().catch(notifyError)
             <li v-for="user in users" :key="user.id">
               <v-icon :icon="mdiAccountOutline" class="soft" />
               <span class="flex-grow-1 truncate font-weight-medium">{{ user.username }}</span>
-              <span v-if="user.isYou" class="small soft">This is you</span>
+              <span v-if="user.isYou" class="small soft">You</span>
               <ConfirmButton v-else :icon="mdiDeleteOutline" label="Remove" :loading="busy === `remove-${user.id}`" @confirm="remove(user)" />
             </li>
           </template>

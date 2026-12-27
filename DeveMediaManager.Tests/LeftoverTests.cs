@@ -48,7 +48,7 @@ public class LeftoverTests
         Assert.AreEqual(LeftoverReason.Unknown, Named("Hollow.Signal.S01.1080p.WEB").Reason);
         foreach (var name in new[] { "Velvet.Summit.1999.1080p", "Silver.Carousel.S02.720p" }) Assert.AreEqual((LeftoverReason.WithoutTorrent, false), (Named(name).Reason, Named(name).CanGo));
         foreach (var download in app.Fakes.Usenet.Where(d => d.Files.Count > 0 && d.Status.StartsWith("FAILURE"))) Assert.AreEqual(LeftoverReason.Failed, Named(download.Name).Reason);
-        Assert.IsTrue(app.Fakes.Usenet.Where(d => d.Files.Count > 0 && d.Status == "FAILURE/PAR").All(d => Named(d.Name).Explanation == "The download failed, because it was damaged and couldn't be repaired."), "in words, not in codes");
+        Assert.IsTrue(app.Fakes.Usenet.Where(d => d.Files.Count > 0 && d.Status == "FAILURE/PAR").All(d => Named(d.Name).Explanation == "Download failed: the files are damaged and could not be repaired."), "in words, not in codes");
         Assert.IsTrue(found.Any(l => l.Reason == LeftoverReason.Imported && l.CanGo), Describe(found));
         Assert.IsTrue(found.All(l => l.SizeBytes == l.Files.Sum(f => f.SizeBytes) && l.Explanation.Length > 10));
         Assert.AreEqual(0, app.Fakes.Changes.Count);
@@ -81,7 +81,7 @@ public class LeftoverTests
         await app.Services.GetRequiredService<JobQueue>().AddAsync([LeftoverCheck.CreateJob(failed, false, "demo", "by-hand")], CancellationToken.None);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "is still busy, so it stays");
+        StringAssert.Contains(activity.Summary, "Not removed. Waiting to be imported.");
         Assert.IsTrue(failed.Files.All(f => File.Exists(f.Path)));
     }
 
@@ -124,7 +124,7 @@ public class LeftoverTests
             Assert.AreEqual((LeftoverReason.Suspicious, canGo), (found.Single(l => l.Name == name).Reason, found.Single(l => l.Name == name).CanGo), Describe(found.Where(l => l.Name == name)));
         foreach (var (name, reason) in new[] { ("By.Hand", LeftoverReason.NeverImported), ("With.An.Advertisement", LeftoverReason.NeverImported), ("Imported", LeftoverReason.Imported), ("Old.Tool", LeftoverReason.WithoutTorrent) })
             Assert.AreEqual(reason, found.Single(l => l.Name == name).Reason, Describe(found.Where(l => l.Name == name)));
-        StringAssert.Contains(found.Single(l => l.Name == "Old.Tool").Explanation, "there is a program in it: Old.Tool.exe");
+        StringAssert.Contains(found.Single(l => l.Name == "Old.Tool").Explanation, "Contains an executable: Old.Tool.exe.");
     }
 
     /// <summary>NZBGet unpacks into the folder where it ends up, while the download is still in its queue.</summary>
@@ -134,7 +134,7 @@ public class LeftoverTests
         var (app, client) = await StartAsync(fakes => fakes.Orphans.Add(("/downloads/completed/tv/Winter.Tide.S03.1080p.WEB", [new("Winter.Tide.S03E01.mkv", Gigabyte)])));
         await using var disposing = app;
         var found = (await FoundAsync(app)).Single(l => l.Name == "Winter.Tide.S03.1080p.WEB");
-        Assert.AreEqual((LeftoverReason.Busy, false, "It is still being downloaded."), (found.Reason, found.CanGo, found.Explanation));
+        Assert.AreEqual((LeftoverReason.Busy, false, "Still downloading."), (found.Reason, found.CanGo, found.Explanation));
         Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(found) })).StatusCode);
         Assert.IsTrue(Directory.Exists(found.Path));
     }
@@ -152,7 +152,7 @@ public class LeftoverTests
         await using var disposing = app;
         var found = (await FoundAsync(app)).Where(l => l.Name.StartsWith("Known.By.")).ToList();
         Assert.AreEqual(2, found.Count);
-        Assert.IsTrue(found.All(l => l is { Reason: LeftoverReason.Busy, Explanation: "It is waiting to be imported." }), Describe(found));
+        Assert.IsTrue(found.All(l => l is { Reason: LeftoverReason.Busy, Explanation: "Waiting to be imported." }), Describe(found));
     }
 
     [TestMethod]
@@ -164,7 +164,7 @@ public class LeftoverTests
         var index = app.Fakes.Queue.FindIndex(q => q.Id == fake.QueueId);
         app.Fakes.Queue[index] = app.Fakes.Queue[index] with { DownloadId = "ffff0009", Title = "Something.Good.1080p.WEB", OutputPath = "/downloads/completed/movies/Something.Good.1080p.WEB" };
         (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(fake) })).EnsureSuccessStatusCode();
-        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover")).Summary, "changed since it was chosen, so it stays");
+        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover")).Summary, "has changed since you selected it");
         Assert.IsTrue(Directory.Exists(fake.Path));
 
         // The page knows by now that Radarr doesn't wait for it, so this time it does go.
@@ -220,7 +220,7 @@ public class LeftoverTests
         });
         await using var disposing = app;
         var half = (await FoundAsync(app)).Single(l => l.Name == "Half.Done.S01");
-        Assert.AreEqual((LeftoverReason.NeverImported, false, "Only a part of it was imported. Half.Done.S01E02.mkv was not."), (half.Reason, half.CanGo, half.Explanation));
+        Assert.AreEqual((LeftoverReason.NeverImported, false, "Only partly imported. Half.Done.S01E02.mkv was never imported."), (half.Reason, half.CanGo, half.Explanation));
     }
 
     [TestMethod]
@@ -235,7 +235,7 @@ public class LeftoverTests
         await using var disposing = app;
         var elsewhere = (await FoundAsync(app)).Single(l => l.Name == "Elsewhere");
         Assert.AreEqual((LeftoverReason.Unknown, false), (elsewhere.Reason, elsewhere.CanGo), Describe([elsewhere]));
-        StringAssert.Contains(elsewhere.Explanation, "came from a torrent");
+        StringAssert.Contains(elsewhere.Explanation, "Downloaded as a torrent");
     }
 
     /// <summary>A torrent that is still uploaded, with files in its folder that it doesn't have.</summary>
@@ -273,7 +273,7 @@ public class LeftoverTests
         {
             var isWaiting = leftover.Path.StartsWith(Place("Waiting/"));
             Assert.AreEqual((isWaiting ? LeftoverReason.Busy : LeftoverReason.WithoutTorrent, false), (leftover.Reason, leftover.CanGo), Describe([leftover]));
-            StringAssert.StartsWith(leftover.Explanation, isWaiting ? "It is in the folder of the torrent Waiting, which still has to be imported." : "It is in the folder of the torrent Seeding, but that doesn't have it");
+            StringAssert.StartsWith(leftover.Explanation, isWaiting ? "In the folder of the torrent Waiting, which is still waiting to be imported." : "In the folder of the torrent Seeding, but not part of that torrent");
         }
 
         // Only those go, also the folder that is called the same as the one it is in. The torrent keeps everything it has.
@@ -301,7 +301,7 @@ public class LeftoverTests
         (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(two) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "something uses it again");
+        StringAssert.Contains(activity.Summary, "two.mkv is in use by the torrent Seeding in qbittorrent.");
         Assert.IsTrue(File.Exists(two.Path));
     }
 
@@ -315,7 +315,7 @@ public class LeftoverTests
         (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(orphan) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "linked.mkv is a link to it");
+        StringAssert.Contains(activity.Summary, "linked.mkv is a symbolic link to it");
         Assert.IsTrue(orphan.Files.All(f => File.Exists(f.Path)));
         await app.SyncAsync();
         Assert.IsFalse((await FoundAsync(app)).Any(l => l.Path == orphan.Path));
@@ -373,21 +373,21 @@ public class LeftoverTests
         var last = await app.LastActivityAsync();
         await client.PostAsync("/api/leftovers/check", null);
         var activity = (await app.FinishJobsAsync(last)).Single();
-        Assert.IsTrue(activity.Steps.Any(s => s.Message.StartsWith("Leftovers are no longer removed automatically. Suddenly 40 items can go")), string.Join("\n", activity.Steps.Select(s => s.Message)));
-        StringAssert.Contains(await app.QueryAsync(db => db.FeatureSettings.Where(f => f.Key == "leftovers").Select(f => f.Auto.PausedBecause).SingleAsync()), "Look at the list, and turn it on again if it is right.");
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.StartsWith("Paused the automatic removal of leftovers. 40 leftovers can be removed at once")), string.Join("\n", activity.Steps.Select(s => s.Message)));
+        StringAssert.Contains(await app.QueryAsync(db => db.FeatureSettings.Where(f => f.Key == "leftovers").Select(f => f.Auto.PausedBecause).SingleAsync()), "Review the list before turning Auto back on.");
         var page = (await client.GetFromJsonAsync<LeftoverEndpoints.LeftoversDto>("/api/leftovers", TestApp.Json))!;
-        Assert.AreEqual(40, page.Items.Count(l => l.CanGo && l.Client == "nzbget" && l.Explanation == "The download failed, because it couldn't be unpacked."));
+        Assert.AreEqual(40, page.Items.Count(l => l.CanGo && l.Client == "nzbget" && l.Explanation == "Download failed: unable to unpack the files."));
         Assert.IsTrue(page.HasMedia && page.Items.All(l => l.Files.All(f => File.Exists(f.Path))));
     }
 
     [TestMethod]
-    [DataRow("FAILURE/HEALTH", "too much of it was missing")]
-    [DataRow("DELETED/HEALTH", "too much of it was missing")]
-    [DataRow("FAILURE/MOVE", "couldn't be moved")]
-    [DataRow("DELETED/BAD", "was marked as bad")]
-    [DataRow("DELETED/MANUAL", "was removed from the download client, and its files stayed", Services.DownloadState.Removed)]
-    [DataRow("FAILURE/SOMETHING", "The download failed (FAILURE/SOMETHING).")]
-    [DataRow(null, "The download failed.")]
+    [DataRow("FAILURE/HEALTH", "Download failed: too many articles are missing.")]
+    [DataRow("DELETED/HEALTH", "Download failed: too many articles are missing.")]
+    [DataRow("FAILURE/MOVE", "unable to move the files to the destination folder")]
+    [DataRow("DELETED/BAD", "marked as bad")]
+    [DataRow("DELETED/MANUAL", "Removed from the download client, but its files were not deleted.", Services.DownloadState.Removed)]
+    [DataRow("FAILURE/SOMETHING", "Download failed (FAILURE/SOMETHING).")]
+    [DataRow(null, "Download failed.")]
     public void What_went_wrong_is_said_in_words(string? detail, string expected, Services.DownloadState state = Services.DownloadState.Failed) =>
         StringAssert.Contains(LeftoverCheck.DescribeFailure(new Services.DownloadEntry("1", "Something", 1, state) { Detail = detail }), expected);
 
@@ -405,9 +405,9 @@ public class LeftoverTests
             return await answer.Content.ReadAsStringAsync();
         }
 
-        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto" }), "Look at what it would do");
-        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Skip(1).Select(LeftoverCheck.SeenOf) }), "The list changed since you looked at it: 1 item");
-        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Select(LeftoverCheck.SeenOf), options = new { minimumDays = 2, reasons = new[] { "WithoutTorrent" } } }), "Save the other settings first");
+        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto" }), "Review the list before you turn on Auto.");
+        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Skip(1).Select(LeftoverCheck.SeenOf) }), "The list has changed: 1 item is new or different.");
+        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Select(LeftoverCheck.SeenOf), options = new { minimumDays = 2, reasons = new[] { "WithoutTorrent" } } }), "Save the other settings and review the list before you turn on Auto.");
         await SaveAsync(HttpStatusCode.NoContent, new { enabled = true, mode = "Auto", confirmed = ready.Select(LeftoverCheck.SeenOf) });
         var removed = (await app.FinishJobsAsync()).Where(a => a.Title.StartsWith("Remove the leftover")).ToList();
         CollectionAssert.AreEquivalent(ready.Select(l => $"Remove the leftover {l.Name}").ToList(), removed.Select(a => a.Title).ToList());
@@ -475,7 +475,7 @@ public class LeftoverTests
         (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(failed) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "Something changed in it just now, so it may still be busy");
+        StringAssert.Contains(activity.Summary, "Changed in the last few hours, so it may still be in use.");
         Assert.IsTrue(failed.Files.All(f => File.Exists(f.Path)));
 
         await app.SyncAsync();

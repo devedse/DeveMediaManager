@@ -19,9 +19,9 @@ async function stop() {
     <v-progress-circular :model-value="((number - 1) / Math.max(1, jobsTotal)) * 100" :indeterminate="jobsTotal < 2" size="34" width="3" color="accent" />
     <div class="text">
       <div class="truncate font-weight-bold" :title="current.title">{{ current.title }}</div>
-      <div class="small soft"><template v-if="jobsTotal > 1">{{ number }} of {{ jobsTotal }} · </template><router-link to="/activity">See what happens</router-link></div>
+      <div class="small soft"><template v-if="jobsTotal > 1">{{ number }} of {{ jobsTotal }} · </template><router-link to="/activity">View activity</router-link></div>
     </div>
-    <v-btn v-if="jobs.length > 1" variant="tonal" size="small" height="34" :loading="isStopping" title="Finishes what is busy, and does nothing after that" @click="stop">Stop</v-btn>
+    <v-btn v-if="jobs.length > 1" variant="tonal" size="small" height="34" :loading="isStopping" title="Finish the current job and cancel the rest" @click="stop">Stop</v-btn>
   </div>
 </template>
 

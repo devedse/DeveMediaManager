@@ -37,7 +37,7 @@ public static class DownloadEndpoints
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            problem = $"{connection.Name} took too long to answer.";
+            problem = $"Unable to connect to {connection.Name}: the connection timed out.";
         }
 
         return (new ClientDto(connection.Id, connection.Type, connection.Name, problem), []);

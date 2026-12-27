@@ -66,7 +66,7 @@ public static class FeatureEndpoints
     {
         IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
         if (FeatureCatalog.All.FirstOrDefault(f => f.Key == key) is not { } feature) return Results.NotFound();
-        if (update.MinimumPercent is < 0 or > 90) return Problem("Choose something between 0% and 90%.");
+        if (update.MinimumPercent is < 0 or > 90) return Problem("The percentage must be between 0% and 90%.");
         FeatureOptions? options = null;
         if (feature.Options is not null && update.Options is { } json)
         {
@@ -76,7 +76,7 @@ public static class FeatureEndpoints
             }
             catch (JsonException)
             {
-                return Problem("These settings can't be read.");
+                return Problem("These settings are invalid.");
             }
 
             if (options.FindMistake() is { } mistake) return Problem(mistake);
@@ -90,12 +90,12 @@ public static class FeatureEndpoints
         if (mode == RemovalMode.Auto && feature.HasMode && (oldMode != RemovalMode.Auto || setting.Auto.PausedBecause is not null || hasNewOptions))
         {
             // Other settings can find other things, and that has to be seen first.
-            if (hasNewOptions) return Problem("Save the other settings first, and look at what it would do before you make it automatic.");
-            if (update.Confirmed is not { } confirmed) return Problem("Look at what it would do before you make it automatic.");
-            if (!await lists.IsCurrentAsync(feature, ct)) return Problem("Something changed since the last check, so this list can be different now. Check again first, and then look at it.");
+            if (hasNewOptions) return Problem("Save the other settings and review the list before you turn on Auto.");
+            if (update.Confirmed is not { } confirmed) return Problem("Review the list before you turn on Auto.");
+            if (!await lists.IsCurrentAsync(feature, ct)) return Problem("Settings or services have changed since the last check. Check again and review the updated list.");
             var ready = feature == FeatureCatalog.Leftovers ? (await db.Leftovers.AsNoTracking().Where(leftover => leftover.CanGo).ToListAsync(ct)).Select(LeftoverCheck.SeenOf).ToList()
                 : (await db.DuplicateSets.AsNoTracking().Where(set => set.State == DuplicateState.Found).ToListAsync(ct)).Select(DuplicateFinder.SeenOf).ToList();
-            if (ready.Except(confirmed).Count() is > 0 and var unseen) return Problem($"The list changed since you looked at it: {Text.Count(unseen, "item")} in it {(unseen == 1 ? "is" : "are")} new or different. Look at it again.");
+            if (ready.Except(confirmed).Count() is > 0 and var unseen) return Problem($"The list has changed: {Text.Count(unseen, "item is", "items are")} new or different. Review the updated list and try again.");
             setting.Auto.Confirm(ready.Count);
         }
 
@@ -121,13 +121,13 @@ public static class FeatureEndpoints
         }
 
         if (oldPercent != setting.MinimumPercent)
-            await RecordAsync($"Change what counts as watched for {feature.Name}", setting.MinimumPercent == 0 ? "Everything someone started counts" : $"Someone has to get to at least {setting.MinimumPercent}%, it was {oldPercent}%");
-        if (oldMode != mode) await RecordAsync($"Make {feature.Name} {(mode == RemovalMode.Auto ? "automatic" : "manual")}", mode == RemovalMode.Auto ? "What can go is dealt with by itself from now on" : "Nothing happens by itself anymore");
+            await RecordAsync($"Change what counts as watched for {feature.Name}", setting.MinimumPercent == 0 ? "Every play counts as watched" : $"Counts as watched from {setting.MinimumPercent}% (was {oldPercent}%)");
+        if (oldMode != mode) await RecordAsync($"Turn {(mode == RemovalMode.Auto ? "on" : "off")} Auto for {feature.Name}", $"{feature.Name} are {(mode == RemovalMode.Auto ? "now" : "no longer")} {(feature == FeatureCatalog.Duplicates ? "hardlinked" : "removed")} automatically");
         if (hasNewOptions)
         {
             await RecordAsync($"Change the settings of {feature.Name}", Describe(options!));
-            if (feature == FeatureCatalog.Leftovers) await jobs.AddAsync([JobQueue.Create(JobKind.CheckLeftovers, new { }, "Look for leftovers", "The settings changed", user.UserName(), "check-leftovers")], ct);
-            if (feature == FeatureCatalog.Torrents) await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check the torrents", "The settings changed", user.UserName(), "check-torrents")], ct);
+            if (feature == FeatureCatalog.Leftovers) await jobs.AddAsync([JobQueue.Create(JobKind.CheckLeftovers, new { }, "Look for leftovers", "The settings were changed", user.UserName(), "check-leftovers")], ct);
+            if (feature == FeatureCatalog.Torrents) await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check torrents", "The settings were changed", user.UserName(), "check-torrents")], ct);
         }
 
         if (mode == RemovalMode.Auto && oldMode != RemovalMode.Auto) await (feature == FeatureCatalog.Leftovers ? leftovers.RunAutoAsync(null, ct) : duplicates.RunAutoAsync(ct));
@@ -147,9 +147,9 @@ public static class FeatureEndpoints
 
     private static string Describe(FeatureOptions options) => options switch
     {
-        TorrentOptions torrents => $"A torrent that is used for a part may go when that gives back at least {torrents.PartlyUsedGigabytes:0.##} GB",
-        LeftoverOptions leftovers => $"May go after {Text.Days(leftovers.MinimumDays)}: {(leftovers.Reasons.Count == 0 ? "nothing" : string.Join(", ", leftovers.Reasons))}",
-        DuplicateOptions duplicates => $"Looks every {Text.Days(duplicates.EveryDays)} at {duplicates.Hour:00}:00 for files of at least {Text.Number(duplicates.MinimumMegabytes)} MB",
+        TorrentOptions torrents => $"Partly used torrents can be removed when that frees up at least {torrents.PartlyUsedGigabytes:0.##} GB",
+        LeftoverOptions leftovers => $"Can be removed after {Text.Days(leftovers.MinimumDays)} without changes: {(leftovers.Reasons.Count == 0 ? "nothing" : string.Join(", ", leftovers.Reasons.Select(LeftoverCheck.Describe)))}",
+        DuplicateOptions duplicates => $"Looks for files of at least {Text.Number(duplicates.MinimumMegabytes)} MB every {(duplicates.EveryDays == 1 ? "day" : Text.Days(duplicates.EveryDays))} at {duplicates.Hour:00}:00",
         _ => "Saved"
     };
 }

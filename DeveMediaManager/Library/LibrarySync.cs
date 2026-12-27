@@ -38,11 +38,11 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         if (await db.IsEnabledAsync(FeatureCatalog.Series, ct)) kinds.Add(MediaKind.Series);
         if (kinds.Count == 0)
         {
-            log.Summarize("Nothing to do: the Movies and Series pages are both turned off.");
+            log.Summarize("Skipped: the Movies and Series pages are both turned off.");
             return;
         }
 
-        if (kinds.Count == 1) await log.InfoAsync($"Only {(kinds.Contains(MediaKind.Movie) ? "movies" : "series")}, because the other page is turned off");
+        if (kinds.Count == 1) await log.InfoAsync($"Syncing only {(kinds.Contains(MediaKind.Movie) ? "movies" : "series")}, because the {(kinds.Contains(MediaKind.Movie) ? "Series" : "Movies")} page is turned off");
         await checker.CheckAllAsync(ct);
         var inputs = new Dictionary<MediaKind, string>(); // What someone changes from here on isn't part of what this finds.
         foreach (var kind in kinds) inputs[kind] = await lists.GetInputsAsync(FeatureCatalog.For(kind), ct);
@@ -68,8 +68,8 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
 
         var total = await db.MediaItems.Where(m => kinds.Contains(m.Kind)).SumAsync(m => m.SizeBytes, ct);
         var count = await db.MediaItems.CountAsync(m => kinds.Contains(m.Kind), ct);
-        var failed = _problems.Count == 0 ? "" : $" {string.Join(" and ", await db.ServiceConnections.Where(c => _problems.Keys.Contains(c.Id)).Select(c => c.Name).ToListAsync(ct))} could not be read.";
-        log.Summarize($"{Count(count, "title")}, {Size(total)}. {Number(added)} new, {Number(removed)} gone, {Count(newPlays, "new play")}.{failed}");
+        var failed = _problems.Count == 0 ? "" : $" Unable to sync {Text.Join(await db.ServiceConnections.Where(c => _problems.Keys.Contains(c.Id)).Select(c => c.Name).ToListAsync(ct))}.";
+        log.Summarize($"{Count(count, "title")}, {Size(total)}. {Number(added)} added, {Number(removed)} removed, {Count(newPlays, "new play")}.{failed}");
         await posters.FetchMissingAsync(log, ct);
     }
 
@@ -82,7 +82,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             if (!kinds.Contains(kind)) continue;
 
             var existing = await db.AllMediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == id).ToDictionaryAsync(m => m.ExternalId, ct);
-            var entries = await ReadAsync(source, log, "The titles from the last sync stay.", async service =>
+            var entries = await ReadAsync(source, log, "Using the titles from the last sync.", async service =>
             {
                 var all = (await source.Integration.GetLibraryAsync(service, ct)).DistinctBy(e => e.ExternalId).ToList();
                 var onDisk = all.Where(e => e.SizeBytes > 0).ToDictionary(e => e.ExternalId);
@@ -109,7 +109,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             await LogChangesAsync(log, name, existing.Count == 0, fresh, gone);
             if (kind == MediaKind.Series) await SyncEpisodesAsync(source, log, ct);
             // Read while the titles are still there: the service forgets their history together with them.
-            await ReadAsync(source, log, "Which downloads were imported may be a bit behind.", async _ =>
+            await ReadAsync(source, log, "The import history may be out of date.", async _ =>
             {
                 await imports.SyncAsync(source, log, ct);
                 return source;
@@ -131,7 +131,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         foreach (var chunk in missing.Chunk(RequestsAtOnce))
         {
             var found = await Task.WhenAll(chunk.Select(async item => (item.Title, IsThere: await source.Integration.FindTitleAsync(service, item.Kind, item.ExternalId, ct) is not null)));
-            if (found.FirstOrDefault(item => item.IsThere).Title is { } title) throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} left {title} out of its list, although it still has it. So that list isn't complete.");
+            if (found.FirstOrDefault(item => item.IsThere).Title is { } title) throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} returned an incomplete list: {title} is missing from it, but still exists.");
         }
     }
 
@@ -177,7 +177,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
     {
         if (isFirstSync)
         {
-            if (fresh.Count > 0) await log.InfoAsync($"This is the first time {name} was read, so the titles are not listed one by one");
+            if (fresh.Count > 0) await log.InfoAsync($"First sync of {name}, so its titles are not listed individually");
             return;
         }
 
@@ -235,7 +235,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         static string Version(MediaItem item) => "3 " + string.Join(' ', item.Seasons.Where(s => s.EpisodeFileCount > 0).OrderBy(s => s.SeasonNumber).Select(s => $"{s.SeasonNumber}:{s.EpisodeFileCount}:{s.SizeBytes}"));
 
         var changed = (await db.AllMediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == source.Connection.Id).ToListAsync(ct)).Where(m => m.EpisodesVersion != Version(m)).ToList();
-        await ReadAsync(source, log, "Which episodes are on disk may be a bit behind for some series.", async service =>
+        await ReadAsync(source, log, "The episodes of some series may be out of date.", async service =>
         {
             foreach (var chunk in changed.Chunk(RequestsAtOnce))
             {
@@ -293,7 +293,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             var (name, id) = (server.Connection.Name, server.Connection.Id);
             var matcher = new MediaMatcher(await db.AllMediaItems.AsNoTracking().Where(m => managers.Contains(m.ServiceConnectionId)).ToListAsync(ct));
             var own = await db.AllMediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == id && kinds.Contains(m.Kind)).ToListAsync(ct);
-            var read = await ReadAsync(server, log, "Plays stay linked to the titles they were linked to.", async service =>
+            var read = await ReadAsync(server, log, "Using the libraries from the last sync.", async service =>
             {
                 var entries = await server.Integration.GetItemsAsync(service, kinds, ct);
                 if (entries.Count == 0 && own.Count > 0) throw SuddenlyEmpty(name, Titles(own.Count, null));
@@ -354,7 +354,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
                     }
 
                     await db.SaveChangesAsync(ct);
-                    if (unknown.Count > 0) await log.InfoAsync($"{name}: {Titles(unknown.Count, kind)} of these {(unknown.Count == 1 ? "is" : "are")} not in {(kind == MediaKind.Movie ? "Radarr" : "Sonarr")}", bytes: unknown.Sum(u => u.Library.SizeBytes));
+                    if (unknown.Count > 0) await log.InfoAsync($"{name}: {Titles(unknown.Count, kind)} not in {(kind == MediaKind.Movie ? "Radarr" : "Sonarr")}", bytes: unknown.Sum(u => u.Library.SizeBytes));
                     var stillThere = read.All.Where(e => e.Kind == kind).Select(e => e.Details.ExternalId).ToHashSet();
                     await LogChangesAsync(log, name, existing.Count == 0, fresh, gone.Where(m => !stillThere.Contains(m.ExternalId)).ToList());
                     result = result with { Added = result.Added + fresh.Count, Removed = result.Removed + gone.Count(m => !stillThere.Contains(m.ExternalId)) };
@@ -432,13 +432,13 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             var (name, id) = (source.Connection.Name, source.Connection.Id);
             // Everything is compared every time, because plays can also be corrected, imported or removed afterwards.
             var stored = (await db.MediaPlays.AsNoTracking().Where(p => p.ServiceConnectionId == id && kinds.Contains(p.Kind)).ToListAsync(ct)).ToDictionary(p => p.ExternalId);
-            var history = await ReadAsync(source, log, "The watch history from the last sync stays.", async service =>
+            var history = await ReadAsync(source, log, "Using the watch history from the last sync.", async service =>
             {
                 var found = await source.Integration.GetPlaysAsync(service, kinds, ct);
                 var foundById = found.Plays.ToDictionary(p => p.ExternalId);
                 var lost = stored.Values.Count(p => !foundById.TryGetValue(p.ExternalId, out var same) || same.WatchedAt != p.WatchedAt);
                 if (stored.Count >= ManyPlays && lost > stored.Count / 4)
-                    throw new ServiceException(ServiceProblem.BadAnswer, $"{Number(lost)} of the {Count(stored.Count, "play")} we know are suddenly gone from {name}. If you started over there, disconnect it here and connect it again.");
+                    throw new ServiceException(ServiceProblem.BadAnswer, $"{Number(lost)} of the {Count(stored.Count, "play")} from the last sync are missing from {name}. If its history was reset, disconnect it on the Services page and connect it again.");
                 return found;
             });
             if (history is null) continue;
@@ -466,7 +466,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             db.ChangeTracker.Clear();
             foreach (var gone in stored.Values.Select(p => p.Id).Chunk(500)) await db.MediaPlays.Where(p => gone.Contains(p.Id)).ExecuteDeleteAsync(ct);
 
-            await log.InfoAsync($"{name}: {Count(history.Plays.Count, "play")}, {Number(fresh)} new{(changed > 0 ? $", {Number(changed)} changed" : "")}{(stored.Count > 0 ? $", {Number(stored.Count)} removed there" : "")}");
+            await log.InfoAsync($"{name}: {Count(history.Plays.Count, "play")}, {Number(fresh)} new{(changed > 0 ? $", {Number(changed)} changed" : "")}{(stored.Count > 0 ? $", {Number(stored.Count)} removed" : "")}");
             total += fresh;
         }
 
@@ -544,7 +544,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         }
 
         await transaction.CommitAsync(ct);
-        if (unmatched > 0) await log.InfoAsync($"{Count(unmatched, "play")} of titles that are no longer in your library, or that have the same name as another one");
+        if (unmatched > 0) await log.InfoAsync($"Unable to match {Count(unmatched, "play")}: the title is no longer in your library, or its name is not unique");
         return loose;
     }
 
@@ -604,7 +604,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             foreach (var ids in group.Select(c => c.Id).Chunk(500)) await db.MediaPlays.Where(p => ids.Contains(p.Id)).ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDuplicate, group.Key), ct);
 
         var duplicates = await db.MediaPlays.CountAsync(p => p.IsDuplicate, ct);
-        if (duplicates > 0) await log.InfoAsync($"{Count(duplicates, "play")} known from two services, counted once");
+        if (duplicates > 0) await log.InfoAsync($"{Count(duplicates, "play was", "plays were")} reported by two services and counted once");
     }
 
     /// <summary>The media server behind every service. A service that doesn't say so must be about the only one there is.</summary>
@@ -625,7 +625,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
             var (name, id) = (source.Connection.Name, source.Connection.Id);
             var stored = db.MediaRequests.Where(r => r.ServiceConnectionId == id && db.AllMediaItems.Any(m => m.Id == r.MediaItemId && kinds.Contains(m.Kind)));
             var before = await stored.CountAsync(ct);
-            var requests = await ReadAsync(source, log, "The requests from the last sync stay.", async service =>
+            var requests = await ReadAsync(source, log, "Using the requests from the last sync.", async service =>
                 await source.Integration.GetRequestsAsync(service, kinds, ct) is { } found && (found.Count > 0 || before == 0) ? found : throw SuddenlyEmpty(name, Count(before, "request")));
             if (requests is null) continue;
 
@@ -671,7 +671,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         var connection = source.Connection;
         try
         {
-            if (connection.CheckSucceeded == false) throw new ServiceException(ServiceProblem.Unreachable, connection.CheckMessage ?? $"{connection.Name} doesn't work.");
+            if (connection.CheckSucceeded == false) throw new ServiceException(ServiceProblem.Unreachable, connection.CheckMessage ?? $"Unable to connect to {connection.Name}.");
             return await read(services.ToEndpoint(connection));
         }
         catch (ServiceException ex)
@@ -685,7 +685,7 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
     }
 
     private static ServiceException SuddenlyEmpty(string name, string before) =>
-        new(ServiceProblem.BadAnswer, $"{name} says that it has nothing at all, while there were {before} last time. That is probably a mistake. If it really is empty now, disconnect it here and connect it again.");
+        new(ServiceProblem.BadAnswer, $"{name} returned nothing, but had {before} during the last sync. If it really is empty now, disconnect it on the Services page and connect it again.");
 
     private string Now() => time.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 

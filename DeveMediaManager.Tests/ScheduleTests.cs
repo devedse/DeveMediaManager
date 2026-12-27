@@ -74,7 +74,7 @@ public class ScheduleTests
         app.Clock.Advance(TimeSpan.FromMinutes(59));
         Assert.IsNull(await FindDueAsync(app));
         app.Clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.AreEqual("Not everything could be read the last time", await GetReasonAsync(app));
+        Assert.AreEqual("The last sync was incomplete", await GetReasonAsync(app));
     }
 
     [TestMethod]
@@ -83,10 +83,10 @@ public class ScheduleTests
         await using var app = await TestApp.StartAsync();
         await app.AddServicesAsync("radarr");
         await app.ChangeAsync(db => db.Settings.ExecuteDeleteAsync());
-        Assert.AreEqual("Nothing was copied from the services yet", await GetReasonAsync(app));
+        Assert.AreEqual("First sync", await GetReasonAsync(app));
         await app.SyncAsync();
         await app.ChangeAsync(db => db.Settings.Where(s => s.Key == LibrarySync.AttemptedAtSetting).ExecuteDeleteAsync());
-        Assert.AreEqual("This version looks at more than the one before", await GetReasonAsync(app));
+        Assert.AreEqual("First sync after the update", await GetReasonAsync(app));
     }
 
     [TestMethod]

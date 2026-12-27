@@ -47,7 +47,7 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
         {
             db.ServiceConnections.Remove(connection);
             await db.SaveChangesAsync();
-            if (titles + plays + requests > 0) await log.InfoAsync($"This app forgot what it had copied from {connection.Name}: {titles} titles, {plays} plays and {requests} requests");
+            if (titles + plays + requests > 0) await log.InfoAsync($"Deleted the data that was synced from {connection.Name}: {titles} titles, {plays} plays and {requests} requests");
             await SignOutAsync(connection);
             log.Summarize($"{connection.Name} is no longer connected. Nothing was changed in {connection.Name} itself.");
         });
@@ -78,9 +78,9 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
 
         await activities.RunAsync(new(ActivityKind.Services, $"{(isNew ? "Connect" : "Change")} {connection.Name}", reason, user), async log =>
         {
-            log.Summarize(check.Succeeded ? $"Connected to {check.Message}" : $"Saved, but not working yet. {check.Message}");
-            if (check.Succeeded) await log.InfoAsync($"Test succeeded: {check.Message}", connection.Url);
-            else await log.WarnAsync($"Test failed: {check.Message}", connection.Url);
+            log.Summarize(check.Succeeded ? $"Connected to {check.Message}" : $"Saved, but the connection test failed. {check.Message}");
+            if (check.Succeeded) await log.InfoAsync($"Connection test successful: {check.Message}", connection.Url);
+            else await log.WarnAsync($"Connection test failed: {check.Message}", connection.Url);
         });
         if (syncAfter && check.Succeeded && services.FindIntegration(connection.Type) is not IDownloadSource) sync.Request($"{connection.Name} was {(isNew ? "connected" : "changed")}", user);
         return new SaveResult(null, connection, check);
@@ -95,9 +95,9 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
         var url = input.Url?.Trim().TrimEnd('/') ?? "";
         if (url.Length == 0) return "Enter the address.";
         if (!url.Contains("://")) url = "http://" + url;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https")) return $"That is not an address. It looks like http://192.168.1.10:{definition.DefaultPort}.";
-        if (parsed.UserInfo.Length > 0) return "Enter the address without a username and password in it.";
-        if (parsed.Query.Length > 0 || parsed.Fragment.Length > 0) return "Enter only the address, without anything after a ? or #.";
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https")) return $"Enter a valid address, such as http://192.168.1.10:{definition.DefaultPort}.";
+        if (parsed.UserInfo.Length > 0) return "The address can't contain a username or password.";
+        if (parsed.Query.Length > 0 || parsed.Fragment.Length > 0) return "The address can't contain a ? or #.";
 
         connection.Url = url;
         connection.Name = string.IsNullOrWhiteSpace(input.Name) ? definition.Name : input.Name.Trim();
@@ -133,7 +133,7 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
 
     private string? ApplySignIn(Guid id, ServiceConnection connection)
     {
-        if (signIns.Find(id)?.Token is not { } token) return "The sign-in at Plex took too long. Start it again.";
+        if (signIns.Find(id)?.Token is not { } token) return "The Plex sign-in has expired. Sign in again.";
         connection.EncryptedApiKey = secrets.Protect(token);
         connection.HasOwnSignIn = true;
         return null;
@@ -144,7 +144,7 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
         var others = await db.ServiceConnections.AsNoTracking().Where(c => c.Id != connection.Id).ToListAsync(ct);
         if (others.FirstOrDefault(c => c.Type == connection.Type && c.Url.Equals(connection.Url, StringComparison.OrdinalIgnoreCase)) is { } same) return $"This address is already connected as {same.Name}.";
         if (!others.Any(c => c.Name.Equals(connection.Name, StringComparison.OrdinalIgnoreCase))) return null;
-        if (!string.IsNullOrWhiteSpace(input.Name) && connection.Id != 0) return $"There is already a service called {connection.Name}. Choose another name.";
+        if (!string.IsNullOrWhiteSpace(input.Name) && connection.Id != 0) return $"A service with the name {connection.Name} already exists. Choose another name.";
 
         // Names show up in lists and in the log, so they have to tell the servers apart.
         var name = connection.Name;

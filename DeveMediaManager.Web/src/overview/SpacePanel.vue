@@ -5,6 +5,7 @@ import { api, type ActivityKind, type Kind, type Space } from '@/api'
 import MonthColumns from '@/charts/MonthColumns.vue'
 import ModeBadge from '@/components/ModeBadge.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import { formatNumber, formatSize, plural } from '@/format'
 import { applyFilters, prepare, readFilters } from '@/library/filters'
 import { readKept } from '@/library/rules'
@@ -62,31 +63,34 @@ const months = computed(() =>
         <div class="small soft num">{{ formatSize(used) }} of {{ formatSize(space.totalBytes) }} used, {{ formatNumber(Math.round(usedShare * 100)) }}%</div>
       </template>
       <template v-else-if="space">
-        <p class="small soft"><v-icon :icon="mdiHarddisk" size="18" class="mr-1" />The app can't see your files yet. Connect your media folder to see how full the disk is, and to clean up torrents, leftovers and duplicates.</p>
-        <router-link to="/settings/folders" class="font-weight-bold">Show me how</router-link>
+        <p class="small soft"><v-icon :icon="mdiHarddisk" size="18" class="mr-1" />Media folder not mounted. Mount it to see the disk usage and to clean up torrents, leftovers and duplicates.</p>
+        <router-link to="/settings/folders" class="font-weight-bold">Show instructions</router-link>
       </template>
       <template v-else><div class="value"><PlaceHolder :width="130" /></div><PlaceHolder height="10px" /></template>
     </section>
 
     <section class="panel ready">
-      <h2>What can go now</h2>
-      <div v-if="space && isLoaded" class="rows">
-        <router-link v-for="row in rows" :key="row.key" :to="row.to">
-          <span class="name"><span class="truncate font-weight-bold">{{ row.title }}</span><ModeBadge :mode="row.mode" :is-paused="row.isPaused" /></span>
-          <span class="small soft note">{{ row.note }}</span>
-          <span class="num font-weight-bold size">{{ row.bytes ? formatSize(row.bytes) : '–' }}</span>
-          <v-icon :icon="mdiChevronRight" size="18" class="soft" />
-        </router-link>
-        <p v-if="withoutRules.length > 0" class="small soft hint">Make a rule on {{ withoutRules.map(({ key }) => features[key]!.name).join(' or ') }} to see here what nobody watches anymore.</p>
+      <h2>Ready to clean up</h2>
+      <div v-if="space && isLoaded" class="rows-box">
+        <div class="rows">
+          <router-link v-for="row in rows" :key="row.key" :to="row.to">
+            <span class="name"><span class="truncate font-weight-bold">{{ row.title }}</span><ModeBadge :mode="row.mode" :is-paused="row.isPaused" /></span>
+            <span class="small soft note">{{ row.note }}</span>
+            <span class="num font-weight-bold size">{{ row.bytes ? formatSize(row.bytes) : '–' }}</span>
+            <v-icon :icon="mdiChevronRight" size="18" class="soft" />
+          </router-link>
+          <p v-if="withoutRules.length > 0" class="small soft hint">Add a rule on {{ withoutRules.map(({ key }) => features[key]!.name).join(' or ') }} to list titles that are no longer watched.</p>
+        </div>
+        <ScrollBars />
       </div>
       <div v-else class="rows"><div v-for="i in 4" :key="i" class="loading"><PlaceHolder height="18px" /></div></div>
     </section>
 
     <section class="panel freed">
-      <h2>Given back</h2>
+      <h2>Space freed</h2>
       <template v-if="space">
-        <div class="value">{{ formatSize(space.freedBytes) }} <span class="unit soft">so far</span></div>
-        <div class="chart"><MonthColumns v-if="space.freedBytes > 0" :months="months" name="Given back per month" /><p v-else class="small soft">Nothing was removed yet. Every month gets a column here.</p></div>
+        <div class="value">{{ formatSize(space.freedBytes) }} <span class="unit soft">in total</span></div>
+        <div class="chart"><MonthColumns v-if="space.freedBytes > 0" :months="months" name="Space freed per month" /><p v-else class="small soft">Nothing has been removed yet. This will show the space freed per month.</p></div>
       </template>
       <template v-else><div class="value"><PlaceHolder :width="130" /></div><div class="chart"><PlaceHolder height="100%" /></div></template>
     </section>
@@ -104,7 +108,7 @@ const months = computed(() =>
 .panel {
   display: flex;
   flex-direction: column;
-  height: 296px; /* Room for six things that can go. With more it scrolls. */
+  height: 252px; /* Room for five things that can go. With more it scrolls. */
   overflow: hidden;
 }
 
@@ -146,11 +150,17 @@ h2 {
   background: rgb(var(--v-theme-warning));
 }
 
-.rows {
+.rows-box {
   flex: 1 1 0;
-  margin: 0 -10px -8px;
+  margin: 0 -18px -8px -10px;
+  min-height: 0;
+  position: relative;
+}
+
+.rows {
+  height: 100%;
   overflow-y: auto;
-  scrollbar-width: thin;
+  padding-right: 8px;
 }
 
 .rows > a {
@@ -211,6 +221,10 @@ h2 {
 
   .ready {
     grid-row: auto;
+  }
+
+  .disk {
+    height: 184px;
   }
 
   .note {

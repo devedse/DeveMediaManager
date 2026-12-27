@@ -11,10 +11,10 @@ const libraries = computed(() => [...new Set(props.folders.flatMap((folder) => f
 </script>
 
 <template>
-  <section class="panel hidden" aria-label="Folders that can't be seen">
+  <section class="panel hidden" aria-label="Unavailable library folders">
     <div>
-      <h2 class="panel-title d-flex align-center ga-2 mb-1"><v-icon :icon="mdiEyeOffOutline" color="warning" size="22" />The app can't see all of your library</h2>
-      <p class="soft">What it can't see may still use a download. Until that is known, no torrent or leftover is called unneeded.</p>
+      <h2 class="panel-title d-flex align-center ga-2 mb-1"><v-icon :icon="mdiEyeOffOutline" color="warning" size="22" />Some library folders are unavailable</h2>
+      <p class="soft">DeveMediaManager can't tell which downloads are still in use there. Until this is fixed, no torrents or leftovers are marked as unused.</p>
     </div>
     <div v-for="group in groups" :key="group.because" class="part">
       <h3>{{ group.title }}</h3>
@@ -25,8 +25,8 @@ const libraries = computed(() => [...new Set(props.folders.flatMap((folder) => f
     </div>
     <div v-if="librariesPage" class="part leave">
       <div>
-        <h3>Or leave them out</h3>
-        <p class="small soft">For recordings and home videos, which never come from a download. {{ libraries.length ? `These are in ${listOf(libraries)}.` : 'You choose which libraries this app looks at.' }}</p>
+        <h3>Or exclude the libraries</h3>
+        <p class="small soft">For recordings and home videos that were never downloaded. {{ libraries.length ? `These folders are part of ${listOf(libraries)}.` : 'Choose which libraries DeveMediaManager uses.' }}</p>
       </div>
       <v-btn color="primary" height="40" :to="librariesPage">Choose libraries</v-btn>
     </div>

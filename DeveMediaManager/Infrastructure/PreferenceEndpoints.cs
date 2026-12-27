@@ -23,7 +23,7 @@ public static class PreferenceEndpoints
         api.MapPut("/preferences/{key:maxlength(100)}", async (string key, JsonElement value, AppDbContext db, ClaimsPrincipal user) =>
         {
             var json = value.GetRawText();
-            if (json.Length > MaximumLength) return Results.Problem("That is too much to store.", statusCode: StatusCodes.Status400BadRequest);
+            if (json.Length > MaximumLength) return Results.Problem("This preference is too large to save.", statusCode: StatusCodes.Status400BadRequest);
 
             var id = user.UserId();
             var preference = await db.UserPreferences.FindAsync(id, key);

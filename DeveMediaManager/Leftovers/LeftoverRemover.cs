@@ -19,7 +19,7 @@ public sealed class LeftoverRemover(AppDbContext db, ServiceStore services, Left
     {
         if (await db.Leftovers.AsNoTracking().FirstOrDefaultAsync(l => l.Path == job.Path, ct) is not { } known)
         {
-            log.Summarize("It was gone already.");
+            log.Summarize("Nothing to remove: it no longer exists.");
             return;
         }
 
@@ -27,7 +27,7 @@ public sealed class LeftoverRemover(AppDbContext db, ServiceStore services, Left
         if (await check.LookAgainAsync(known, log, ct) is not { } leftover)
         {
             await ForgetAsync(known, ct);
-            log.Summarize("It was gone already.");
+            log.Summarize("Nothing to remove: it no longer exists.");
             return;
         }
 
@@ -35,23 +35,23 @@ public sealed class LeftoverRemover(AppDbContext db, ServiceStore services, Left
         if (job.IsAutomatic && (!leftover.CanGo || setting is not { Enabled: true, Mode: RemovalMode.Auto, Auto.PausedBecause: null }))
         {
             await check.StoreAsync(leftover, ct);
-            log.Summarize($"It stays: the settings of the Leftovers page don't let it go anymore. {leftover.Explanation}");
+            log.Summarize(leftover.CanGo ? "Not removed: Auto is turned off or paused for leftovers." : $"Not removed: it no longer matches the settings of the Leftovers page. {leftover.Explanation}");
             return;
         }
 
         if (leftover.Reason == LeftoverReason.Busy || LeftoverCheck.SeenOf(leftover) != job.Seen)
         {
             await check.StoreAsync(leftover, ct); // So the page tells what is known now as well.
-            throw new RemovalException(leftover.Reason == LeftoverReason.Busy ? $"{leftover.Name} is still busy, so it stays. {leftover.Explanation}"
-                : $"What is known about {leftover.Name} changed since {(job.IsAutomatic ? "the last check" : "it was chosen")}, so it stays. Look at it again first. This is known now: {leftover.Explanation}");
+            throw new RemovalException(leftover.Reason == LeftoverReason.Busy ? $"Not removed. {leftover.Explanation}"
+                : $"Not removed: {leftover.Name} has changed since {(job.IsAutomatic ? "the last check" : "you selected it")}. {leftover.Explanation}");
         }
 
-        var freed = await files.RemoveAsync(leftover.Path, leftover.Files, leftover.Explanation.TrimEnd('.'), log);
+        var freed = await files.RemoveAsync(leftover.Path, leftover.Files, log);
         await RejectAsync(leftover, log, ct);
         if (job.IsAutomatic && setting is { Auto.Confirmed: > 0 }) setting.Auto.Confirmed--;
         await db.SaveChangesAsync(ct);
         await ForgetAsync(leftover, ct);
-        log.Summarize($"{(freed > 0 ? $"{Text.Size(freed)} is free again." : "This gave no space back.")} {leftover.Explanation}");
+        log.Summarize($"{(freed > 0 ? $"Freed {Text.Size(freed)}." : "Removed, but no space was freed.")} {leftover.Explanation}");
     }
 
     /// <summary>The same thing can be downloaded again since the last check, in the same folder.</summary>
@@ -65,7 +65,7 @@ public sealed class LeftoverRemover(AppDbContext db, ServiceStore services, Left
                 // The place of a torrent with one file is that of the file, so its folder is somewhere in the middle.
                 (source.Integration is ITorrentSource || entry.State is DownloadState.Downloading or DownloadState.Paused) && (entry.Name == leftover.Name || entry.Folder?.Split(['/', '\\']).Contains(leftover.Name) == true)
                 && !(source.Integration is ITorrentSource && above.Contains(entry.Folder?.Split(['/', '\\']).LastOrDefault())));
-            if (busy is not null) throw new RemovalException($"{source.Connection.Name} is using {leftover.Name} again, so it stays.");
+            if (busy is not null) throw new RemovalException($"Not removed: {leftover.Name} is in use by {(busy.Name == leftover.Name ? "a" : "the")} {(source.Integration is ITorrentSource ? "torrent" : "download")}{(busy.Name == leftover.Name ? "" : $" {busy.Name}")} in {source.Connection.Name}.");
         }
     }
 
@@ -81,11 +81,11 @@ public sealed class LeftoverRemover(AppDbContext db, ServiceStore services, Left
             var queued = (await source.Integration.GetQueueAsync(service, ct)).FirstOrDefault(entry => entry.Id == queueId && entry.DownloadId == leftover.QueueDownloadId && (entry.DownloadId is not null || entry.Title == leftover.Name || entry.Path?.EndsWith(leftover.Name, StringComparison.Ordinal) == true));
             if (queued is null) return;
             await source.Integration.RejectDownloadAsync(service, queueId, ct);
-            await log.InfoAsync($"{source.Connection.Name} will not take this one again, and looks for another");
+            await log.InfoAsync($"Added the release to the blocklist of {source.Connection.Name}, which will search for another one");
         }
         catch (ServiceException ex)
         {
-            await log.WarnAsync($"{ex.Message} So {source.Connection.Name} may still be waiting for it.");
+            await log.WarnAsync($"{ex.Message} The download may still be in the queue of {source.Connection.Name}.");
         }
     }
 }

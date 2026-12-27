@@ -29,7 +29,7 @@ function show(event: MouseEvent, part: Part) {
 </script>
 
 <template>
-  <div>
+  <div class="usage-bar">
     <div class="bar" aria-hidden="true" @mouseleave="tip = null">
       <span v-for="part in shown" :key="part.key" class="part" :class="{ off: chosen !== null && chosen !== part.key }" :style="{ background: part.color, flexGrow: part.bytes / total }" @mousemove="show($event, part)" @click="toggle(part.key)" />
     </div>
@@ -37,8 +37,8 @@ function show(event: MouseEvent, part: Part) {
       <button v-for="part in parts" :key="part.key" type="button" :disabled="isLoading" :aria-pressed="chosen === part.key" @click="toggle(part.key)">
         <span class="title"><span class="key" :style="{ background: part.color }" />{{ part.title }}</span>
         <span class="size num"><PlaceHolder v-if="isLoading" :width="80" /><template v-else>{{ formatSize(part.bytes) }}</template></span>
-        <span class="small soft num"><PlaceHolder v-if="isLoading" :width="64" /><template v-else>{{ plural(part.count, what) }}</template></span>
-        <span class="small soft truncate text">{{ part.text }}</span>
+        <span class="small soft num count"><PlaceHolder v-if="isLoading" :width="64" /><template v-else>{{ plural(part.count, what) }}</template></span>
+        <span class="small soft text">{{ part.text }}</span>
       </button>
     </div>
     <ChartTip v-if="tip" :x="tip.x" :y="tip.y"><strong>{{ formatSize(tip.part.bytes) }}</strong>{{ tip.part.title }}, {{ plural(tip.part.count, what) }}, {{ share(tip.part) }}</ChartTip>
@@ -119,9 +119,50 @@ button[aria-pressed='true'] {
   line-height: 1.4;
 }
 
-@media (max-width: 700px) {
+.usage-bar {
+  container-type: inline-size;
+}
+
+/* A line for each on a smaller screen. */
+@container (max-width: 700px) {
   .legend {
-    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  button {
+    align-items: center;
+    display: grid;
+    gap: 12px;
+    grid-template: 'title text count size' / 158px minmax(0, 1fr) 96px 72px;
+    padding: 5px 10px;
+  }
+
+  .title {
+    grid-area: title;
+  }
+
+  .text {
+    grid-area: text;
+  }
+
+  .count {
+    grid-area: count;
+    text-align: end;
+  }
+
+  .size {
+    font-size: 0.9375rem;
+    grid-area: size;
+    letter-spacing: 0;
+    text-align: end;
+  }
+}
+
+@container (max-width: 480px) {
+  button {
+    gap: 8px;
+    grid-template: 'title count size' / minmax(0, 1fr) 82px 62px;
   }
 
   .text {

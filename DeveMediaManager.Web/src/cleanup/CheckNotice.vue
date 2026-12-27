@@ -12,7 +12,7 @@ const found = computed(() => splitProblem(props.problem))
   <section class="panel notice" role="status">
     <v-icon :icon="mdiAlert" size="26" color="warning" />
     <p><template v-for="(part, i) in found.parts" :key="i"><span v-if="i % 2" class="path-part">{{ part }}</span><template v-else>{{ part }}</template></template> {{ effect }}</p>
-    <v-btn v-if="found.isAboutFolders" color="primary" height="40" to="/settings/folders">Look at the folders</v-btn>
+    <v-btn v-if="found.isAboutFolders" color="primary" height="40" to="/settings/folders">Check folders</v-btn>
   </section>
 </template>
 

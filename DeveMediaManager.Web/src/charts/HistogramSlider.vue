@@ -37,7 +37,7 @@ function move(value: number[]) {
   <div class="histogram-slider">
     <v-menu v-model="isOpen" :close-on-content-click="false" location="bottom end">
       <template #activator="{ props: activator }">
-        <button type="button" class="head" v-bind="activator" :title="`Type the exact values for ${slider.title.toLowerCase()}`">
+        <button type="button" class="head" v-bind="activator" :title="`Enter exact values for ${slider.title.toLowerCase()}`">
           <span class="title">{{ slider.title }}</span>
           <span class="small truncate" :class="model ? 'chosen' : 'soft'">{{ text }}</span>
         </button>

@@ -18,7 +18,7 @@ const problem = ref('')
 const busy = ref<'read' | 'import' | null>(null)
 const picker = ref<HTMLInputElement>()
 
-const title = computed(() => (results.value ? 'Import finished' : found.value ? 'What should come over?' : 'Import from Maintainerr'))
+const title = computed(() => (results.value ? 'Import finished' : found.value ? 'Select services to import' : 'Import from Maintainerr'))
 
 watch(isOpen, (open) => {
   if (!open) return
@@ -70,11 +70,11 @@ const start = () =>
       </header>
 
       <div v-if="!found" class="body">
-        <p class="soft">This copies the addresses and keys of your services, so you don't have to enter them again. Nothing changes in Maintainerr.</p>
+        <p class="soft">This copies the addresses and API keys of your services, so you don't have to enter them again. Maintainerr itself isn't changed.</p>
         <form @submit.prevent="read(url)">
           <FormField label="Address of Maintainerr">
             <template #default="{ id }"><v-text-field :id="id" v-model="url" placeholder="http://192.168.1.10:6246" autocomplete="off" inputmode="url" spellcheck="false" autofocus /></template>
-            <template #help>The app reads the settings straight from there.</template>
+            <template #help>DeveMediaManager reads the settings directly from Maintainerr.</template>
           </FormField>
           <v-btn type="submit" color="primary" height="40" class="mt-4" :loading="busy === 'read'" :disabled="!url.trim()">Read settings</v-btn>
         </form>
@@ -87,7 +87,7 @@ const start = () =>
       </div>
 
       <div v-else class="body">
-        <p v-if="found.services.length === 0" class="soft">There are no services set up in this Maintainerr.</p>
+        <p v-if="found.services.length === 0" class="soft">No services are configured in this Maintainerr.</p>
         <ul>
           <li v-for="service in found.services" :key="service.index">
             <v-checkbox v-if="!results" v-model="chosen" :value="service.index" :disabled="service.connectedAs !== null" :aria-label="service.name" class="flex-grow-0" />
@@ -100,8 +100,8 @@ const start = () =>
             </span>
           </li>
         </ul>
-        <p v-if="!results" class="small soft">Plex is not in the list: sign in with your Plex account on its own page. That way the app finds your server again when its address changes.</p>
-        <p v-else class="small soft">A sync has started. Services that don't work yet were saved, so you can fix them on their own page.</p>
+        <p v-if="!results" class="small soft">Plex is not listed. Sign in with your Plex account on the Plex page instead, so your server is found again when its address changes.</p>
+        <p v-else class="small soft">A sync has started. Services that failed were saved as well, so you can fix them on their own page.</p>
       </div>
 
       <p v-if="problem" class="problem" role="alert"><v-icon :icon="mdiAlertCircle" size="18" /> {{ problem }}</p>

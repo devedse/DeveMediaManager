@@ -73,7 +73,7 @@ public sealed class ActivityRunner(IDbContextFactory<AppDbContext> dbFactory, Ti
         }
         catch (Exception ex)
         {
-            var reason = ex is OperationCanceledException ? "Stopped before it was finished." : ex.Message;
+            var reason = ex is OperationCanceledException ? "Cancelled before it was finished." : ex.Message;
             await log.ErrorAsync(reason);
             await FinishAsync(activity.Id, ActivityStatus.Failed, log.Summary ?? reason);
             throw;

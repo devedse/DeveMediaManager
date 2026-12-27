@@ -21,7 +21,7 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
         var sources = await services.GetAsync<ITorrentSource>(ct);
         if (sources.Count == 0 || !await db.IsEnabledAsync(FeatureCatalog.Torrents, ct))
         {
-            if (isOwnActivity) log.Summarize(sources.Count == 0 ? "Nothing to do: no torrent client is connected." : "Nothing to do: the Torrents page is turned off.");
+            if (isOwnActivity) log.Summarize(sources.Count == 0 ? "Skipped: no torrent client is connected." : "Skipped: the Torrents page is turned off.");
             return;
         }
 
@@ -29,7 +29,7 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
         var seen = new List<(ConfiguredService<ITorrentSource> Source, List<SeenTorrent> Torrents)>();
         string? problem = null;
         var scan = disk.IsThere ? await disk.ScanAsync(ct) : null;
-        if (scan is null) await log.InfoAsync("The media folder isn't connected to this app, so it can't see what still uses the torrents");
+        if (scan is null) await log.InfoAsync("The media folder isn't mounted, so DeveMediaManager can't check which torrents are still in use");
         foreach (var source in sources)
         {
             try
@@ -40,7 +40,7 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
             {
                 db.ChangeTracker.Clear();
                 problem = ex.Message;
-                await log.ErrorAsync($"{ex.Message} What was known about its torrents stays.");
+                await log.ErrorAsync($"{ex.Message} Using the results of the last check for {source.Connection.Name}.");
             }
         }
 
@@ -62,8 +62,8 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
 
         if (seen.Count == sources.Count) await lists.SetAsync(FeatureCatalog.Torrents, inputs);
         await lists.SetProblemAsync(FeatureCatalog.Torrents, problem ?? library?.Problem ?? imports.ProblemForPage);
-        await log.InfoAsync(records.GroupBy(r => r.Use).OrderBy(g => g.Key).Select(g => new ActivityLine($"Torrents {Describe(g.Key)}: {Text.Number(g.Count())}", null, g.Sum(r => r.SizeBytes))));
-        if (isOwnActivity) log.Summarize($"{Text.Count(records.Count, "torrent")}, {Text.Size(records.Sum(r => r.SizeBytes))}. {Text.Count(records.Count(r => r.CanGo), "can go", "can go")}, which gives back {Text.Size(records.Where(r => r.CanGo).Sum(r => r.FreesBytes))}.");
+        await log.InfoAsync(records.GroupBy(r => r.Use).OrderBy(g => g.Key).Select(g => new ActivityLine($"{Describe(g.Key)}: {Text.Count(g.Count(), "torrent")}", null, g.Sum(r => r.SizeBytes))));
+        if (isOwnActivity) log.Summarize($"{Text.Count(records.Count, "torrent")}, {Text.Size(records.Sum(r => r.SizeBytes))}. {Text.CanBeRemoved(records.Count(r => r.CanGo), records.Where(r => r.CanGo).Sum(r => r.FreesBytes))}");
         await RunRulesAsync(log, ct);
     }
 
@@ -98,13 +98,13 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
 
     private static string Describe(TorrentUse use) => use switch
     {
-        TorrentUse.Downloading => "that are not finished",
-        TorrentUse.WaitingForImport => "that wait to be imported",
-        TorrentUse.InUse => "in use",
-        TorrentUse.PartlyInUse => "partly in use",
-        TorrentUse.NoLongerNeeded => "that are no longer needed",
-        TorrentUse.NeverImported => "that were never imported",
-        _ => "that nothing is known about"
+        TorrentUse.Downloading => "Downloading",
+        TorrentUse.WaitingForImport => "Waiting to be imported",
+        TorrentUse.InUse => "In use",
+        TorrentUse.PartlyInUse => "Partly in use",
+        TorrentUse.NoLongerNeeded => "No longer needed",
+        TorrentUse.NeverImported => "Never imported",
+        _ => "Unknown"
     };
 
     /// <summary>Remembers what was found out about one torrent, so the page tells why it stays.</summary>
@@ -142,8 +142,8 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
             rule.Auto.LastRunAt = now;
             if (ready.Count > rule.Auto.MostAtOnce(all.Count))
             {
-                rule.Auto.PausedBecause = $"Suddenly {Text.Count(ready.Count, "torrent")} can go, while no more than {Text.Number(rule.Auto.MostAtOnce(all.Count))} at once is normal. Look at the list, and turn it on again if it is right.";
-                if (log is not null) await log.WarnAsync($"The rule for {rule.Tracker} is paused. {rule.Auto.PausedBecause}");
+                rule.Auto.PausedBecause = Text.TooMany(Text.Count(ready.Count, "torrent"), rule.Auto.MostAtOnce(all.Count));
+                if (log is not null) await log.WarnAsync($"Paused the rule for {rule.Tracker}. {rule.Auto.PausedBecause}");
             }
             else
             {
@@ -156,5 +156,5 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
     }
 
     public static Job CreateJob(TorrentRecord torrent, bool isAutomatic, string triggeredBy, string group) => JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, isAutomatic ? torrent.Tracker : null, TorrentJudge.SeenOf(torrent)),
-        $"Remove the torrent {torrent.Name}", isAutomatic ? torrent.Explanation : $"Chosen by hand. {torrent.Explanation}", triggeredBy, group);
+        $"Remove the torrent {torrent.Name}", isAutomatic ? torrent.Explanation : $"Selected manually. {torrent.Explanation}", triggeredBy, group);
 }

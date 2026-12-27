@@ -28,10 +28,9 @@ const highest = computed(() => Math.max(1, ...props.bars.map((bar) => bar.value)
       :type="bar.isLink ? 'button' : undefined"
       @click="bar.isLink && $emit('choose', bar.key)"
     >
-      <span class="d-flex justify-space-between ga-3">
-        <span class="truncate">{{ bar.label }}</span>
-        <span class="flex-shrink-0 num"><span v-if="bar.note" class="soft mr-3">{{ bar.note }}</span>{{ bar.text }}</span>
-      </span>
+      <span class="truncate label" :title="bar.label">{{ bar.label }}</span>
+      <span class="num soft note">{{ bar.note }}</span>
+      <span class="num">{{ bar.text }}</span>
       <span class="track"><span class="fill" :class="{ muted: bar.isMuted }" :style="{ width: `${(bar.value / highest) * 100}%` }" /></span>
     </component>
   </div>
@@ -39,6 +38,7 @@ const highest = computed(() => Math.max(1, ...props.bars.map((bar) => bar.value)
 
 <style scoped>
 .bar-list {
+  container-type: inline-size;
   display: grid;
   gap: 6px;
   grid-template-columns: minmax(0, 1fr);
@@ -46,8 +46,10 @@ const highest = computed(() => Math.max(1, ...props.bars.map((bar) => bar.value)
 
 .item {
   border-radius: 8px;
-  display: block;
+  display: grid;
   font-size: 0.875rem;
+  gap: 5px 12px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   margin: 0 -8px;
   padding: 4px 8px 6px;
   text-align: start;
@@ -64,9 +66,32 @@ const highest = computed(() => Math.max(1, ...props.bars.map((bar) => bar.value)
 }
 
 .track {
-  display: block;
+  align-self: center;
+  grid-column: 1 / -1;
   height: 8px;
-  margin-top: 5px;
+}
+
+/* In a small panel the name has a line of its own with the value. All bars stay as wide, so they can be compared. */
+@container (max-width: 380px) {
+  .item {
+    gap: 1px 12px;
+    grid-template-columns: minmax(0, 1fr) 84px;
+  }
+
+  .item > .num:not(.note) {
+    text-align: end;
+  }
+
+  .note {
+    font-size: 0.8125rem;
+    grid-area: 2 / 2;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .track {
+    grid-area: 2 / 1;
+  }
 }
 
 .fill {

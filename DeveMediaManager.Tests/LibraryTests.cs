@@ -52,7 +52,7 @@ public class LibraryTests
         Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.MediaItemId == null)));
 
         var again = await app.SyncAsync();
-        StringAssert.Contains(again.Summary, "0 new, 0 gone, 0 new plays");
+        StringAssert.Contains(again.Summary, "0 added, 0 removed, 0 new plays");
         Assert.IsFalse(again.Steps.Any(s => s.Message.Contains("poster") || s.Message.Contains("changed")), Describe(again));
     }
 
@@ -86,7 +86,7 @@ public class LibraryTests
         Assert.AreEqual(ActivityStatus.Warning, activity.Status);
         Assert.AreEqual(before, await CountAsync(app));
         Assert.AreEqual(Sources.Length, await app.QueryAsync(db => db.ServiceConnections.CountAsync(c => c.SyncProblem != null)));
-        StringAssert.Contains(activity.Summary, "could not be read");
+        StringAssert.Contains(activity.Summary, "Unable to sync plex, radarr, sonarr, tautulli and seerr.");
     }
 
     [TestMethod]
@@ -133,7 +133,7 @@ public class LibraryTests
         app.Fakes.Titles.Add(fresh);
         var activity = await app.SyncAsync();
 
-        StringAssert.Contains(activity.Summary, "1 new, 70 gone");
+        StringAssert.Contains(activity.Summary, "1 added, 70 removed");
         foreach (var title in gone) Assert.IsTrue(activity.Steps.Any(s => s.Message == $"No longer in radarr: {title.Title}" && s.Bytes == title.SizeBytes && s.Path == title.Folder), title.Title);
         Assert.IsTrue(activity.Steps.Any(s => s.Message == "New: Brand New"));
         var watched = gone.First(g => app.Fakes.Plays.Any(play => play.Title == g)).Title;
@@ -179,7 +179,7 @@ public class LibraryTests
         app.Fakes.Plays.RemoveAll(many.Contains);
         var activity = await app.SyncAsync();
         Assert.AreEqual(ActivityStatus.Warning, activity.Status);
-        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("are suddenly gone from tautulli")));
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("are missing from tautulli")));
         Assert.AreEqual(left, await app.QueryAsync(db => db.MediaPlays.CountAsync()), "otherwise a movie would look as if nobody watched it");
     }
 
@@ -216,14 +216,14 @@ public class LibraryTests
 
         var activity = await app.SyncAsync();
 
-        StringAssert.Contains(Describe(activity), "Only movies");
+        StringAssert.Contains(Describe(activity), "Syncing only movies");
         Assert.IsFalse(await app.QueryAsync(db => db.MediaItems.AnyAsync(m => m.Kind == MediaKind.Series)));
         Assert.IsFalse(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.Kind == MediaKind.Series)));
         Assert.IsTrue(await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.Kind == MediaKind.Movie)));
         CollectionAssert.Contains(await app.ActivityTitlesAsync(), "Turn off Series");
 
         (await client.PutAsJsonAsync("/api/features/movies", new { enabled = false })).EnsureSuccessStatusCode();
-        StringAssert.Contains((await app.SyncAsync()).Summary, "Nothing to do");
+        StringAssert.Contains((await app.SyncAsync()).Summary, "Skipped: the Movies and Series pages are both turned off.");
         Assert.IsTrue(await app.QueryAsync(db => db.MediaItems.AnyAsync()), "turning a page off doesn't throw anything away");
     }
 
@@ -272,7 +272,7 @@ public class LibraryTests
         Assert.AreEqual(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/services/{id}")).StatusCode);
         await TestApp.WaitUntilAsync(() => app.QueryAsync(db => db.Activities.AnyAsync(a => a.Kind == ActivityKind.Sync && a.Status == ActivityStatus.Succeeded && a.Reason == $"{type} was disconnected")), "the sync after that");
         var stopped = await app.QueryAsync(db => db.Activities.Where(a => a.Kind == ActivityKind.Sync).OrderBy(a => a.Id).FirstAsync());
-        Assert.AreEqual("Stopped, because a service was disconnected. It starts again right away.", stopped.Summary);
+        Assert.AreEqual("Cancelled, because a service was disconnected. A new sync starts right away.", stopped.Summary);
         Assert.IsTrue(await app.QueryAsync(db => db.MediaItems.AnyAsync()));
     }
 

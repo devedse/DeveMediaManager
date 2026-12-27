@@ -16,7 +16,7 @@ const columns = computed(() => columnsOf(props.kind))
     </template>
     <v-card width="430" class="pa-4">
       <div class="list"><v-checkbox v-for="column in columns" :key="column.key" v-model="model" :label="column.title" :value="column.key" /></div>
-      <v-btn variant="text" size="small" color="accent" class="mt-2" @click="model = defaultColumns(kind)">Back to the standard columns</v-btn>
+      <v-btn variant="text" size="small" color="accent" class="mt-2" @click="model = defaultColumns(kind)">Reset to default</v-btn>
     </v-card>
   </v-menu>
 </template>

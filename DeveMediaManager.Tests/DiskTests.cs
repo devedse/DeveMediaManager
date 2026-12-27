@@ -160,7 +160,7 @@ public class DiskTests
         var outside = Create("precious.mkv", root: _outside);
         File.CreateSymbolicLink($"{_root}/folder/link.mkv", outside);
         Directory.CreateSymbolicLink($"{_root}/folder/links", _outside);
-        await new FileRemover(Disk).RemoveAsync($"{_root}/folder", [new DiskFile(file, "", FileFacts.Read(file)!.Value).ToFound()], "nothing needs it", new Log());
+        await new FileRemover(Disk).RemoveAsync($"{_root}/folder", [new DiskFile(file, "", FileFacts.Read(file)!.Value).ToFound()], new Log());
         Assert.IsFalse(File.Exists(file));
         Assert.IsTrue(File.Exists(outside) && new FileInfo($"{_root}/folder/link.mkv").LinkTarget is not null, "what isn't known stays, and so does the folder");
     }
@@ -173,7 +173,7 @@ public class DiskTests
         var outside = Create("precious.mkv", root: _outside);
         Directory.CreateSymbolicLink($"{_root}/link", _outside);
         FoundFile Found(string path) => new DiskFile(path, "", FileFacts.Read(path)!.Value).ToFound();
-        async Task Refused(string path, params FoundFile[] files) => await Assert.ThrowsExactlyAsync<DiskException>(() => remover.RemoveAsync(path, files, "test", new Log()));
+        async Task Refused(string path, params FoundFile[] files) => await Assert.ThrowsExactlyAsync<DiskException>(() => remover.RemoveAsync(path, files, new Log()));
 
         await Refused(outside, Found(outside));
         await Refused($"{_root}/link", Found($"{_root}/link/precious.mkv"));
@@ -186,7 +186,7 @@ public class DiskTests
         Assert.IsTrue(File.Exists(outside) && File.Exists(inside));
 
         var log = new Log();
-        Assert.AreEqual(100, await remover.RemoveAsync($"{_root}/folder", [Found(inside)], "nothing needs it", log));
+        Assert.AreEqual(100, await remover.RemoveAsync($"{_root}/folder", [Found(inside)], log));
         Assert.IsFalse(Directory.Exists($"{_root}/folder"));
         Assert.AreEqual(100, log.Freed);
         StringAssert.Contains(log.Lines.Single(), inside);
@@ -212,7 +212,7 @@ public class DiskTests
         var files = new[] { "a.mkv", "b.mkv" }.Select(name => new DiskFile(Create(name, 10), "", FileFacts.Read($"{_root}/{name}")!.Value).ToFound()).ToList();
         File.WriteAllText($"{_root}/new", "a different movie");
         File.Move($"{_root}/new", $"{_root}/{changed}", overwrite: true);
-        StringAssert.Contains(Assert.ThrowsExactly<DiskException>(() => new FileRemover(Disk).ReplaceWithLink(files[1], files[0])).Message, "changed since they were compared, so it stays as it is");
+        StringAssert.Contains(Assert.ThrowsExactly<DiskException>(() => new FileRemover(Disk).ReplaceWithLink(files[1], files[0])).Message, "has changed since they were compared.");
         Assert.AreEqual("a different movie", File.ReadAllText($"{_root}/{changed}"));
         CollectionAssert.AreEquivalent(new[] { $"{_root}/a.mkv", $"{_root}/b.mkv" }, Directory.GetFiles(_root), "no link stays behind");
         Assert.AreNotEqual(FileFacts.Read($"{_root}/a.mkv")!.Value.FileId, FileFacts.Read($"{_root}/b.mkv")!.Value.FileId);
@@ -231,7 +231,7 @@ public class DiskTests
                 Directory.CreateSymbolicLink($"{_root}/box", _outside);
             }
         };
-        await Assert.ThrowsExactlyAsync<DiskException>(() => new FileRemover(Disk).RemoveAsync($"{_root}/box", files, "nothing needs it", log));
+        await Assert.ThrowsExactlyAsync<DiskException>(() => new FileRemover(Disk).RemoveAsync($"{_root}/box", files, log));
         Assert.IsTrue(File.Exists(precious));
         Assert.AreEqual((100L, true), (log.Freed, File.Exists($"{_root}/old/b.mkv")), "it says what did go");
     }
@@ -281,7 +281,7 @@ public class DiskTests
         await Save(HttpStatusCode.NoContent, "/media", $"{app.MediaDirectory}/library");
         Assert.IsTrue((await client.GetFromJsonAsync<FolderEndpoints.FoldersDto>("/api/folders", TestApp.Json))!.Services[0].Folders[0].IsChosen);
         var change = await app.QueryAsync(db => db.Activities.OrderBy(a => a.Id).LastAsync());
-        Assert.AreEqual(("Change the folders of radarr", "demo", $"/media is {app.MediaDirectory}/library"), (change.Title, change.TriggeredBy, change.Summary));
+        Assert.AreEqual(("Change the folder mappings of radarr", "demo", $"/media → {app.MediaDirectory}/library"), (change.Title, change.TriggeredBy, change.Summary));
     }
 
     [TestMethod]

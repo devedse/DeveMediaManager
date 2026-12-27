@@ -16,7 +16,7 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
     public sealed record State(ILookup<string, (int ConnectionId, QueueEntry Entry)> Queue, ILookup<string, ImportRecord> Imports, IReadOnlyList<(int ConnectionId, QueueEntry Entry)> All, IReadOnlyDictionary<long, ImportRecord> Newest, string? Problem)
     {
         /// <summary>The same for who doesn't know what it was asked for.</summary>
-        public string? ProblemForPage => Problem is null ? null : $"{Problem} So it isn't known what still has to be imported.";
+        public string? ProblemForPage => Problem is null ? null : $"{Problem} DeveMediaManager can't tell what still has to be imported.";
     }
 
     public async Task<State> ReadAsync(IActivityLog log, CancellationToken ct)
@@ -34,7 +34,7 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
             {
                 db.ChangeTracker.Clear();
                 problem ??= ex.Message;
-                await log.ErrorAsync($"{ex.Message} So it isn't known what {source.Connection.Name} still has to import.");
+                await log.ErrorAsync($"{ex.Message} Unable to check what {source.Connection.Name} still has to import.");
             }
         }
 
@@ -85,7 +85,7 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
         }));
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
-        if (known.Count == 0) await log.InfoAsync($"{source.Connection.Name}: {Text.Count(fresh.Count, "import")} in its history");
+        if (known.Count == 0) await log.InfoAsync($"{source.Connection.Name}: {Text.Count(fresh.Count, "import")} in the history");
     }
 
     /// <summary>

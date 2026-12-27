@@ -43,7 +43,7 @@ public sealed class TorrentReader(AppDbContext db, ServiceStore services, Folder
         var entries = (await source.Integration.GetDownloadsAsync(service, ct)).DistinctBy(entry => entry.ExternalId).ToList();
         if (entries.Any(entry => entry.ExternalId.Length == 0)) throw ServiceHttp.Unexpected(service, "ids of the torrents");
         var known = await db.Torrents.CountAsync(t => t.ServiceConnectionId == id, ct);
-        if (entries.Count == 0 && known >= ManyTorrents) throw new ServiceException(ServiceProblem.BadAnswer, $"{source.Connection.Name} says that it has no torrents at all, while there were {Text.Number(known)} last time. That is probably a mistake. If it really is empty now, disconnect it here and connect it again.");
+        if (entries.Count == 0 && known >= ManyTorrents) throw new ServiceException(ServiceProblem.BadAnswer, $"{source.Connection.Name} returned no torrents, but had {Text.Number(known)} during the last check. If it really is empty now, disconnect it on the Services page and connect it again.");
 
         var files = new Dictionary<string, List<(TorrentFile File, string Path)>>();
         var incomplete = new HashSet<string>();

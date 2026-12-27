@@ -5,14 +5,14 @@ import { formatAgoWithTime } from '@/format'
 import { startSync, sync } from '@/state'
 
 /** When the last sync was and whether everything could be read, with a button to start one. */
-const text = computed(() => (sync.busy ? 'Syncing with your services' : sync.syncedAt ? `Synced ${formatAgoWithTime(sync.syncedAt)}` : sync.attemptedAt ? 'Not synced yet' : 'Never synced'))
+const text = computed(() => (sync.busy ? 'Syncing your services' : sync.syncedAt ? `Synced ${formatAgoWithTime(sync.syncedAt)}` : sync.attemptedAt ? 'Not synced yet' : 'Never synced'))
 </script>
 
 <template>
   <div class="sync-status">
     <router-link v-if="sync.problems.length > 0 && !sync.busy" to="/services" class="small text">
       <v-icon :icon="mdiAlert" size="16" color="warning" />
-      <span>{{ text }}<br />{{ sync.problems.length === 1 ? `${sync.problems[0]} could not be read` : `${sync.problems.length} services could not be read` }}</span>
+      <span>{{ text }}<br />{{ sync.problems.length === 1 ? `Unable to sync ${sync.problems[0]}` : `Unable to sync ${sync.problems.length} services` }}</span>
     </router-link>
     <span v-else class="small soft text">{{ text }}</span>
     <v-btn :prepend-icon="mdiSync" variant="tonal" height="40" width="132" :disabled="sync.busy" @click="startSync">

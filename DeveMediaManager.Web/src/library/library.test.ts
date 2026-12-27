@@ -158,16 +158,16 @@ describe('titles that only go by hand', () => {
 
   it('are described with a line for every reason', () => {
     expect(describeUncertain([old, one, two, lost], 'Movie', 9)).toEqual([
-      '1 movie was here before the watch history starts, so nobody knows whether it was watched.',
-      "2 movies can't be found in Plex, so it isn't known whether someone watched them.",
+      '1 movie was added before the watch history starts, so it is unknown whether it was watched.',
+      "2 movies weren't found in Plex, so it is unknown whether they were watched.",
       "1 movie is in Plex, but Radarr can't find the files and may download it again.",
     ])
-    expect(describeUncertain([item({ doubt: 'LoosePlays' })], 'Series', 4)).toEqual(["1 series has the same name as something that was watched, and it isn't clear whether that was it."])
+    expect(describeUncertain([item({ doubt: 'LoosePlays' })], 'Series', 4)).toEqual(['1 series has the same name as a watched title, but it is unclear whether that was this one.'])
   })
 
   it('are all of them when nothing else is found', () => {
-    expect(describeUncertain([one, two], 'Series', 2)).toEqual(["All of these can't be found in Plex, so it isn't known whether someone watched them."])
-    expect(describeUncertain([one], 'Series', 1)).toEqual(["This series can't be found in Plex, so it isn't known whether someone watched it."])
+    expect(describeUncertain([one, two], 'Series', 2)).toEqual(["All of these weren't found in Plex, so it is unknown whether they were watched."])
+    expect(describeUncertain([one], 'Series', 1)).toEqual(["This series wasn't found in Plex, so it is unknown whether it was watched."])
     expect(describeUncertain([], 'Movie', 3)).toEqual([])
   })
 })
@@ -246,10 +246,10 @@ describe('texts', () => {
     const start = new Date(2025, 2, 1).toISOString()
     expect(describeHistory({ historyStartsAt: start, withoutHistory: [] })).toMatch(/^The watch history starts on .*2025\.$/)
     expect(describeHistory({ historyStartsAt: null, withoutHistory: [] })).toBeNull()
-    expect(describeHistory({ historyStartsAt: start, withoutHistory: ['Cabin'] })).toBe("Cabin has no watch history, so it isn't known what was watched there.")
+    expect(describeHistory({ historyStartsAt: start, withoutHistory: ['Cabin'] })).toBe('Cabin has no watch history, so it is unknown what was watched there.')
     expect(describeHistory({ historyStartsAt: null, withoutHistory: ['Attic', 'Cabin'] })).toContain('Attic and Cabin have no watch history')
     expect(describeNeverWatched(3, [{ historyStartsAt: start, withoutHistory: [] }, { historyStartsAt: null, withoutHistory: [] }])).toMatch(/^3 titles, since /)
-    expect(describeNeverWatched(1, [{ historyStartsAt: start, withoutHistory: ['Cabin'] }])).toBe('1 title, as far as is known')
+    expect(describeNeverWatched(1, [{ historyStartsAt: start, withoutHistory: ['Cabin'] }])).toBe('1 title, but the watch history is incomplete')
     expect(describeNeverWatched(0, [])).toBe('0 titles')
   })
 

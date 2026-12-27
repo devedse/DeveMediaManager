@@ -49,7 +49,7 @@ public static class RemovalEndpoints
             await db.SaveChangesAsync(ct);
             await db.KeptTitles.Where(k => k.RuleId == id).ExecuteDeleteAsync(ct);
             await jobs.CancelAsync(TitleRules.GroupOf(id), ct);
-            await activities.RecordAsync(new(ActivityKind.Settings, $"Remove the rule \"{rule.Name}\"", PageOf(rule.Kind), user.UserName()), "Only the rule is gone. Nothing happened to the titles.");
+            await activities.RecordAsync(new(ActivityKind.Settings, $"Delete the rule \"{rule.Name}\"", PageOf(rule.Kind), user.UserName()), "The rule was deleted. No titles were removed.");
             return Results.NoContent();
         });
 
@@ -66,7 +66,7 @@ public static class RemovalEndpoints
             if (await db.KeptTitles.FirstOrDefaultAsync(k => k.Id == id, ct) is not { } kept) return Results.NotFound();
             db.KeptTitles.Remove(kept);
             await db.SaveChangesAsync(ct);
-            await activities.RecordAsync(new(ActivityKind.Settings, $"No longer exclude {kept.Title}", PageOf(kept.Kind), user.UserName()), "Rules can find it again.");
+            await activities.RecordAsync(new(ActivityKind.Settings, $"Stop excluding {kept.Title}", PageOf(kept.Kind), user.UserName()), "Rules can match it again.");
             return Results.NoContent();
         });
 
@@ -79,7 +79,7 @@ public static class RemovalEndpoints
 
     private static IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
 
-    private const string NotCurrent = "A service or this page was changed after the last sync, so this list can be different soon. Sync first, and then look at it again.";
+    private const string NotCurrent = "Settings or services have changed since the last sync, so this list may be out of date. Sync first and review the updated list.";
 
     private static async Task<IResult> PreviewAsync(MediaKind kind, PreviewRequest request, ListState lists, TitleRules rules, CancellationToken ct)
     {
@@ -99,8 +99,8 @@ public static class RemovalEndpoints
     private static async Task<IResult> SaveAsync(TitleRule rule, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules rules, ListState lists, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct)
     {
         var name = update.Name?.Trim() ?? "";
-        if (name.Length is 0 or > 60) return Problem("Give the rule a name of at most 60 characters.");
-        if (await db.TitleRules.AnyAsync(r => r.Kind == rule.Kind && r.Id != rule.Id && r.Name.ToLower() == name.ToLower(), ct)) return Problem("There is another rule with this name.");
+        if (name.Length is 0 or > 60) return Problem("Enter a name of at most 60 characters.");
+        if (await db.TitleRules.AnyAsync(r => r.Kind == rule.Kind && r.Id != rule.Id && r.Name.ToLower() == name.ToLower(), ct)) return Problem("A rule with this name already exists.");
         TitleFilter filter;
         try
         {
@@ -121,10 +121,10 @@ public static class RemovalEndpoints
             // gets another name stays paused.
             if (before != RemovalMode.Auto || hasChanged || (rule.Auto.PausedBecause is not null && update.Confirmed is not null))
             {
-                if (update.Confirmed is not { } confirmed) return Problem("Look at what it would remove before you make it automatic.");
+                if (update.Confirmed is not { } confirmed) return Problem("Review the list before you turn on Auto.");
                 if (!await lists.IsCurrentAsync(FeatureCatalog.For(rule.Kind), ct)) return Problem(NotCurrent);
                 var match = await rules.FindAsync(rule.Kind, filter, rule.Id, ct);
-                if (match.Items.Select(item => item.Seen).Except(confirmed).Count() is > 0 and var unseen) return Problem($"The list changed since you looked at it: {Text.Count(unseen, "title")} in it {(unseen == 1 ? "is" : "are")} new or different. Look at it again.");
+                if (match.Items.Select(item => item.Seen).Except(confirmed).Count() is > 0 and var unseen) return Problem($"The list has changed: {Text.Count(unseen, "title is", "titles are")} new or different. Review the updated list and try again.");
                 rule.Auto.Confirm(match.Items.Count);
             }
         }
@@ -139,14 +139,14 @@ public static class RemovalEndpoints
         if (isNew || hasChanged || before != rule.Mode)
         {
             await activities.RecordAsync(new(ActivityKind.Settings, $"{(isNew ? "Add" : "Change")} the rule \"{rule.Name}\"", PageOf(rule.Kind), user.UserName()),
-                isAuto ? $"It removes by itself what it finds, after every sync. It started with a list of {Text.Count(rule.Auto.Confirmed, "title")}." : "It removes nothing by itself.");
+                isAuto ? $"Removes matching titles automatically after every sync, starting with the {Text.Count(rule.Auto.Confirmed, "title")} you reviewed." : "Removes nothing automatically.");
         }
 
         if (isAuto && (before != RemovalMode.Auto || hasChanged || isNew))
         {
             // Someone may have watched something since the last sync, so it looks at that first.
             if (await rules.IsUpToDateAsync(ct)) await rules.RunAsync(ct);
-            else sync.Request($"The rule \"{rule.Name}\" is on Auto now", user.UserName());
+            else sync.Request($"Auto was turned on for the rule \"{rule.Name}\"", user.UserName());
         }
 
         return Results.Ok(ToDto(rule));
@@ -167,7 +167,7 @@ public static class RemovalEndpoints
         {
             var titles = kind.Select(item => item.Title).ToList();
             await activities.RecordAsync(new(ActivityKind.Settings, titles.Count == 1 ? $"Exclude {titles[0]}" : $"Exclude {Text.Count(titles.Count, "title")}", PageOf(kind.Key), user.UserName()),
-                $"{(titles.Count == 1 ? "" : $"{string.Join(", ", titles.Take(10))}{(titles.Count > 10 ? " and more" : "")}. ")}{(rule is null ? "No rule finds it, and nobody can remove it by accident." : $"The rule \"{rule.Name}\" leaves it alone.")}");
+                $"{(titles.Count == 1 ? "" : $"{string.Join(", ", titles.Take(10))}{(titles.Count > 10 ? " and more" : "")}. ")}{(rule is null ? "Excluded from every rule and from manual removal." : $"Excluded from the rule \"{rule.Name}\".")}");
         }
 
         return Results.NoContent();
@@ -175,14 +175,14 @@ public static class RemovalEndpoints
 
     private static async Task<IResult> RemoveAsync(RemoveRequest request, AppDbContext db, LibraryQuery library, TitleRules rules, JobQueue jobs, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (request.Items.Count == 0 || request.Items.Select(i => i.Id).Distinct().Count() != request.Items.Count) return Problem("Choose what to remove.");
+        if (request.Items.Count == 0 || request.Items.Select(i => i.Id).Distinct().Count() != request.Items.Count) return Problem("Select at least one title.");
         var ids = request.Items.Select(i => i.Id).ToList();
         var kinds = await db.MediaItems.Where(m => ids.Contains(m.Id)).Select(m => m.Kind).Distinct().ToListAsync(ct);
-        if (kinds.Count > 1) return Problem("Choose either movies or series.");
+        if (kinds.Count > 1) return Problem("Select either movies or series, not both.");
         var items = kinds.Count == 0 ? [] : (await library.GetAsync(kinds[0], null, ct)).Items.Where(i => ids.Contains(i.Id)).ToDictionary(i => i.Id);
-        if (items.Count != ids.Count) return Problem("Some of these titles are gone already. Look at the list again.");
-        if (items.Values.FirstOrDefault(i => i.KeptFrom.Contains(KeptTitle.EveryRule)) is { } kept) return Problem($"{kept.Title} is excluded. Take it off that list first.");
-        if (request.Items.FirstOrDefault(i => items[i.Id].Seen != i.Seen) is { } changed) return Problem($"What is known about {items[changed.Id].Title} changed since you looked at it. Look at the list again.");
+        if (items.Count != ids.Count) return Problem("Some of these titles no longer exist. Review the updated list and try again.");
+        if (items.Values.FirstOrDefault(i => i.KeptFrom.Contains(KeptTitle.EveryRule)) is { } kept) return Problem($"{kept.Title} is excluded. Remove it from the Excluded list first.");
+        if (request.Items.FirstOrDefault(i => items[i.Id].Seen != i.Seen) is { } changed) return Problem($"{items[changed.Id].Title} has changed since the list was loaded. Review the updated list and try again.");
 
         var group = $"by-hand:{Guid.NewGuid():N}";
         var added = await jobs.AddAsync(request.Items.Select(chosen =>
@@ -190,7 +190,7 @@ public static class RemovalEndpoints
             var item = items[chosen.Id];
             // All seasons that are on disk is still not the whole series: that would also stop it from getting new ones.
             var seasons = chosen.Seasons is { Length: > 0 } ? chosen.Seasons.Distinct().Order().ToArray() : null;
-            return TitleRules.CreateJob(kinds[0], item, seasons, null, $"Chosen by hand: {rules.Describe(item)}", user.UserName(), group);
+            return TitleRules.CreateJob(kinds[0], item, seasons, null, $"Selected manually: {rules.Describe(item)}", user.UserName(), group);
         }).ToList(), ct);
         return Results.Ok(new { Added = added });
     }

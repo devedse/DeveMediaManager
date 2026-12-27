@@ -30,14 +30,14 @@ public static class DuplicateEndpoints
 
         group.MapPost("/check", async (JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            await jobs.AddAsync([DuplicateFinder.CreateCheck("Started by hand", user.UserName())], ct);
+            await jobs.AddAsync([DuplicateFinder.CreateCheck("Started manually", user.UserName())], ct);
             return Results.Accepted();
         });
 
         group.MapPost("/link", async (IReadOnlyList<int> ids, AppDbContext db, JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var found = await db.DuplicateSets.AsNoTracking().Where(s => ids.Contains(s.Id) && s.State == DuplicateState.Found).OrderByDescending(s => s.FreesBytes).ToListAsync(ct);
-            if (found.Count == 0 || found.Count != ids.Distinct().Count()) return Results.Problem("Some of these are done already. Look at the list again.", statusCode: StatusCodes.Status400BadRequest);
+            if (found.Count == 0 || found.Count != ids.Distinct().Count()) return Results.Problem("Some of these duplicates no longer exist. Review the updated list and try again.", statusCode: StatusCodes.Status400BadRequest);
             var together = $"by-hand:{Guid.NewGuid():N}";
             return Results.Ok(new { Added = await jobs.AddAsync(found.Select(s => DuplicateFinder.CreateJob(s, false, user.UserName(), together)).ToList(), ct) });
         });

@@ -114,7 +114,7 @@ public class TorrentTests
         var record = (await RecordsAsync(app)).Single(r => r.Name == name);
         Assert.IsFalse(record.CanGo, Describe([record]));
         Assert.AreEqual(7, (record.CanGoAt!.Value - DateTime.UtcNow).TotalDays, 0.1);
-        StringAssert.Contains(record.Explanation, "It has to stay for now");
+        StringAssert.Contains(record.Explanation, "so it can't be removed yet.");
         await SaveRuleAsync(app, client, "tracker.young.example", 10, 0.5);
         Assert.IsTrue((await RecordsAsync(app)).Single(r => r.Name == name).CanGo, "the ratio is enough as well");
         await SaveRuleAsync(app, client, "tracker.young.example", 3);
@@ -129,13 +129,13 @@ public class TorrentTests
         var (app, client) = await StartAsync();
         await using var disposing = app;
         const string tracker = "tracker.alpha.example";
-        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: [], expected: HttpStatusCode.BadRequest, because: "Save the rule first");
+        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: [], expected: HttpStatusCode.BadRequest, because: "Save the rule and review");
         await SaveRuleAsync(app, client, tracker, 0);
         var ready = (await RecordsAsync(app)).Where(r => r.CanGo).ToList();
         Assert.IsTrue(ready.Any(r => r.Use == TorrentUse.PartlyInUse) && ready.Any(r => r.Use == TorrentUse.NoLongerNeeded), Describe(ready));
         var library = Directory.EnumerateFiles($"{app.MediaDirectory}/library", "*", SearchOption.AllDirectories).Order().ToList();
-        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", expected: HttpStatusCode.BadRequest, because: "Look at what it would remove");
-        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready.Skip(1), expected: HttpStatusCode.BadRequest, because: "The list changed since you looked at it: 1 torrent");
+        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", expected: HttpStatusCode.BadRequest, because: "Review the list before you turn on Auto.");
+        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready.Skip(1), expected: HttpStatusCode.BadRequest, because: "The list has changed: 1 torrent is new or different.");
 
         var last = await app.LastActivityAsync();
         await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready);
@@ -165,7 +165,7 @@ public class TorrentTests
         await using var disposing = app;
         var record = (await RecordsAsync(app)).Single(r => r.Tracker == "announce.delta.example");
         Assert.IsTrue(record.SharesFiles);
-        StringAssert.Contains(record.Explanation, "Another torrent has the same files");
+        StringAssert.Contains(record.Explanation, "Another torrent uses the same files");
         Assert.AreEqual(0, record.FreesBytes);
         (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent"));
@@ -194,7 +194,7 @@ public class TorrentTests
         (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "changed since it was chosen, so it stays");
+        StringAssert.Contains(activity.Summary, "has changed since you selected it");
         Assert.AreEqual(0, app.Fakes.Changes.Count);
         Assert.IsTrue(File.Exists(file.Path));
     }
@@ -213,14 +213,14 @@ public class TorrentTests
         await SaveRuleAsync(app, client, "tracker.alpha.example", 0);
         var record = (await RecordsAsync(app)).Single(r => r.Hash == direct!.Hash);
         Assert.AreEqual((TorrentUse.InUse, false), (record.Use, record.CanGo), Describe([record]));
-        StringAssert.Contains(record.Explanation, "straight from the folder of the torrent");
+        StringAssert.Contains(record.Explanation, "directly from the torrent's folder (not hardlinked)");
         var refused = await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) });
         Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
 
         // And also when it was waiting already.
         await app.Services.GetRequiredService<Jobs.JobQueue>().AddAsync([Jobs.JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(record.ServiceConnectionId, record.Hash, record.Name, null, TorrentJudge.SeenOf(record)), "Remove it", "Test", "test", "test")], CancellationToken.None);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == "Remove it");
-        Assert.AreEqual((ActivityStatus.Failed, "The library uses these files straight from the folder of the torrent, so it stays."), (activity.Status, activity.Summary));
+        Assert.AreEqual((ActivityStatus.Failed, "Not removed: your library uses these files directly from the torrent's folder (not hardlinked), so they would be deleted from your library too."), (activity.Status, activity.Summary));
         Assert.IsTrue(File.Exists(app.Fakes.ToLocal(app.Fakes.Titles.First(t => t is { IsMovie: true, IsManaged: true }).MovieFile)));
     }
 
@@ -259,7 +259,7 @@ public class TorrentTests
             await app.SyncAsync();
             var records = await RecordsAsync(app);
             Assert.IsTrue(records.All(r => !r.CanGo), Describe(records.Where(r => r.CanGo)));
-            Assert.IsTrue(records.Any(r => r.Explanation.Contains("can't be found in the media folder")));
+            Assert.IsTrue(records.Any(r => r.Explanation.Contains("DeveMediaManager can't tell which downloads are still in use.")));
         }
         finally
         {
@@ -281,7 +281,7 @@ public class TorrentTests
         await app.SyncAsync();
         var record = (await RecordsAsync(app)).First(r => r.Hash == torrent.Hash);
         Assert.AreEqual((TorrentUse.Unknown, false), (record.Use, record.CanGo), Describe([record]));
-        StringAssert.Contains(record.Explanation, "Its files can't be found");
+        StringAssert.Contains(record.Explanation, "Its files were not found in the media folder");
     }
 
     /// <summary>A torrent with three movies: one in the library, one that was there once, and one that Radarr never took over.</summary>
@@ -345,14 +345,14 @@ public class TorrentTests
 
         // The last check is from before the link was made, and only a moment ago.
         (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(ready) })).EnsureSuccessStatusCode();
-        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent")).Summary, "linked.mkv is a link to it");
+        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent")).Summary, "linked.mkv is a symbolic link to it");
         Assert.IsTrue(File.Exists(file), "it was removed while the library uses it");
 
         await app.SyncAsync();
         var record = (await RecordsAsync(app)).Single(r => r.Hash == ready.Hash);
         Assert.AreEqual((TorrentUse.InUse, false), (record.Use, record.CanGo), Describe([record]));
         StringAssert.Contains(record.Explanation, title.Title);
-        StringAssert.Contains(record.Explanation, "straight from the folder of the torrent");
+        StringAssert.Contains(record.Explanation, "directly from the torrent's folder (not hardlinked)");
     }
 
     [TestMethod]
@@ -380,8 +380,8 @@ public class TorrentTests
         await using var disposing = app;
         var copied = app.Fakes.Torrents.Single(t => t.Files.Any(f => f.IsCopied));
         var record = (await RecordsAsync(app)).Single(r => r.Hash == copied.Hash);
-        StringAssert.Contains(record.Explanation, "has a copy of its own");
-        Assert.AreEqual(1, (await RecordsAsync(app)).Count(r => r.Explanation.Contains("a copy of its own")), "and only then");
+        StringAssert.Contains(record.Explanation, "has its own copy of these files");
+        Assert.AreEqual(1, (await RecordsAsync(app)).Count(r => r.Explanation.Contains("its own copy")), "and only then");
     }
 
     [TestMethod]
@@ -398,18 +398,18 @@ public class TorrentTests
             Assert.AreEqual(app.Fakes.Titles.Single(t => t.IsMovie && t.Id == import.TitleId).SizeBytes, torrent.Files[0].SizeBytes, "exactly as big");
             var record = records.Single(r => r.Hash == torrent.Hash);
             Assert.AreEqual(TorrentUse.NoLongerNeeded, record.Use, Describe([record]));
-            StringAssert.StartsWith(record.Explanation, $"It was replaced on {import.At.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture)} by {import.SourceTitle}, and nothing in your library uses it anymore.");
+            StringAssert.StartsWith(record.Explanation, $"Replaced by {import.SourceTitle} on {import.At.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture)}. Your library no longer uses these files.");
         }
     }
 
     [TestMethod]
-    [DataRow("same", "It was replaced on 3 Feb 2026 by New.S01, and")]
-    [DataRow("separate", "All of it was replaced by other downloads, the last time on 4 Feb 2026 by New.S01E02, and")]
-    [DataRow("at the same moment", "It was replaced on 3 Feb 2026 by New.S01, and")]
-    [DataRow("half", "It was in your library once, and")]
-    [DataRow("back again", "It was in your library once, and")]
-    [DataRow("installed again", "It was in your library once, and")]
-    [DataRow("not known", "It was in your library once, and")]
+    [DataRow("same", "Replaced by New.S01 on 3 Feb 2026.")]
+    [DataRow("separate", "Replaced by other downloads, most recently by New.S01E02 on 4 Feb 2026.")]
+    [DataRow("at the same moment", "Replaced by New.S01 on 3 Feb 2026.")]
+    [DataRow("half", "It was imported, but your library no longer uses these files.")]
+    [DataRow("back again", "It was imported, but your library no longer uses these files.")]
+    [DataRow("installed again", "It was imported, but your library no longer uses these files.")]
+    [DataRow("not known", "It was imported, but your library no longer uses these files.")]
     public async Task It_only_says_what_replaced_a_torrent_when_that_is_all_of_it(string what, string expected)
     {
         var torrent = new FakeTorrent("Old.S01", "/downloads/tv", "sonarr", "tracker.old.example", 2 * Gigabyte, 1, "stalledUP", new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), 3) { Files = [new("Old.S01/Old.S01E01.mkv", Gigabyte), new("Old.S01/Old.S01E02.mkv", Gigabyte)] };
@@ -445,7 +445,7 @@ public class TorrentTests
         await app.SyncAsync();
         var during = (await RecordsAsync(app)).First(r => r.Hash == torrent.Hash);
         Assert.AreEqual((TorrentUse.Unknown, false), (during.Use, during.CanGo), Describe([during]));
-        StringAssert.Contains(during.Explanation, "isn't known whether it still has to be imported");
+        StringAssert.Contains(during.Explanation, "Unable to check whether it still has to be imported.");
 
         // It was asked for again, and Radarr waits for this very torrent.
         app.Fakes.Faults.Clear();
@@ -498,11 +498,11 @@ public class TorrentTests
             return (await app.FinishJobsAsync(last)).Single().Summary!;
         }
 
-        Assert.AreEqual("Nothing to do: no torrent client is connected.", await CheckAsync());
+        Assert.AreEqual("Skipped: no torrent client is connected.", await CheckAsync());
         await app.AddServicesAsync("qbittorrent");
         (await client.PutAsJsonAsync("/api/features/torrents", new { enabled = false })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();
-        Assert.AreEqual("Nothing to do: the Torrents page is turned off.", await CheckAsync());
+        Assert.AreEqual("Skipped: the Torrents page is turned off.", await CheckAsync());
     }
 
     [TestMethod]
@@ -528,8 +528,8 @@ public class TorrentTests
         var activity = await app.SyncAsync();
         await app.FinishJobsAsync();
         Assert.AreEqual(40, app.Fakes.Torrents.Count(t => t.Tracker == "tracker.many.example"));
-        Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.Contains("is paused")));
-        StringAssert.Contains((await app.QueryAsync(db => db.TrackerRules.SingleAsync())).Auto.PausedBecause, "Suddenly 40 torrents");
+        Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.Contains("Paused the rule for")));
+        StringAssert.Contains((await app.QueryAsync(db => db.TrackerRules.SingleAsync())).Auto.PausedBecause, "40 torrents can be removed at once");
     }
 
     [TestMethod]
@@ -544,7 +544,7 @@ public class TorrentTests
         (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "changed since it was chosen, so it stays");
+        StringAssert.Contains(activity.Summary, "has changed since you selected it");
         Assert.IsTrue(record.Files.All(f => File.Exists(f.Path)) && app.Fakes.Torrents.Any(t => t.Hash == record.Hash));
     }
 
@@ -563,7 +563,7 @@ public class TorrentTests
         await app.FinishJobsAsync();
         record = (await RecordsAsync(app)).Single(r => r.Hash == record.Hash);
         Assert.AreEqual((TorrentUse.Unknown, false), (record.Use, record.CanGo), record.Explanation);
-        StringAssert.Contains(record.Explanation, "has an error, or that files are missing");
+        StringAssert.Contains(record.Explanation, "reports an error or missing files");
     }
 
     [TestMethod]
@@ -577,7 +577,7 @@ public class TorrentTests
         await app.SyncAsync();
         var after = (await RecordsAsync(app)).Single(r => r.Hash == record.Hash);
         Assert.AreEqual((TorrentUse.WaitingForImport, false), (after.Use, after.CanGo), Describe([after]));
-        StringAssert.Contains(after.Explanation, "the rest still has to be imported");
+        StringAssert.Contains(after.Explanation, "The rest is waiting to be imported.");
     }
 
     [TestMethod]
@@ -589,7 +589,7 @@ public class TorrentTests
         app.Fakes.Queue.Add(new FakeQueued(78, true, record.Hash, record.Name, null!, "Not an upgrade for the file that is there"));
         await app.SyncAsync();
         var after = (await RecordsAsync(app)).Single(r => r.Hash == record.Hash);
-        StringAssert.Contains(after.Explanation, "It can't be imported: Not an upgrade for the file that is there");
+        StringAssert.Contains(after.Explanation, "Unable to import automatically: Not an upgrade for the file that is there");
         Assert.IsFalse(after.CanGo);
     }
 
@@ -605,7 +605,7 @@ public class TorrentTests
         await using var disposing = app;
         var record = (await RecordsAsync(app)).Single(r => r.Name == "No.Tracker");
         Assert.AreEqual((TorrentUse.NoLongerNeeded, false), (record.Use, record.CanGo), Describe([record]));
-        StringAssert.Contains(record.Explanation, "It has no tracker, so no rule is about it.");
+        StringAssert.Contains(record.Explanation, "It has no tracker, so no rule applies to it.");
     }
 
     [TestMethod]
@@ -619,8 +619,8 @@ public class TorrentTests
         var activity = (await app.FinishJobsAsync(last)).Single();
         var records = await RecordsAsync(app);
         StringAssert.StartsWith(activity.Summary, $"{records.Count} torrents, ");
-        StringAssert.Contains(activity.Summary, $" {records.Count(r => r.CanGo)} can go, which gives back ");
-        Assert.AreEqual(records.Sum(r => r.SizeBytes), activity.Steps.Where(s => s.Message.StartsWith("Torrents ")).Sum(s => s.Bytes));
+        StringAssert.Contains(activity.Summary, $" {records.Count(r => r.CanGo)} can be removed, which frees up ");
+        Assert.AreEqual(records.Sum(r => r.SizeBytes), activity.Steps.Where(s => s.Message.EndsWith(" torrent") || s.Message.EndsWith(" torrents")).Sum(s => s.Bytes));
     }
 
     [TestMethod]
@@ -653,7 +653,7 @@ public class TorrentTests
     [TestMethod]
     public void A_rule_says_what_it_asks_for()
     {
-        Assert.AreEqual("a.example asks for nothing", TorrentJudge.Describe(new TrackerRule { Tracker = "a.example" }));
-        Assert.AreEqual("a.example asks for 10 days or a ratio of 1.5", TorrentJudge.Describe(new TrackerRule { Tracker = "a.example", MinimumDays = 10, MinimumRatio = 1.5 }));
+        Assert.AreEqual("Your rule for a.example has no minimum seeding time", TorrentJudge.Describe(new TrackerRule { Tracker = "a.example" }));
+        Assert.AreEqual("Your rule for a.example requires 10 days of seeding or a ratio of 1.5", TorrentJudge.Describe(new TrackerRule { Tracker = "a.example", MinimumDays = 10, MinimumRatio = 1.5 }));
     }
 }

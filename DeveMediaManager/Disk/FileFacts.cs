@@ -23,7 +23,7 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
     /// <summary>Returns null when it isn't there, or isn't a normal file. Doesn't follow symbolic links.</summary>
     /// <exception cref="UnauthorizedAccessException">When this app may not look at it.</exception>
     public static FileFacts? Read(string path) =>
-        OperatingSystem.IsLinux() ? ReadLinux(path) : OperatingSystem.IsWindows() ? ReadWindows(path) : throw new PlatformNotSupportedException("Looking at hard links only works on Linux and Windows.");
+        OperatingSystem.IsLinux() ? ReadLinux(path) : OperatingSystem.IsWindows() ? ReadWindows(path) : throw new PlatformNotSupportedException("Hardlinks are only supported on Linux and Windows.");
 
     private const int NotFound = 2, NotAFolder = 20, NoAccess = 13;
     private const int TypeMask = 0xF000, NormalFile = 0x8000;
@@ -36,7 +36,7 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
         {
             var error = Marshal.GetLastPInvokeError();
             if (error is NotFound or NotAFolder) return null;
-            throw error == NoAccess ? new UnauthorizedAccessException($"No access to {path}") : new IOException($"Can't look at {path}: {Marshal.GetPInvokeErrorMessage(error)}");
+            throw error == NoAccess ? new UnauthorizedAccessException($"Permission denied: {path}") : new IOException($"Unable to read {path}: {Marshal.GetPInvokeErrorMessage(error)}");
         }
 
         // The order of the fields depends on the processor.
@@ -63,7 +63,7 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
     public static List<(string Name, EntryKind Kind)> ReadNames(string folder)
     {
         var handle = OpenFolder(folder);
-        if (handle == 0) throw Marshal.GetLastPInvokeError() == NoAccess ? new UnauthorizedAccessException($"No access to {folder}") : new IOException($"Can't look in {folder}: {Marshal.GetLastPInvokeErrorMessage()}");
+        if (handle == 0) throw Marshal.GetLastPInvokeError() == NoAccess ? new UnauthorizedAccessException($"Permission denied: {folder}") : new IOException($"Unable to read {folder}: {Marshal.GetLastPInvokeErrorMessage()}");
         try
         {
             var found = new List<(string Name, EntryKind Kind)>();
@@ -71,7 +71,7 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
             {
                 Marshal.SetLastSystemError(0);
                 var entry = ReadFolder(handle);
-                if (entry == 0) return Marshal.GetLastPInvokeError() is not 0 and var error ? throw new IOException($"Can't look in {folder}: {Marshal.GetPInvokeErrorMessage(error)}") : found;
+                if (entry == 0) return Marshal.GetLastPInvokeError() is not 0 and var error ? throw new IOException($"Unable to read {folder}: {Marshal.GetPInvokeErrorMessage(error)}") : found;
                 var name = Marshal.PtrToStringUTF8(entry + 19)!;
                 if (name is "." or "..") continue;
                 found.Add((name, Marshal.ReadByte(entry + 18) switch { 4 => EntryKind.Folder, 8 => EntryKind.File, 10 => EntryKind.Link, 0 => ReadKind(Path.Combine(folder, name)), _ => EntryKind.Other }));
@@ -108,7 +108,7 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
     {
         if (!File.Exists(path) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return null;
         using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (!GetFileInformationByHandle(handle, out var info)) throw new IOException($"Can't look at {path}: {Marshal.GetLastPInvokeErrorMessage()}");
+        if (!GetFileInformationByHandle(handle, out var info)) throw new IOException($"Unable to read {path}: {Marshal.GetLastPInvokeErrorMessage()}");
         var changedAt = DateTime.FromFileTimeUtc(((long)info.LastWriteTime.dwHighDateTime << 32) | (uint)info.LastWriteTime.dwLowDateTime);
         return new FileFacts($"{info.VolumeSerialNumber:x}-{info.FileIndexHigh:x}{info.FileIndexLow:x8}", $"{info.VolumeSerialNumber:x}", ((long)info.FileSizeHigh << 32) | info.FileSizeLow, (int)info.NumberOfLinks,
             new DateTime(changedAt.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, DateTimeKind.Utc), "");

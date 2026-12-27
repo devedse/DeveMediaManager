@@ -14,7 +14,7 @@ const MOST = 100
     <template v-if="files">
       <li v-for="file in files.slice(0, MOST)" :key="file.path">
         <v-icon :icon="file.usedAt ? mdiLinkVariant : mdiFileOutline" size="17" :color="file.usedAt ? 'accent' : undefined" class="mt-1" />
-        <span class="names"><span class="path">{{ file.path }}</span><span v-if="file.usedAt" class="path used">also {{ file.usedAt }}</span></span>
+        <span class="names"><span class="path">{{ file.path }}</span><span v-if="file.usedAt" class="path used">In use: {{ file.usedAt }}</span></span>
         <span class="num small text-no-wrap">{{ formatSize(file.sizeBytes) }}</span>
       </li>
       <li v-if="files.length > MOST" class="small soft">and {{ plural(files.length - MOST, 'more file', 'more files') }}</li>

@@ -14,12 +14,12 @@ test('the first visitor makes an account', async () => {
   await expect(page.getByRole('heading', { name: 'Welcome to DeveMediaManager' })).toBeVisible()
   await enterUsername(page, user.username)
   await page.getByLabel('Password', { exact: true }).fill(user.password)
-  await page.getByLabel('Password again').fill('something else')
-  await expecting([/^screen: The passwords are not the same\.$/], async () => {
+  await page.getByLabel('Confirm password').fill('something else')
+  await expecting([/^screen: The passwords don't match\.$/], async () => {
     await page.getByRole('button', { name: 'Create account' }).click()
-    await expect(page.getByRole('alert')).toHaveText('The passwords are not the same.')
+    await expect(page.getByRole('alert')).toHaveText("The passwords don't match.")
   })
-  await page.getByLabel('Password again').fill(user.password)
+  await page.getByLabel('Confirm password').fill(user.password)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page).toHaveURL('/services')
   await page.goto('/')
@@ -38,7 +38,7 @@ test('services come over from Maintainerr', async () => {
   await dialog.getByLabel('Address of Maintainerr').fill(`${fakes}/maintainerr`)
   await dialog.getByRole('button', { name: 'Read settings' }).click()
   // One of them is an old server that isn't there anymore.
-  await expecting([/^screen: .*Radarr 4K.*nothing is listening/], async () => {
+  await expecting([/^screen: .*Radarr 4K.*connection refused/], async () => {
     await dialog.getByRole('button', { name: 'Import 6 services' }).click()
     await expect(dialog.getByRole('heading', { name: 'Import finished' })).toBeVisible()
   })
@@ -60,16 +60,16 @@ test('Plex is connected by signing in', async () => {
   await page.getByRole('button', { name: 'Sign in with Plex' }).click()
   const plex = await popup
   await plex.getByRole('button', { name: 'Sign in as the demo user' }).click()
-  await expect(page.getByText('Only addresses that work from here')).toBeVisible()
+  await expect(page.getByText('Only addresses that DeveMediaManager can reach')).toBeVisible()
 
   // The account also has an old installation with the same name. The one that answers is chosen, and an error about the other doesn't stay.
-  const problem = page.getByText("Demo doesn't answer at any address")
+  const problem = page.getByText('Unable to connect to Demo at any of its addresses')
   await expect(problem).toBeHidden()
-  await expecting([/^screen: Demo doesn't answer at any address/], async () => {
-    await choose(page.getByRole('combobox', { name: 'Server', exact: true }), /doesn't answer, last seen 6 months ago/)
+  await expecting([/^screen: Unable to connect to Demo at any of its addresses/], async () => {
+    await choose(page.getByRole('combobox', { name: 'Server', exact: true }), /unavailable, last seen 6 months ago/)
     await expect(problem).toBeVisible()
   })
-  await choose(page.getByRole('combobox', { name: 'Server', exact: true }), /1\.43\.0\.10162, answers/)
+  await choose(page.getByRole('combobox', { name: 'Server', exact: true }), /1\.43\.0\.10162, available/)
   await expect(problem).toBeHidden()
 
   await page.getByRole('button', { name: 'Save changes' }).click()
@@ -79,10 +79,10 @@ test('Plex is connected by signing in', async () => {
 
 test('one service can have several servers', async () => {
   await page.goto('/services/plex')
-  await expecting([/^screen: Radarr 4K can't be reached: nothing is listening/], async () => {
+  await expecting([/^screen: Unable to connect to Radarr 4K: connection refused/], async () => {
     await page.getByRole('navigation', { name: 'Services' }).getByRole('link', { name: 'Radarr' }).click()
     await expect(page.getByRole('form')).toHaveCount(2)
-    await expect(card('Radarr 4K')).toContainText('nothing is listening')
+    await expect(card('Radarr 4K')).toContainText('connection refused')
   })
 
   await page.getByRole('button', { name: 'Add Radarr server' }).click()
@@ -97,7 +97,7 @@ test('one service can have several servers', async () => {
 
   await card('Radarr 4K').getByRole('button', { name: 'Delete' }).click()
   await card('Radarr 4K').getByRole('button', { name: 'Are you sure?' }).click()
-  await message('Radarr 4K is no longer connected')
+  await message('Radarr 4K was disconnected')
   await expect(page.getByRole('form')).toHaveCount(1)
 
   await expect(card('Radarr').getByRole('button', { name: 'Save changes' })).toBeDisabled()
@@ -125,13 +125,13 @@ test('filters use exact values and stay', async () => {
 
   await page.getByRole('button', { name: /^Size/ }).click()
   await page.getByLabel('From', { exact: true }).fill('33')
-  await page.getByRole('button', { name: 'Use this' }).click()
-  await expect(page.getByRole('button', { name: 'Use this' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('button', { name: 'Apply' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Size/ })).toContainText('33 GB or more')
   await page.getByRole('button', { name: /^Last watched/ }).click()
   await page.getByLabel('At least').fill('8')
-  await page.getByRole('button', { name: 'Use this' }).click()
-  await expect(page.getByRole('button', { name: 'Use this' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('button', { name: 'Apply' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Last watched/ })).toContainText('Not for 8 months')
   const filtered = await summary.innerText()
   expect(filtered).not.toBe(before)
@@ -186,7 +186,7 @@ test('columns can be chosen and a title opened', async () => {
 
   await page.getByRole('button', { name: 'Last year' }).click()
   await page.getByRole('gridcell', { name: /: [\d.]+ (h|min)$/ }).last().click()
-  await expect(page.getByRole('button', { name: 'Show the whole year' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Show entire year' })).toBeVisible()
   await page.getByRole('button', { name: 'Titles' }).click()
 })
 
@@ -195,14 +195,14 @@ test('downloads can be seen per tracker', async () => {
   await expect(page.locator('.download-table').getByRole('row').nth(2)).toBeVisible()
   await page.locator('.bar-list button').first().click()
   await page.getByLabel('Search downloads').fill('nothing is called this')
-  await expect(page.getByText('Nothing matches.')).toBeVisible()
+  await expect(page.getByText('No downloads match these filters.')).toBeVisible()
   await page.getByLabel('Search downloads').fill('')
 })
 
 test('a page can be turned off and on', async () => {
   await page.goto('/series')
   await page.getByRole('button', { name: 'Series settings' }).click()
-  await page.getByLabel('Use Series').click()
+  await page.getByLabel('Enable Series').click()
   await expect(page.getByRole('heading', { name: 'Series is turned off' })).toBeVisible()
   await page.getByRole('button', { name: 'Turn on Series' }).click()
   await expect(page.locator('.library-table')).toBeVisible()
@@ -219,7 +219,7 @@ test('activity says what happened and why', async () => {
 
 test('settings are saved, and there can be more accounts', async ({ browser }) => {
   await page.goto('/settings')
-  await choose(page.getByLabel('Sync with your services'), 'Every 12 hours')
+  await choose(page.getByLabel('Sync interval'), 'Every 12 hours')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await message('Settings saved')
 
@@ -234,7 +234,7 @@ test('settings are saved, and there can be more accounts', async ({ browser }) =
   await enterUsername(other, 'second')
   await other.getByLabel('Password').fill('wrong password')
   await other.getByRole('button', { name: 'Log in' }).click()
-  await expect(other.getByRole('alert')).toContainText("don't match")
+  await expect(other.getByRole('alert')).toContainText('Incorrect username or password.')
   await other.getByLabel('Password').fill('second-password')
   await other.getByRole('button', { name: 'Log in' }).click()
   await expect(other).toHaveURL('/settings/about')
@@ -242,13 +242,13 @@ test('settings are saved, and there can be more accounts', async ({ browser }) =
 
   await page.getByRole('button', { name: 'Remove' }).click()
   await page.getByRole('button', { name: 'Are you sure?' }).click()
-  await message('The account second was removed')
+  await message('Account second removed')
 })
 
 test('a message stays as long as it should when there was one just before it', async () => {
   await page.goto('/settings')
   const save = async (interval: string) => {
-    await choose(page.getByLabel('Sync with your services'), interval)
+    await choose(page.getByLabel('Sync interval'), interval)
     await page.getByRole('button', { name: 'Save changes' }).click()
     await message('Settings saved')
   }
@@ -328,6 +328,46 @@ for (const [name, viewport] of Object.entries(sizes)) {
     expect(moved).toEqual([])
   })
 }
+
+test('a list fits on every screen, and shows that there is more', async () => {
+  const before = page.viewportSize()!
+  const table = page.locator('.download-table')
+  const bar = page.locator('.list-panel .scroll-bars .y')
+  for (const [name, viewport] of Object.entries(sizes)) {
+    await page.setViewportSize(viewport)
+    await page.goto('/downloads')
+    await expect(table.getByRole('row').nth(2)).toBeVisible()
+    await expect(bar.locator('.thumb')).toBeVisible()
+    const cutOff = await table.locator('.v-table__wrapper').evaluate((element) => element.scrollWidth - element.clientWidth)
+    expect(cutOff, `the columns on a ${name}`).toBeLessThanOrEqual(0)
+  }
+
+  // On the phone only the size is left. What the other columns say is below the name, and the list can still be sorted by them.
+  await expect(table.getByRole('columnheader')).toHaveText(['Name', 'Size'])
+  await expect(table.locator('.below').first()).toContainText(/Finished|Failed|Seeding|Downloading/)
+  await page.getByRole('button', { name: 'Sorted by Size' }).click()
+  await page.getByRole('listbox', { name: 'Sort by' }).or(page.getByRole('list', { name: 'Sort by' })).getByText('Name', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Sorted by Name' })).toBeVisible()
+  const names = await table.locator('.cell-name').allInnerTexts()
+  expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b)))
+  // What is next to the list on a large screen is above it here, and folded.
+  await expect(page.locator('.bar-list')).toHaveCount(0)
+  await page.getByRole('button', { name: /^Sources/ }).click()
+  await expect(page.locator('.bar-list')).toBeVisible()
+
+  // The bar can be dragged.
+  await page.setViewportSize(sizes.desktop)
+  await page.goto('/downloads')
+  const thumb = (await bar.locator('.thumb').boundingBox())!
+  const first = await table.locator('.cell-name').first().innerText()
+  await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2 + 200, { steps: 4 })
+  await page.mouse.up()
+  await expect(table.getByText(first, { exact: true })).toHaveCount(0)
+  await page.setViewportSize(before)
+})
 
 test('after logging out you come back to the page you were on', async () => {
   await page.goto('/')

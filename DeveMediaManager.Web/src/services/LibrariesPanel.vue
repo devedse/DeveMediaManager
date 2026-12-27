@@ -41,7 +41,7 @@ async function save() {
     await api.leaveOut(props.connection.id, libraries.value!.filter((library) => !used.value.includes(library.id)).map((library) => library.id))
     libraries.value = libraries.value!.map((library) => ({ ...library, isLeftOut: !used.value.includes(library.id) }))
     problem.value = ''
-    notify('The libraries are saved. The app looks at everything again now')
+    notify('Libraries saved. Syncing your services')
     watchServer()
   } catch (error) {
     problem.value = (error as Error).message
@@ -64,14 +64,14 @@ watch(() => [sync.version, props.connection.url, props.connection.checkSucceeded
   <form ref="panel" class="panel libraries" :aria-label="`Libraries of ${connection.name}`" @submit.prevent="save">
     <div>
       <h2 class="truncate">Libraries of {{ connection.name }}</h2>
-      <p class="soft">Take away the check from what this app doesn't have to look at, such as recordings. It is then on no page, and no rule finds it. Its files stay in use, so no download that it needs is called unneeded.</p>
+      <p class="soft">Clear the checkbox of libraries that you don't want to manage, such as recordings. They are hidden on every page, and rules skip them. Their files still count as in use, so downloads they need are kept.</p>
     </div>
     <ul v-if="libraries" :key="'libraries'">
       <li v-for="library in libraries" :key="library.id">
         <v-checkbox v-model="used" :value="library.id" :label="library.name" />
         <span class="small soft num">{{ library.titles === null ? (library.kind === 'Movie' ? 'Movies' : 'Series') : `${plural(library.titles, library.kind === 'Movie' ? 'movie' : 'series', library.kind === 'Movie' ? 'movies' : 'series')}, ${formatSize(library.sizeBytes)}` }}</span>
       </li>
-      <li v-if="libraries.length === 0" class="soft">There are no libraries with movies or series in it.</li>
+      <li v-if="libraries.length === 0" class="soft">No libraries with movies or series found.</li>
     </ul>
     <ul v-else :key="'loading'"><li v-for="i in Math.max(1, rows.expected)" :key="i"><PlaceHolder v-if="!problem" height="24px" /></li></ul>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>

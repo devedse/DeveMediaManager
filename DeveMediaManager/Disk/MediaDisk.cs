@@ -83,7 +83,7 @@ public sealed class MediaDisk(IConfiguration configuration, TimeProvider time)
         {
             var now = time.GetUtcNow().UtcDateTime;
             if (_last is { } last && now >= last.At && (oldest is { } age ? now - last.At < age : !_isOutdated && now - last.At < KeepFor)) return last;
-            if (!IsThere) throw new DiskException("The folder with your media isn't connected to this app, or it is empty.");
+            if (!IsThere) throw new DiskException("The media folder is missing or empty. Check Settings > Folders.");
             _isOutdated = false; // Before the scan: what changes during it may be missing in it.
             return _last = await Task.Run(() => Scan(now, ct), ct);
         }
@@ -104,7 +104,7 @@ public sealed class MediaDisk(IConfiguration configuration, TimeProvider time)
         await _scanning.WaitAsync(ct);
         try
         {
-            if (!IsThere) throw new DiskException("The folder with your media isn't connected to this app, or it is empty.");
+            if (!IsThere) throw new DiskException("The media folder is missing or empty. Check Settings > Folders.");
             var now = time.GetUtcNow().UtcDateTime;
             var last = _last is { } scan && now >= scan.At && now - scan.At < OldestForFolders ? scan : null;
             if (last is null) _isOutdated = false;

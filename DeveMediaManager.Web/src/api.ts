@@ -486,7 +486,7 @@ async function send<T>(method: string, path: string, body?: unknown, keepalive =
       body: body === undefined ? undefined : isFile ? body : JSON.stringify(body),
     })
   } catch {
-    throw new Error("The app can't be reached. Is it still running?")
+    throw new Error('Unable to connect to DeveMediaManager. Check that it is running.')
   }
 
   if (response.status === 401) onLoggedOut()
@@ -515,7 +515,7 @@ async function readProblem(response: Response) {
   } catch {
     // Not a problem document; fall through to the general message.
   }
-  return `Something went wrong (${response.status}). The log of the app says more.`
+  return `Unexpected error (${response.status}). Check the DeveMediaManager log for details.`
 }
 
 const get = <T>(path: string) => send<T>('GET', path)

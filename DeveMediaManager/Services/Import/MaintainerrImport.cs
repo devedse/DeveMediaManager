@@ -30,7 +30,7 @@ public static class MaintainerrImport
     /// <exception cref="InvalidDataException">When it isn't a database of Maintainerr.</exception>
     public static IReadOnlyList<ConnectionInput> Read(byte[] database)
     {
-        if (database.Length < 512 || !database.AsSpan().StartsWith("SQLite format 3\0"u8)) throw new InvalidDataException("This isn't a database. In Maintainerr, go to Settings → General → Backup Database, and use the file you get there.");
+        if (database.Length < 512 || !database.AsSpan().StartsWith("SQLite format 3\0"u8)) throw new InvalidDataException("This file is not a database. In Maintainerr, go to Settings → General → Backup Database and upload the file you get there.");
         // A copy of a running database says that there is a second file next to it. There isn't, and it can do without.
         database[18] = database[19] = 1;
 
@@ -39,7 +39,7 @@ public static class MaintainerrImport
         try
         {
             Load(connection, database);
-            var settings = ReadRows(connection, "settings").FirstOrDefault() ?? throw new InvalidDataException("This is a database, but not one of Maintainerr.");
+            var settings = ReadRows(connection, "settings").FirstOrDefault() ?? throw new InvalidDataException("This is not a Maintainerr database.");
             var found = new List<ConnectionInput?>
             {
                 // It had other names in older versions.
@@ -53,7 +53,7 @@ public static class MaintainerrImport
         }
         catch (SqliteException ex)
         {
-            throw new InvalidDataException("This database is damaged or not complete.", ex);
+            throw new InvalidDataException("This database is damaged or incomplete.", ex);
         }
     }
 
@@ -73,7 +73,7 @@ public static class MaintainerrImport
     private static void Load(SqliteConnection connection, byte[] database)
     {
         var memory = raw.sqlite3_malloc64(database.Length);
-        if (memory == IntPtr.Zero) throw new InvalidDataException("This database is too big.");
+        if (memory == IntPtr.Zero) throw new InvalidDataException("This database is too large.");
         Marshal.Copy(database, 0, memory, database.Length);
         // SQLite cleans up the memory, also when this fails.
         SqliteException.ThrowExceptionForRC(raw.sqlite3_deserialize(connection.Handle, "main", memory, database.Length, database.Length, raw.SQLITE_DESERIALIZE_FREEONCLOSE | raw.SQLITE_DESERIALIZE_READONLY), connection.Handle);

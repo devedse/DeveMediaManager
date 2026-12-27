@@ -24,7 +24,7 @@ async function check() {
   isChecking.value = true
   try {
     services.value = await api.checkServices()
-    notify('All services were checked')
+    notify('All services checked')
   } catch (error) {
     notifyError(error)
   } finally {
@@ -88,7 +88,7 @@ h2 {
 .tiles {
   display: grid;
   gap: 16px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
 }
 
 .tile {

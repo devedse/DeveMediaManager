@@ -75,13 +75,13 @@ function byLastWatched(items: LibraryItem[]) {
 
 <template>
   <div class="page">
-    <PageHeader title="Overview" subtitle="Your library, who watches it, and what can go."><SyncStatus v-if="hasServices !== false" /></PageHeader>
+    <PageHeader title="Overview" subtitle="Your library, disk space and watch history at a glance."><SyncStatus v-if="hasServices !== false" /></PageHeader>
 
-    <EmptyState v-if="hasServices === false" :icon="mdiServerNetworkOutline" title="Connect your services" text="Start with Radarr and Sonarr for your library. Add Plex and Tautulli to see who watched what, and Seerr to see who asked for it.">
+    <EmptyState v-if="hasServices === false" :icon="mdiServerNetworkOutline" title="Connect your services" text="Start with Radarr and Sonarr for your library. Add Plex and Tautulli for watch history, and Seerr for requests.">
       <v-btn color="primary" size="large" to="/services">Go to Services</v-btn>
       <v-btn variant="tonal" size="large" :prepend-icon="mdiDatabaseImportOutline" @click="isImporting = true">Import from Maintainerr</v-btn>
     </EmptyState>
-    <EmptyState v-else-if="isEmpty && !sync.busy" :icon="mdiServerNetworkOutline" title="Nothing in the library yet" text="The services that are connected have no titles. Check the last sync on the Activity page, or connect Radarr, Sonarr or Plex.">
+    <EmptyState v-else-if="isEmpty && !sync.busy" :icon="mdiServerNetworkOutline" title="Your library is empty" text="The connected services returned no titles. Check the last sync on the Activity page, or connect Radarr, Sonarr or Plex.">
       <v-btn color="primary" size="large" to="/services">Go to Services</v-btn>
     </EmptyState>
 
@@ -99,7 +99,7 @@ function byLastWatched(items: LibraryItem[]) {
       <div class="columns">
         <section v-for="{ key, title } in kinds" :key="key" class="panel">
           <div class="head">
-            <h2>{{ title }}, by when they were last watched</h2>
+            <h2>{{ title }} by last watched date</h2>
             <v-btn :append-icon="mdiChevronRight" variant="text" size="small" color="accent" @click="router.push(`/${key}`)">View</v-btn>
           </div>
           <BarList v-if="isLoaded" :bars="byLastWatched(itemsOf(key))" />
@@ -108,9 +108,9 @@ function byLastWatched(items: LibraryItem[]) {
       </div>
 
       <section class="panel">
-        <div class="head"><h2>Who watched when, in the last year</h2></div>
+        <div class="head"><h2>Watch activity in the last year</h2></div>
         <PlaceHolder v-if="!isLoaded" :height="people.expected * 26 + 58" />
-        <p v-else-if="year.people.length === 0" class="soft">Nobody watched anything in the last year. Connect Plex or Tautulli if that can't be right.</p>
+        <p v-else-if="year.people.length === 0" class="soft">Nothing was watched in the last year. If this is wrong, check that Plex or Tautulli is connected.</p>
         <PeopleHeatmap v-else :weeks="year.weeks" :people="year.people" />
       </section>
 
@@ -145,6 +145,34 @@ section.panel {
 @media (min-width: 540px) and (max-width: 1000px) {
   .tiles {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* On a phone the four numbers are together on the screen. */
+@media (max-width: 539px) {
+  .tiles {
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tiles .panel {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    padding: 14px;
+    row-gap: 0;
+  }
+
+  .tiles .label {
+    font-size: 0.8125rem;
+  }
+
+  .tiles .value {
+    font-size: 1.625rem;
+  }
+
+  .tiles .small {
+    min-height: 2lh;
   }
 }
 

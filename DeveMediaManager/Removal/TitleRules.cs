@@ -39,8 +39,8 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
 
     /// <summary>Why these filters are not safe to use without anyone looking. Null when they are.</summary>
     public static string? FindMistake(TitleFilter filter) =>
-        filter.IsEmpty ? "Without a filter this would remove everything."
-        : filter.AgeDays is null or < 1 ? $"Set the filter \"{filter.AgeName}\" to at least a few days ago. Otherwise it could remove something that came in today and that nobody had time to watch."
+        filter.IsEmpty ? "Set at least one filter. Without filters, this rule would remove everything."
+        : filter.AgeDays is null or < 1 ? $"Set the filter \"{filter.AgeName}\" to at least a few days ago. Otherwise the rule could remove titles that nobody has had time to watch yet."
         : null;
 
     /// <summary>Why nothing may be removed automatically right now, because something isn't known. Null when all is well.</summary>
@@ -54,18 +54,18 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
         {
             var integration = services.FindIntegration(connection.Type);
             if (integration is not (IMediaServer or IWatchHistorySource or IRequestSource) && (integration as ILibrarySource)?.Kind != kind) continue;
-            if (connection.SyncProblem is not null) return $"{connection.Name} could not be read: {connection.SyncProblem}";
-            if (connection.SyncedAt is not { } synced || now - synced > OldestSync) return $"{connection.Name} was not read in the last {OldestSync.TotalHours:0} hours.";
+            if (connection.SyncProblem is not null) return $"The last sync of {connection.Name} failed. {connection.SyncProblem}";
+            if (connection.SyncedAt is not { } synced || now - synced > OldestSync) return $"{connection.Name} has not been synced in the last {OldestSync.TotalHours:0} hours.";
         }
 
         // Without the media server, what people watched can only be found by its name. It often has another name there, for
         // example in another language, and then it would look as if nobody watched it.
-        if (filter.UsesPlays && (!Has<IWatchHistorySource>() || !Has<IMediaServer>())) return "Without Plex it isn't certain who watched what. Connect it first.";
+        if (filter.UsesPlays && (!Has<IWatchHistorySource>() || !Has<IMediaServer>())) return "Plex is needed to know who watched what. Connect it on the Services page.";
         // What someone only marked as watched tells nothing about the rest.
-        if (filter.UsesPlays && !await db.MediaPlays.AnyAsync(play => !play.IsMarked, ct)) return "There is no watch history at all, so everything looks as if nobody watched it.";
-        if (filter.UsesRequests && !Has<IRequestSource>()) return "No connected service knows who asked for what. Connect Seerr.";
+        if (filter.UsesPlays && !await db.MediaPlays.AnyAsync(play => !play.IsMarked, ct)) return "There is no watch history yet, so every title looks unwatched.";
+        if (filter.UsesRequests && !Has<IRequestSource>()) return "Seerr is needed to know who requested what. Connect it on the Services page.";
         // Radarr can see the disk while this app can't, for example when the app started before the disk was there.
-        if (await folders.IsMissingAsync(disk, ct)) return "The folder with your media isn't there right now, or it is empty, so this app can't see what else would go. See Settings, Folders.";
+        if (await folders.IsMissingAsync(disk, ct)) return "The media folder is missing or empty, so DeveMediaManager can't check what else would be deleted. Check Settings > Folders.";
         return null;
     }
 
@@ -86,21 +86,21 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
 
     private async Task<string> RunAsync(TitleRule rule, HashSet<int> claimed, CancellationToken ct)
     {
-        if (Read(rule) is not { } filter) return await PauseAsync(rule, "Its filters were made by another version of this app, and can't be read anymore. Choose them again.");
+        if (Read(rule) is not { } filter) return await PauseAsync(rule, "The filters of this rule were saved by another version of DeveMediaManager and can't be read. Set them again.");
         if (FindMistake(filter) is { } mistake) return await PauseAsync(rule, mistake);
-        if (await FindProblemAsync(rule.Kind, filter, ct) is { } problem) return $"Did nothing. {problem}";
+        if (await FindProblemAsync(rule.Kind, filter, ct) is { } problem) return $"Skipped. {problem}";
 
         var match = await FindAsync(rule.Kind, filter, rule.Id, ct);
         if (filter.FindMissingExclusion(match.All) is { } missing) return await PauseAsync(rule, missing);
         var most = rule.Auto.MostAtOnce(match.Total);
-        if (match.Items.Count > most) return await PauseAsync(rule, $"It suddenly finds {Text.Count(match.Items.Count, "title")}, while no more than {Text.Number(most)} at once is normal. Look at the list, and turn it on again if it is right.");
+        if (match.Items.Count > most) return await PauseAsync(rule, Text.TooMany(Text.Count(match.Items.Count, "title"), most));
 
         var titles = match.Items.Where(item => claimed.Add(item.Id)).ToList();
         // What went in another way, by hand or by another rule, is no longer something that this one may do.
         rule.Auto.Lower(titles.Count);
-        if (titles.Count == 0) return "Found nothing to remove.";
-        var refused = await jobs.AddAutomaticAsync(titles.Select(item => CreateJob(rule.Kind, item, null, rule.Id, $"The rule \"{rule.Name}\" found it: {Describe(item)}", ActivityStart.Schedule, GroupOf(rule.Id))).ToList(), ct);
-        return $"Found {Text.Count(titles.Count, "title")} to remove, {Text.Size(titles.Sum(item => item.SizeBytes))}.{(refused > 0 ? $" {Text.Number(refused)} of them couldn't go before, see Activity. It tries those again after a day." : "")}";
+        if (titles.Count == 0) return "Nothing to remove.";
+        var refused = await jobs.AddAutomaticAsync(titles.Select(item => CreateJob(rule.Kind, item, null, rule.Id, $"Matches the rule \"{rule.Name}\": {Describe(item)}", ActivityStart.Schedule, GroupOf(rule.Id))).ToList(), ct);
+        return $"Found {Text.Count(titles.Count, "title")} to remove, {Text.Size(titles.Sum(item => item.SizeBytes))}.{(refused > 0 ? $" {Text.Number(refused)} of them could not be removed earlier (see Activity) and will be retried after a day." : "")}";
     }
 
     /// <summary>Returns null when it was made by another version, that had other filters.</summary>
@@ -119,8 +119,8 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
     private async Task<string> PauseAsync(TitleRule rule, string reason)
     {
         rule.Auto.PausedBecause = reason;
-        await activities.RecordAsync(new(ActivityKind.Titles, $"Pause the rule \"{rule.Name}\"", reason, ActivityStart.Schedule), "Nothing was removed. It stays paused until someone looks at it.", ActivityStatus.Warning);
-        return "Paused, and removed nothing.";
+        await activities.RecordAsync(new(ActivityKind.Titles, $"Pause the rule \"{rule.Name}\"", reason, ActivityStart.Schedule), "Nothing was removed. The rule stays paused until you review its list.", ActivityStatus.Warning);
+        return "Paused. Nothing was removed.";
     }
 
     public static Job CreateJob(MediaKind kind, LibraryItemDto item, int[]? seasons, int? ruleId, string reason, string triggeredBy, string groupKey) =>
@@ -130,7 +130,7 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
     public string Describe(LibraryItemDto item)
     {
         var now = time.GetUtcNow().UtcDateTime;
-        var watched = item.LastWatchedAt is { } last ? $"last watched {Ago(now - last)} by {item.Watchers[0].User}" : "nobody watched it";
+        var watched = item.LastWatchedAt is { } last ? $"last watched {Ago(now - last)} by {item.Watchers[0].User}" : "never watched";
         var added = item.AddedAt is { } at ? $", added {Ago(now - at)}" : "";
         if (item.NewestEpisodeAt is { } newest && item.AddedAt is { } first && (newest - first).TotalDays >= 1) added += $", newest episode {Ago(now - newest)}";
         var requested = item.Requests.Count > 0 ? $", requested by {string.Join(", ", item.Requests.Select(r => r.User).Distinct())}" : "";

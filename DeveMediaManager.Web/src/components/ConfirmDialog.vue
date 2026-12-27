@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { mdiAlert, mdiClose } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
-import { formatNumber, formatSize } from '@/format'
+import { formatSize } from '@/format'
 import FormField from './FormField.vue'
 import PlaceHolder from './PlaceHolder.vue'
+import ScrollBars from './ScrollBars.vue'
 
 export interface ConfirmItem {
   key: string | number
@@ -39,7 +40,7 @@ watch(isOpen, () => (typed.value = ''))
 <template>
   <v-dialog v-model="isOpen" max-width="640" scrollable :persistent="isSaving">
     <v-card :aria-label="title" class="dialog">
-      <form @submit.prevent="isAgreed && !isBlocked && items && emit('confirm')">
+      <form class="form" @submit.prevent="isAgreed && !isBlocked && items && emit('confirm')">
         <header>
           <h2>{{ title }}</h2>
           <v-btn :icon="mdiClose" variant="text" size="small" aria-label="Close" :disabled="isSaving" @click="isOpen = false" />
@@ -48,22 +49,26 @@ watch(isOpen, () => (typed.value = ''))
         <p v-for="warning in shownWarnings" :key="warning" class="warning"><v-icon :icon="mdiAlert" color="warning" size="20" /><span>{{ warning }}</span></p>
         <div v-if="items?.length !== 0" class="list" :style="{ height: `${items ? Math.min(7, items.length) * 52 : 156}px` }">
           <template v-if="!items"><div v-for="i in 3" :key="i" class="row"><PlaceHolder width="60%" /></div></template>
-          <v-virtual-scroll v-else :items="sorted" :item-height="52" height="100%">
-            <template #default="{ item }">
-              <div class="row">
-                <span class="name"><span class="truncate font-weight-medium d-block" :title="item.title">{{ item.title }}</span><span v-if="item.note" class="small soft truncate d-block" :title="item.note">{{ item.note }}</span></span>
-                <span class="num small">{{ formatSize(item.bytes) }}</span>
-              </div>
-            </template>
-          </v-virtual-scroll>
+          <template v-else>
+            <v-virtual-scroll :items="sorted" :item-height="52" height="100%">
+              <template #default="{ item }">
+                <div class="row">
+                  <span class="name"><span class="truncate font-weight-medium d-block" :title="item.title">{{ item.title }}</span><span v-if="item.note" class="small soft truncate d-block" :title="item.note">{{ item.note }}</span></span>
+                  <span class="num small">{{ formatSize(item.bytes) }}</span>
+                </div>
+              </template>
+            </v-virtual-scroll>
+            <ScrollBars />
+          </template>
         </div>
-        <FormField v-if="needsNumber && items" v-slot="{ id }" :label="`Type ${items.length} to confirm that you want this for all ${formatNumber(items.length)}`"><v-text-field :id="id" v-model="typed" inputmode="numeric" autocomplete="off" class="number" /></FormField>
+        <FormField v-if="needsNumber && items" v-slot="{ id }" :label="`Type ${items.length} to confirm`"><v-text-field :id="id" v-model="typed" inputmode="numeric" autocomplete="off" class="number" /></FormField>
         <footer>
           <slot name="actions" />
           <v-btn variant="tonal" height="42" :disabled="isSaving" @click="isOpen = false">Cancel</v-btn>
           <v-btn type="submit" :color="isHarmless ? 'primary' : 'danger'" height="42" :loading="isSaving" :disabled="!items || !isAgreed || isBlocked">{{ confirmText }}</v-btn>
         </footer>
       </form>
+      <ScrollBars />
     </v-card>
   </v-dialog>
 </template>
@@ -112,6 +117,7 @@ h2 {
   border-radius: 10px;
   box-sizing: content-box;
   flex: none;
+  position: relative;
 }
 
 .row {
@@ -120,7 +126,7 @@ h2 {
   display: flex;
   gap: 16px;
   height: 52px;
-  padding: 0 14px;
+  padding: 0 18px 0 14px;
 }
 
 .name {

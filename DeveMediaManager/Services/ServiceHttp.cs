@@ -37,7 +37,7 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
         {
-            throw new ServiceException(ServiceProblem.Unreachable, $"{service.Name} stopped halfway through its answer.", ex);
+            throw new ServiceException(ServiceProblem.Unreachable, $"{service.Name} closed the connection before its response was complete.", ex);
         }
     }
 
@@ -51,11 +51,11 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && IsUntrustedCertificate(ex))
         {
-            throw new ServiceException(ServiceProblem.UntrustedCertificate, $"{service.Name} uses a certificate that isn't trusted, such as a self-signed one. If this is your own server, you can choose to accept it.", ex);
+            throw new ServiceException(ServiceProblem.UntrustedCertificate, $"The certificate of {service.Name} isn't trusted, for example because it is self-signed. If this is your own server, you can choose to accept it.", ex);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && Describe(ex) is { } problem)
         {
-            throw new ServiceException(ServiceProblem.Unreachable, $"{service.Name} can't be reached: {problem}", ex);
+            throw new ServiceException(ServiceProblem.Unreachable, $"Unable to connect to {service.Name}: {problem}", ex);
         }
 
         if (response.IsSuccessStatusCode) return response;
@@ -68,14 +68,14 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
             {
                 >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest => Moved(service, request.RequestUri!, response.Headers.Location),
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new ServiceException(ServiceProblem.Refused, service.ApiKey is null
-                    ? $"{service.Name} did not accept the username and password."
-                    : $"{service.Name} did not accept the key. Check that it is copied completely.") { Answer = refusal },
+                    ? $"{service.Name} rejected the username or password."
+                    : $"{service.Name} rejected the API key. Check that you copied all of it.") { Answer = refusal },
                 HttpStatusCode.NotFound => NotTheService(service, status: status),
-                HttpStatusCode.TooManyRequests => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} says it gets too many requests. Try again later."),
+                HttpStatusCode.TooManyRequests => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} is receiving too many requests. Try again later."),
                 HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout =>
-                    new ServiceException(ServiceProblem.Unreachable, $"{service.Name} isn't available right now ({(int)status}). It may still be starting.") { Status = status },
-                >= HttpStatusCode.InternalServerError => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} answered with an error ({(int)status}). Check its own logs.") { Status = status },
-                _ => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} answered with an unexpected status ({(int)status}).") { Status = status }
+                    new ServiceException(ServiceProblem.Unreachable, $"{service.Name} is unavailable ({(int)status}). It may still be starting up.") { Status = status },
+                >= HttpStatusCode.InternalServerError => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} returned an error ({(int)status}). Check the logs of {service.Name}.") { Status = status },
+                _ => new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} returned an unexpected response ({(int)status}).") { Status = status }
             };
         }
     }
@@ -104,14 +104,14 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
     public static Uri BuildUri(ServiceEndpoint service, string path) => new(service.Url.TrimEnd('/') + path);
 
     public static ServiceException NotTheService(ServiceEndpoint service, Exception? inner = null, HttpStatusCode? status = null) =>
-        new(ServiceProblem.WrongAddress, $"Something answered at this address, but it isn't {service.Name}. Check the port, and the base path if you use one.", inner) { Status = status };
+        new(ServiceProblem.WrongAddress, $"This is not the address of {service.Name}. Check the port, and the URL base if you use one.", inner) { Status = status };
 
     /// <summary>For an answer that lacks what must be in it. Reading it as "nothing there" would make everything seem gone.</summary>
     public static ServiceException Unexpected(ServiceEndpoint service, string what) =>
-        new(ServiceProblem.BadAnswer, $"{service.Name} answered, but without the {what}. It may still be starting.");
+        new(ServiceProblem.BadAnswer, $"The response from {service.Name} doesn't contain the {what}. It may still be starting up.");
 
     public static ServiceException Incomplete(ServiceEndpoint service, string what, int received, int total) =>
-        new(ServiceProblem.BadAnswer, string.Create(CultureInfo.InvariantCulture, $"{service.Name} has {total:N0} {what}, but only sent {received:N0}."));
+        new(ServiceProblem.BadAnswer, string.Create(CultureInfo.InvariantCulture, $"{service.Name} has {total:N0} {what}, but only returned {received:N0}."));
 
     /// <summary>
     /// Redirects are not followed, because the key would go along to wherever they point. Mostly the base path is missing:
@@ -127,21 +127,21 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
             ? target.GetLeftPart(UriPartial.Authority) + target.AbsolutePath[..^path.Length]
             : null;
         return suggestion is null || suggestion.TrimEnd('/') == service.Url.TrimEnd('/')
-            ? new ServiceException(ServiceProblem.Moved, $"This address sends us on to {target.GetLeftPart(UriPartial.Path)}, which looks like a login page or another website. Use an address that goes straight to {service.Name}.")
-            : new ServiceException(ServiceProblem.Moved, $"{service.Name} is at {suggestion}.") { SuggestedUrl = suggestion };
+            ? new ServiceException(ServiceProblem.Moved, $"This address redirects to {target.GetLeftPart(UriPartial.Path)}, which looks like a login page or another website. Enter an address that leads directly to {service.Name}.")
+            : new ServiceException(ServiceProblem.Moved, $"This address redirects to {suggestion}. Use that address for {service.Name}.") { SuggestedUrl = suggestion };
     }
 
     private static bool IsUntrustedCertificate(Exception? ex) => ex is not null && (ex is UntrustedCertificateException || IsUntrustedCertificate(ex.InnerException));
 
     private static string? Describe(Exception ex) => ex switch
     {
-        HttpRequestException { InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused } } => "nothing is listening on that address and port.",
-        HttpRequestException { InnerException: SocketException { SocketErrorCode: SocketError.HostUnreachable or SocketError.NetworkUnreachable } } => "there is no route to that address.",
-        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "that host name doesn't exist.",
-        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "the secure connection failed. Try http:// instead of https://.",
+        HttpRequestException { InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused } } => "connection refused. Check the address and port.",
+        HttpRequestException { InnerException: SocketException { SocketErrorCode: SocketError.HostUnreachable or SocketError.NetworkUnreachable } } => "no route to host. Check the address.",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "unknown host name. Check the address.",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "the SSL connection failed. Try http:// instead of https://.",
         HttpRequestException => "the connection failed.",
-        OperationCanceledException or TimeoutException => "it took too long to answer.",
-        Polly.ExecutionRejectedException => "it took too long to answer, or failed too often.",
+        OperationCanceledException or TimeoutException => "the connection timed out.",
+        Polly.ExecutionRejectedException => "the connection timed out or failed too often.",
         _ => null
     };
 }

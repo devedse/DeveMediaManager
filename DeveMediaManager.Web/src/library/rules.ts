@@ -19,8 +19,8 @@ export interface Suggestion {
 
 /** Something to start with. All of them leave alone what came in recently. */
 export const suggestions: Suggestion[] = [
-  { name: 'Not watched for a year', text: 'Nobody watched it in the last year, and it has been here for over half a year.', filters: { ranges: { idle: [365, null], age: [183, null] } } },
-  { name: 'Never watched', text: 'Nobody ever watched it, and it has been here for over half a year.', filters: { ranges: { watchers: [0, 0], age: [183, null] } } },
-  { name: 'Requested, but not watched', text: 'The one who asked for it never watched it, and it has been here for over 3 months.', filters: { requester: 'not-watched', ranges: { age: [91, null] } } },
-  { name: 'Big and forgotten', text: 'Over 40 GB, and nobody watched it for half a year.', filters: { ranges: { size: [40, null], idle: [183, null], age: [183, null] } } },
+  { name: 'Not watched for a year', text: 'Not watched in the last year, and added over 6 months ago.', filters: { ranges: { idle: [365, null], age: [183, null] } } },
+  { name: 'Never watched', text: 'Never watched by anyone, and added over 6 months ago.', filters: { ranges: { watchers: [0, 0], age: [183, null] } } },
+  { name: 'Requested, but not watched', text: 'Never watched by the person who requested it, and added over 3 months ago.', filters: { requester: 'not-watched', ranges: { age: [91, null] } } },
+  { name: 'Large and not watched recently', text: 'Over 40 GB, and not watched in the last 6 months.', filters: { ranges: { size: [40, null], idle: [183, null], age: [183, null] } } },
 ]

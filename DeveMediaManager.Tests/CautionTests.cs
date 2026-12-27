@@ -151,10 +151,10 @@ public class CautionTests
         var now = DateTime.UtcNow;
         var (app, client) = await StartAsync(Create(now, movies: 40, series: 0), false, "radarr", "tautulli");
         await using var _ = app;
-        StringAssert.Contains((await PreviewAsync(client, Idle)).Problem, "Connect it first");
+        StringAssert.Contains((await PreviewAsync(client, Idle)).Problem, "Connect it on the Services page.");
         await TurnOnAsync(app, client, Idle);
         await SyncAndFinishAsync(app);
-        StringAssert.StartsWith(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()), "Did nothing. Without Plex");
+        StringAssert.StartsWith(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()), "Skipped. Plex");
         Assert.AreEqual(0, app.Fakes.Changes.Count(change => change.StartsWith("DELETE")));
     }
 
@@ -201,12 +201,12 @@ public class CautionTests
         await TestApp.WaitUntilAsync(async () => await app.QueryAsync(db => db.ServiceConnections.AnyAsync(c => c.Type == "plex" && c.SyncedAt != null)), "Plex is read");
         await SyncAndFinishAsync(app);
         CollectionAssert.Contains(fakes.Titles, home, "nobody ever saw it in the list of the rule:\n" + await WhyAsync(app));
-        StringAssert.StartsWith(await PausedAsync(app), "Plex was connected, so more is known now about your library.");
+        StringAssert.StartsWith(await PausedAsync(app), "Plex was connected, so this rule may match different titles.");
         Assert.HasCount(1, (await PreviewAsync(client, Idle)).Ids, "and now they can see it");
     }
 
     [TestMethod]
-    [DataRow("radarr", "radarr has another address, so it can say something else about your library")]
+    [DataRow("radarr", "The address of radarr was changed, so this rule may match different titles.")]
     [DataRow("seerr", null, DisplayName = "the rule isn't about requests")]
     [DataRow("plex", null, DisplayName = "it says that it is the same server")]
     public async Task With_another_address_someone_has_to_look_again(string type, string? expected)
@@ -245,7 +245,7 @@ public class CautionTests
         await SyncAndFinishAsync(app);
         Assert.IsTrue(fakes.Titles.Any(t => t.Id == title.Id), "someone was halfway two days ago:\n" + await WhyAsync(app));
         var paused = await app.QueryAsync(db => db.TitleRules.OrderBy(r => r.Id).Select(r => r.Auto.PausedBecause).ToListAsync());
-        StringAssert.StartsWith(paused[0], "What counts as watched changed");
+        StringAssert.StartsWith(paused[0], "The setting for what counts as watched was changed");
         Assert.IsNull(paused[1], "this one has nothing to do with it");
     }
 
@@ -275,7 +275,7 @@ public class CautionTests
         var before = app.Fakes.Torrents.Count;
         await SetSizeAsync(0);
         Assert.AreEqual(before, app.Fakes.Torrents.Count, "nobody saw these in the list");
-        StringAssert.StartsWith(await WhyPausedAsync(), "Torrents that are used for a part can go sooner");
+        StringAssert.StartsWith(await WhyPausedAsync(), "The setting for partly used torrents was changed");
     }
 
     [TestMethod]
@@ -291,9 +291,9 @@ public class CautionTests
         });
         var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == "radarr").Select(c => c.Id).SingleAsync());
         (await client.PutAsJsonAsync($"/api/folders/{id}", new[] { new { service = "/media/movies", here = $"{app.MediaDirectory}/library/movies" } })).EnsureSuccessStatusCode();
-        const string Expected = "The folders of radarr changed, so the app can look in other places for what is still used.";
-        StringAssert.StartsWith(await app.QueryAsync(db => db.TrackerRules.Select(r => r.Auto.PausedBecause).SingleAsync()), Expected);
-        StringAssert.StartsWith(await app.QueryAsync(db => db.FeatureSettings.Where(f => f.Key == "leftovers").Select(f => f.Auto.PausedBecause).SingleAsync()), Expected);
+        const string Expected = "The folder mappings of radarr were changed, so different {0} may be removed. Review the list before turning Auto back on.";
+        Assert.AreEqual(string.Format(Expected, "torrents"), await app.QueryAsync(db => db.TrackerRules.Select(r => r.Auto.PausedBecause).SingleAsync()));
+        Assert.AreEqual(string.Format(Expected, "leftovers"), await app.QueryAsync(db => db.FeatureSettings.Where(f => f.Key == "leftovers").Select(f => f.Auto.PausedBecause).SingleAsync()));
         Assert.AreEqual(HttpStatusCode.BadRequest, (await client.DeleteAsync("/api/folders")).StatusCode, "it can't go on without a folder that is there");
     }
 
@@ -438,7 +438,7 @@ public class CautionTests
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.EndsWith(torrent.Name));
         Assert.IsTrue(Directory.EnumerateFiles($"{app.MediaDirectory}/.Trash-1000/files").Any());
         Assert.AreEqual((ActivityStatus.Succeeded, 0L), (activity.Status, activity.BytesFreed));
-        StringAssert.Contains(activity.Summary, "moved the files to the recycle bin of its disk, so they still take up space");
+        StringAssert.Contains(activity.Summary, "moved the files to the recycling bin, so no space was freed yet");
     }
 
     [TestMethod]
@@ -485,7 +485,7 @@ public class CautionTests
         await app.FinishJobsAsync();
         var set = await app.QueryAsync(db => db.DuplicateSets.AsNoTracking().SingleAsync());
         (await client.PostAsJsonAsync("/api/duplicates/link", new[] { set.Id })).EnsureSuccessStatusCode();
-        await TestApp.WaitUntilAsync(async () => await app.QueryAsync(db => db.ActivitySteps.AnyAsync(s => s.Message.StartsWith("Stays, and the others"))), "it is comparing");
+        await TestApp.WaitUntilAsync(async () => await app.QueryAsync(db => db.ActivitySteps.AnyAsync(s => s.Message.StartsWith("Keeping this file."))), "it is comparing");
         // Radarr puts a better version in the library, under the same name.
         var library = $"{app.MediaDirectory}/library/movie.mkv";
         await File.WriteAllTextAsync($"{app.MediaDirectory}/new.mkv", "a better version");
@@ -529,7 +529,7 @@ public class CautionTests
             await SyncAndFinishAsync(app);
             Assert.IsTrue(File.Exists($"{fakes.ToLocal(title.Folder)}/Our own holiday.mkv"), await WhyAsync(app));
             Task<string?> ResultAsync() => app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync());
-            StringAssert.StartsWith(await ResultAsync(), "Did nothing. The folder with your media isn't there right now");
+            StringAssert.StartsWith(await ResultAsync(), "Skipped. The media folder is missing or empty");
             var folders = await client.GetFromJsonAsync<JsonElement>("/api/folders");
             Assert.AreEqual((false, true), (folders.GetProperty("isThere").GetBoolean(), folders.GetProperty("wasThere").GetBoolean()));
 
@@ -537,7 +537,7 @@ public class CautionTests
             (await client.DeleteAsync("/api/folders")).EnsureSuccessStatusCode();
             Assert.IsFalse((await client.GetFromJsonAsync<JsonElement>("/api/folders")).GetProperty("wasThere").GetBoolean());
             await SyncAndFinishAsync(app);
-            Assert.IsFalse((await ResultAsync())!.StartsWith("Did nothing"), await ResultAsync());
+            Assert.IsFalse((await ResultAsync())!.StartsWith("Skipped"), await ResultAsync());
             Assert.IsFalse(fakes.Titles.Any(t => t.Id == title.Id), await WhyAsync(app));
         }
         finally
@@ -561,7 +561,7 @@ public class CautionTests
         await TurnOnAsync(app, client, Idle);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == $"Remove {title.Title}");
         Assert.AreEqual(ActivityStatus.Failed, activity.Status, activity.Summary);
-        StringAssert.Contains(activity.Summary, "Its folder can't be found in the media folder");
+        StringAssert.Contains(activity.Summary, "(from radarr) in the media folder");
         Assert.IsTrue(fakes.Titles.Any(t => t.Id == title.Id));
         // Someone who chooses it by hand knows what it is.
         var item = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Single(i => i.Title == title.Title);
@@ -584,7 +584,7 @@ public class CautionTests
         var (app, client) = await StartAsync(fakes, false, "radarr", "plex");
         await using var _ = app;
         Assert.AreEqual(isMarked, await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.IsMarked)));
-        StringAssert.Contains((await PreviewAsync(client, Idle)).Problem, "There is no watch history at all");
+        StringAssert.Contains((await PreviewAsync(client, Idle)).Problem, "There is no watch history yet");
     }
 
     [TestMethod]
@@ -629,7 +629,7 @@ public class CautionTests
         Assert.AreEqual(seen.Count, (await PreviewAsync(client, Idle)).Ids.Count);
         var answer = await client.PostAsJsonAsync("/api/title-rules/Movie", new { name = "Old", filters = Idle, mode = "Auto", confirmed = seen });
         Assert.AreEqual(HttpStatusCode.BadRequest, answer.StatusCode);
-        StringAssert.Contains(await answer.Content.ReadAsStringAsync(), "The list changed since you looked at it: 1 title in it is new or different");
+        StringAssert.Contains(await answer.Content.ReadAsStringAsync(), "The list has changed: 1 title is new or different. Review the updated list and try again.");
         await TurnOnAsync(app, client, Idle);
 
         // The same when someone chooses one by hand, and it became something else while the question was open.
@@ -638,7 +638,7 @@ public class CautionTests
         await app.ChangeAsync(db => db.MediaItems.Where(m => m.Id == item.Id).ExecuteUpdateAsync(set => set.SetProperty(m => m.SizeBytes, 5)));
         answer = await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } });
         Assert.AreEqual(HttpStatusCode.BadRequest, answer.StatusCode);
-        StringAssert.Contains(await answer.Content.ReadAsStringAsync(), $"What is known about {item.Title} changed since you looked at it");
+        StringAssert.Contains(await answer.Content.ReadAsStringAsync(), $"{item.Title} has changed since the list was loaded.");
     }
 
     [TestMethod]
@@ -665,10 +665,10 @@ public class CautionTests
             Assert.IsTrue((await client.GetFromJsonAsync<LeftoverEndpoints.LeftoversDto>("/api/leftovers", TestApp.Json))!.IsCurrent);
             (await client.PutAsJsonAsync("/api/features/leftovers", new { enabled = true, options = new { minimumDays = 1 } })).EnsureSuccessStatusCode();
             Assert.IsFalse((await client.GetFromJsonAsync<LeftoverEndpoints.LeftoversDto>("/api/leftovers", TestApp.Json))!.IsCurrent);
-            await RefusedAsync("/api/features/leftovers", new { enabled = true, mode = "Auto", confirmed = await LeftoversAsync() }, "Something changed since the last check");
+            await RefusedAsync("/api/features/leftovers", new { enabled = true, mode = "Auto", confirmed = await LeftoversAsync() }, "Settings or services have changed since the last check.");
             Assert.IsTrue((await client.GetFromJsonAsync<TorrentEndpoints.TorrentsDto>("/api/torrents", TestApp.Json))!.IsCurrent, "that is about leftovers");
             (await client.PutAsJsonAsync($"/api/folders/{radarr}", new[] { new { service = "/media/movies", here = $"{app.MediaDirectory}/library/movies" } })).EnsureSuccessStatusCode();
-            await RefusedAsync("/api/torrents/rules", new { tracker, mode = "Auto", minimumDays = 0, confirmed = await TorrentsAsync() }, "Something changed since the last check");
+            await RefusedAsync("/api/torrents/rules", new { tracker, mode = "Auto", minimumDays = 0, confirmed = await TorrentsAsync() }, "Settings or services have changed since the last check.");
         }
 
         await app.FinishJobsAsync();
@@ -682,9 +682,9 @@ public class CautionTests
         Assert.IsNull(before.Mistake);
         var confirmed = await app.ConfirmAsync(client, MediaKind.Movie, before.Ids);
         await app.ChangeAsync(db => db.ServiceConnections.Where(c => c.Id == radarr).ExecuteUpdateAsync(set => set.SetProperty(c => c.Url, c => c.Url.Replace("127.0.0.1", "localhost"))));
-        StringAssert.StartsWith((await PreviewAsync(client, Idle)).Mistake, "A service or this page was changed after the last sync");
+        StringAssert.StartsWith((await PreviewAsync(client, Idle)).Mistake, "Settings or services have changed since the last sync");
         var refused = await client.PostAsJsonAsync("/api/title-rules/Movie", new { name = "Old", filters = Idle, mode = "Auto", confirmed });
-        StringAssert.Contains(await refused.Content.ReadAsStringAsync(), "A service or this page was changed after the last sync");
+        StringAssert.Contains(await refused.Content.ReadAsStringAsync(), "Settings or services have changed since the last sync");
         Assert.IsNull((await PreviewAsync(client, new { search = "", requester = "any", ranges = new { age = new int?[] { 30, null } }, choices = new { } }, MediaKind.Series)).Mistake, "Radarr says nothing about series");
         await app.SyncAsync();
         await TurnOnAsync(app, client, Idle);
@@ -723,7 +723,7 @@ public class CautionTests
         (await client.DeleteAsync($"/api/services/{id}")).EnsureSuccessStatusCode();
         await app.ChangeAsync(db => db.TitleRules.ExecuteUpdateAsync(set => set.SetProperty(r => r.Auto.PausedBecause, (string?)null)));
         await RenameAsync("radarr", "Living room");
-        StringAssert.StartsWith((await RuleAsync()).Auto.PausedBecause, "There is a service called Living room again");
+        StringAssert.StartsWith((await RuleAsync()).Auto.PausedBecause, "A new service with the name Living room was added");
         Assert.AreEqual(0, app.Fakes.Changes.Concat(other.Changes).Count(change => change.StartsWith("DELETE")));
     }
 
@@ -740,7 +740,7 @@ public class CautionTests
         var before = await ReadAsync();
         app.Fakes.Faults[name] = FakeFault.Incomplete;
         var activity = await app.SyncAsync();
-        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("So that list isn't complete.")), string.Join("\n", activity.Steps.Select(s => s.Message)));
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("returned an incomplete list")), string.Join("\n", activity.Steps.Select(s => s.Message)));
         CollectionAssert.AreEqual(before, await ReadAsync(), "a title that seems to be gone would lose its tags, and a rule that leaves out a tag would take it");
         StringAssert.Contains((await PreviewAsync(client, kind == MediaKind.Movie ? Idle : new { ranges = new { age = new int?[] { 30, null } } }, kind)).Problem, name);
 

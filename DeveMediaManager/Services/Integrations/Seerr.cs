@@ -11,7 +11,7 @@ public sealed class SeerrIntegration(ServiceHttp http) : IRequestSource
     private const int Declined = 3;
 
     public ServiceDefinition Definition { get; } = new("seerr", "Seerr", ServiceGroups.Requests,
-        "Who asked for what, and when. Overseerr and Jellyseerr work too.", CredentialKind.ApiKey, 5055, "https://docs.seerr.dev",
+        "Who requested what, and when. Also works with Overseerr and Jellyseerr.", CredentialKind.ApiKey, 5055, "https://docs.seerr.dev",
         "/settings/main", "Settings → General → API Key");
 
     public async Task<ServiceInfo> TestAsync(ServiceEndpoint service, CancellationToken ct)

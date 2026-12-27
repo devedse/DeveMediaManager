@@ -9,7 +9,7 @@ defineEmits<{ clear: [] }>()
 
 <template>
   <div class="selection-bar" role="toolbar" aria-label="Selected">
-    <v-btn :icon="mdiClose" variant="text" size="small" aria-label="Select nothing" title="Select nothing" @click="$emit('clear')" />
+    <v-btn :icon="mdiClose" variant="text" size="small" aria-label="Clear selection" title="Clear selection" @click="$emit('clear')" />
     <span class="num what"><strong>{{ formatNumber(count) }} selected</strong><span class="soft">{{ formatSize(bytes) }}<span v-if="bytesText" class="more">{{ bytesText }}</span></span></span>
     <slot />
   </div>

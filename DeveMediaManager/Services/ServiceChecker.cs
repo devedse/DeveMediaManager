@@ -31,7 +31,7 @@ public sealed class ServiceChecker(AppDbContext db, ServiceStore services, PlexT
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return new CheckResult(false, $"{connection.Name} can't be reached: it took too long to answer. Check the address and port.", ServiceProblem.Unreachable);
+            return new CheckResult(false, $"Unable to connect to {connection.Name}: the connection timed out. Check the address and port.", ServiceProblem.Unreachable);
         }
     }
 
@@ -56,8 +56,8 @@ public sealed class ServiceChecker(AppDbContext db, ServiceStore services, PlexT
             if (newAddress is not null)
             {
                 connection.Url = newAddress;
-                await activities.RecordAsync(new(ActivityKind.Services, $"New address for {connection.Name}", $"It didn't answer at {testedUrl} anymore", ActivityStart.Schedule),
-                    $"Plex says that this server is now at {newAddress}. The app uses that address from now on.");
+                await activities.RecordAsync(new(ActivityKind.Services, $"New address for {connection.Name}", $"The server no longer responds at {testedUrl}", ActivityStart.Schedule),
+                    $"Plex reports that this server is now at {newAddress}. DeveMediaManager uses that address from now on.");
             }
 
             if (await ApplyAsync(connection, newAddress is null ? result : await TestAsync(connection, false, ct))) recovered.Add(connection.Name);
@@ -82,13 +82,13 @@ public sealed class ServiceChecker(AppDbContext db, ServiceStore services, PlexT
 
         if (result.Succeeded && downSince is not null)
         {
-            await activities.RecordAsync(new(ActivityKind.Services, $"{connection.Name} works again", "Every service is checked every few minutes", ActivityStart.Schedule), $"It was down {Describe(now - downSince.Value)}. {result.Message}");
+            await activities.RecordAsync(new(ActivityKind.Services, $"{connection.Name} is available again", "Services are checked every few minutes", ActivityStart.Schedule), $"It was unavailable {Describe(now - downSince.Value)}. {result.Message}");
             return true;
         }
 
         if (!result.Succeeded && downSince is null && connection.DownSince is not null)
         {
-            await activities.RecordAsync(new(ActivityKind.Services, $"{connection.Name} stopped working", "Every service is checked every few minutes", ActivityStart.Schedule), result.Message, ActivityStatus.Warning);
+            await activities.RecordAsync(new(ActivityKind.Services, $"{connection.Name} is unavailable", "Services are checked every few minutes", ActivityStart.Schedule), result.Message, ActivityStatus.Warning);
         }
 
         return false;

@@ -29,9 +29,9 @@ public sealed class ServerLibraries(AppDbContext db, ServiceStore services, Auto
     /// <exception cref="ServiceException">When the media server can't be reached. Then it isn't known which libraries it has.</exception>
     public async Task<string?> LeaveOutAsync(int connectionId, IReadOnlyCollection<string> ids, string user, CancellationToken ct)
     {
-        if (await FindAsync(connectionId, ct) is not { } server) return "This media server isn't connected anymore.";
+        if (await FindAsync(connectionId, ct) is not { } server) return "This media server is no longer connected.";
         var libraries = await server.Integration.GetLibrariesAsync(services.ToEndpoint(server.Connection), ct);
-        if (ids.Any(id => libraries.All(library => library.Id != id))) return $"{server.Connection.Name} has other libraries now. Look at the list again.";
+        if (ids.Any(id => libraries.All(library => library.Id != id))) return $"The libraries of {server.Connection.Name} have changed. Review the updated list and try again.";
 
         var before = libraries.Where(library => server.Connection.LeftOutLibraries.Contains(library.Id)).ToList();
         var now = libraries.Where(library => ids.Contains(library.Id)).ToList();
@@ -43,10 +43,10 @@ public sealed class ServerLibraries(AppDbContext db, ServiceStore services, Auto
         await db.SaveChangesAsync(CancellationToken.None);
         await MarkAsync(db, CancellationToken.None);
 
-        var changes = new[] { (Text: "No longer looks at", Libraries: now.Except(before)), (Text: "Looks again at", Libraries: before.Except(now)) }.Where(change => change.Libraries.Any())
+        var changes = new[] { (Text: "Excluded:", Libraries: now.Except(before)), (Text: "Included again:", Libraries: before.Except(now)) }.Where(change => change.Libraries.Any())
             .Select(change => $"{change.Text} {string.Join(", ", change.Libraries.Select(library => library.Name))}.");
-        await activities.RecordAsync(new(ActivityKind.Settings, $"Choose the libraries of {connection.Name}", "Changed on the Services page", user), string.Join(" ", changes));
-        sync.Request($"The libraries of {connection.Name} changed", user);
+        await activities.RecordAsync(new(ActivityKind.Settings, $"Change the libraries of {connection.Name}", "Changed on the Services page", user), string.Join(" ", changes));
+        sync.Request($"The included libraries of {connection.Name} were changed", user);
         return null;
     }
 

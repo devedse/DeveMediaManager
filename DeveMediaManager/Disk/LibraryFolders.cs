@@ -43,30 +43,30 @@ public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnly
     public IReadOnlyList<Place> All => all;
 
     /// <summary>Why it isn't certain what the library uses. Null when all of it could be seen.</summary>
-    public string? Problem { get; } = hidden.Count == 0 ? null : $"{Describe(hidden)} So it isn't known what is still used there. See Settings, Folders.";
+    public string? Problem { get; } = hidden.Count == 0 ? null : $"{Describe(hidden)} DeveMediaManager can't tell which downloads are still in use. Check Settings > Folders.";
 
     private static string Describe(IReadOnlyList<HiddenFolder> hidden)
     {
-        if (hidden.All(folder => folder.Folder is null)) return $"The files of {string.Join(" and ", hidden.SelectMany(folder => folder.Services))} can't be found in the media folder.";
+        if (hidden.All(folder => folder.Folder is null)) return $"Unable to find the files of {Text.Join(hidden.SelectMany(folder => folder.Services))} in the media folder.";
         if (hidden is not [var one])
         {
             var (count, examples) = ($"{Text.Number(hidden.Count)} folders of your library", string.Join(" and ", hidden.Select(folder => folder.Folder).OfType<string>().Take(2)));
             return hidden.Select(folder => folder.Because).Distinct().ToList() switch
             {
-                [HiddenBecause.NotAllowed] => $"This app may not look in {count}, like {examples}.",
-                [HiddenBecause.NotThere] => $"{count} aren't in the media folder, like {examples}.",
-                [HiddenBecause.Empty] => $"{count} are empty here, like {examples}.",
-                _ => $"This app can't see {count}, like {examples}."
+                [HiddenBecause.NotAllowed] => $"No permission to read {count}, such as {examples}.",
+                [HiddenBecause.NotThere] => $"{count} don't exist in the media folder, such as {examples}.",
+                [HiddenBecause.Empty] => $"{count} are empty inside the container, such as {examples}.",
+                _ => $"Unable to see {count}, such as {examples}."
             };
         }
 
-        var titles = one.Titles == 0 ? "" : $"{string.Join(" and ", one.Services)} {(one.Services.Count == 1 ? "has" : "have")} {Text.Count(one.Titles, "title")} there";
+        var titles = one.Titles == 0 ? "" : $"{Text.Join(one.Services)} {(one.Services.Count == 1 ? "has" : "have")} {Text.Count(one.Titles, "title")} there";
         return one switch
         {
-            { Because: HiddenBecause.NotAllowed } => $"This app may not look in {one.Folder}{(titles.Length > 0 ? $", and {titles}" : "")}.",
-            { Because: HiddenBecause.NotThere } => $"{one.Folder} isn't in the media folder, and {titles}.",
-            { Because: HiddenBecause.Empty } => $"{one.Folder} is empty here, and {titles}.",
-            _ => $"The files of {string.Join(" and ", one.Services)} in {one.Folder} can't be found in the media folder."
+            { Because: HiddenBecause.NotAllowed } => $"No permission to read {one.Folder}{(titles.Length > 0 ? $", but {titles}" : "")}.",
+            { Because: HiddenBecause.NotThere } => $"{one.Folder} does not exist in the media folder, but {titles}.",
+            { Because: HiddenBecause.Empty } => $"{one.Folder} is empty inside the container, but {titles}.",
+            _ => $"Unable to find the files of {Text.Join(one.Services)} in {one.Folder}."
         };
     }
 

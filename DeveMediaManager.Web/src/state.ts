@@ -138,7 +138,7 @@ async function loadJobs() {
   jobsTotal.value = list.length === 0 ? 0 : jobsTotal.value + list.filter((job) => !knownJobs.has(job.id)).length
   const left = new Set(list.map((job) => job.id))
   isOutdated ||= knownVersion !== null && (version !== knownVersion || [...knownJobs].some((id) => !left.has(id)))
-  if (problem && problem.id !== knownProblem && knownVersion !== null) notifyError(new Error(`${problem.title} didn't work. ${problem.message}`))
+  if (problem && problem.id !== knownProblem && knownVersion !== null) notifyError(new Error(`${problem.title}: ${problem.message}`))
   knownJobs = left
   knownVersion = version
   knownProblem = problem?.id ?? null
@@ -197,7 +197,7 @@ export function expectJobs() {
 export async function stopJobs() {
   try {
     await api.stopJobs()
-    notify('Nothing more will be done')
+    notify('Cancelled the remaining jobs')
   } catch (error) {
     notifyError(error)
   }

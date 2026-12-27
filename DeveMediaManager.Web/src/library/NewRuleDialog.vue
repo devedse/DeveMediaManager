@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { Kind } from '@/api'
 import FormField from '@/components/FormField.vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import { plural } from '@/format'
 import { countActive, noFilters, type Filters } from './filters'
 import { suggestions } from './rules'
@@ -16,9 +17,9 @@ const isNameTyped = ref(false)
 const choice = ref('current')
 const active = computed(() => countActive(props.filters))
 const options = computed(() => [
-  ...(active.value > 0 ? [{ key: 'current', name: 'The filters that are set now', text: `${plural(active.value, 'filter')}, exactly as they are on the page.` }] : []),
+  ...(active.value > 0 ? [{ key: 'current', name: 'Current filters', text: `Use the ${plural(active.value, 'filter')} that ${active.value === 1 ? 'is' : 'are'} set on the page now.` }] : []),
   ...suggestions.map((suggestion) => ({ key: suggestion.name, name: suggestion.name, text: suggestion.text })),
-  { key: 'empty', name: 'Start without filters', text: 'You choose them on the page after this.' },
+  { key: 'empty', name: 'No filters', text: 'Choose the filters yourself after adding the rule.' },
 ])
 
 watch(isOpen, (open) => {
@@ -47,20 +48,21 @@ function save() {
     <v-card aria-label="New rule">
       <form class="pa-6" @submit.prevent="save">
         <h2>New rule</h2>
-        <p class="soft mb-5">A rule is a set of filters with its own tab. It starts on Manual, so it removes nothing by itself. You can change the filters afterwards.</p>
+        <p class="soft mb-5">A rule is a saved set of filters with its own tab. It starts on Manual, so nothing is removed automatically. You can change the filters later.</p>
         <fieldset>
-          <legend>What does it look for?</legend>
+          <legend>Which titles should it match?</legend>
           <label v-for="option in options" :key="option.key" :class="{ chosen: choice === option.key }">
             <input type="radio" name="start" :value="option.key" :checked="choice === option.key" @change="choose(option.key)" />
             <span><strong>{{ option.name }}</strong><span class="small soft d-block">{{ option.text }}</span></span>
           </label>
         </fieldset>
-        <FormField v-slot="{ id }" label="Name of the rule" class="mt-5"><v-text-field :id="id" v-model="name" maxlength="60" autocomplete="off" placeholder="For example: Old movies" @input="isNameTyped = true" /></FormField>
+        <FormField v-slot="{ id }" label="Rule name" class="mt-5"><v-text-field :id="id" v-model="name" maxlength="60" autocomplete="off" placeholder="For example: Old movies" @input="isNameTyped = true" /></FormField>
         <div class="d-flex justify-end ga-3 mt-6">
           <v-btn variant="tonal" height="42" @click="isOpen = false">Cancel</v-btn>
           <v-btn type="submit" color="primary" height="42" :loading="isSaving" :disabled="!name.trim()">Add rule</v-btn>
         </div>
       </form>
+      <ScrollBars />
     </v-card>
   </v-dialog>
 </template>

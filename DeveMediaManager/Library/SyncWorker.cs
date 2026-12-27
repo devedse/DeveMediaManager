@@ -108,7 +108,7 @@ public sealed class SyncWorker(IServiceScopeFactory scopes, IActivityRunner acti
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
                 {
-                    log.Summarize("Stopped, because a service was disconnected. It starts again right away.");
+                    log.Summarize("Cancelled, because a service was disconnected. A new sync starts right away.");
                 }
             });
         }
@@ -165,10 +165,10 @@ public sealed class SyncWorker(IServiceScopeFactory scopes, IActivityRunner acti
         if (!await db.ServiceConnections.AnyAsync(ct)) return null;
         var interval = TimeSpan.FromHours(settings.SyncIntervalHours);
         var attempted = await GetDateAsync(db, LibrarySync.AttemptedAtSetting, ct);
-        if (attempted is null) return new SyncRequest(await GetDateAsync(db, LibrarySync.SyncedAtSetting, ct) is null ? "Nothing was copied from the services yet" : "This version looks at more than the one before", ActivityStart.Schedule);
+        if (attempted is null) return new SyncRequest(await GetDateAsync(db, LibrarySync.SyncedAtSetting, ct) is null ? "First sync" : "First sync after the update", ActivityStart.Schedule);
         if (now - attempted >= interval) return new SyncRequest($"Runs every {(settings.SyncIntervalHours == 1 ? "hour" : $"{settings.SyncIntervalHours} hours")}", ActivityStart.Schedule);
         return now - attempted >= RetryAfter && await GetDateAsync(db, LibrarySync.SyncedAtSetting, ct) is var synced && (synced is null || synced < attempted) && await db.ServiceConnections.AnyAsync(c => c.SyncProblem != null, ct)
-            ? new SyncRequest("Not everything could be read the last time", ActivityStart.Schedule)
+            ? new SyncRequest("The last sync was incomplete", ActivityStart.Schedule)
             : null;
     }
 

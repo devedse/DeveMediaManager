@@ -2,39 +2,39 @@
 
 # DeveMediaManager
 
-See what is in your Plex library and who actually watched it, and get your disk space back: by hand, or by rules that you make yourself.
+See what is in your Plex library and who actually watched it, and free up disk space, manually or with your own rules.
 
 ![Movies that take a lot of space and were not watched for a year](docs/movies.png)
 
 ## What it does
 
 - **Movies and series in one table**: size, last watched, watched by, requested by, and 20 more columns if you want them.
-- **Instant filters**: drag a slider or type an exact value, and the list and the total size follow right away.
-- **Rules**: save your filters as a rule. Every rule is a tab that shows what it finds right now.
-- **Removing**: movies, whole series or single seasons. They also go from Radarr or Sonarr, import lists don't add them again, and people can request them again in Seerr.
-- **Excluding**: keep a title out of one rule, or out of everything. A Plex library with recordings or home videos can be left out completely.
+- **Instant filters**: drag a slider or enter an exact value, and the list and its total size update right away.
+- **Rules**: save your filters as a rule. Every rule is a tab that shows which titles match right now.
+- **Removing**: movies, whole series or single seasons. They are also removed from Radarr or Sonarr, added to the import list exclusions, and can be requested again in Seerr.
+- **Excluding**: exclude a title from one rule or from all rules, and hide excluded titles from the list. You can also exclude a whole Plex library, such as recordings or home videos.
 - **Last year**: who watched what, week by week.
-- **Torrents**: what your library still uses and what it doesn't. Give a tracker a rule, such as "after 14 days or a ratio of 1", and what is no longer needed can go after that.
-- **Leftovers**: what stays behind after Usenet downloads, failed downloads, files that no torrent has, and "movies" with a program in them.
-- **Duplicates**: videos, music and archives that are on your disk twice become one file that is in both places.
-- **A clear log**: everything the app does, with the reason, the files and how much space came back.
+- **Torrents**: see which torrents your library still uses. Add a rule for a tracker, such as "after 14 days of seeding or a ratio of 1", to remove the ones that are no longer needed.
+- **Leftovers**: files that Usenet downloads left behind, failed downloads, files that are not part of any torrent, and fake "movies" that contain an executable.
+- **Duplicates**: replaces videos, music and archives that are stored more than once with hardlinks.
+- **Activity**: everything DeveMediaManager did, with the reason, the files and how much space it freed up.
 
-It works with Plex, Radarr, Sonarr, Tautulli, Seerr (or Overseerr/Jellyseerr), qBittorrent and NZBGet. You choose which ones you connect, and you can connect more than one of each.
+It works with Plex, Radarr, Sonarr, Tautulli, Seerr (or Overseerr/Jellyseerr), qBittorrent and NZBGet. Connect only the ones you use, and as many servers of each as you like.
 
 ![Torrents, with what your library still uses](docs/torrents.png)
 
 ![Who watched what in the last year](docs/last-year.png)
 
-## Nothing goes without you
+## Nothing is removed without your approval
 
-- **Everything starts on Manual.** Then the app only shows what can go, and removes something when you say so.
-- **Auto is a choice per rule, per tracker and per page.** Before you turn it on, you see the list of what would go right now and how big it is.
-- **It stops by itself** when a service can't be reached, when the watch history is missing, when your media folder is suddenly gone, or when a rule finds far more than before. Then it tells you why.
-- **It waits for you** when you connect or disconnect a service, or change what counts as watched. The list can be different after that, so you look at it first.
-- **By itself it never touches** torrents of a tracker without a rule, downloads of which something was never imported, what someone is watching right now, what may have been watched without the app knowing it, or what you excluded.
-- Pages that you don't need can be turned off.
+- **Everything starts on Manual.** DeveMediaManager only shows what can be removed until you remove it or turn on Auto.
+- **Auto is a choice per rule, per tracker and per page.** Before you turn it on, you see exactly what it would remove right now and how much space that frees up.
+- **Auto pauses** when a service is unavailable, when the watch history is missing, when your media folder is suddenly missing, or when a rule matches far more titles than before. The page tells you why.
+- **Auto also pauses** when you connect or disconnect a service, or change what counts as watched. That can change the list, so you review it first.
+- **Auto never removes** torrents from a tracker without a rule, downloads that were never fully imported, titles that someone is watching right now, titles with an incomplete watch history, or anything you excluded.
+- You can turn off the pages you don't need.
 
-![A rule that removes by itself](docs/rule.png)
+![A rule that removes titles automatically](docs/rule.png)
 
 ## Set it up
 
@@ -66,7 +66,7 @@ It works with Plex, Radarr, Sonarr, Tautulli, Seerr (or Overseerr/Jellyseerr), q
 
 ## Your media folder
 
-Movies and series can be removed without it, because Radarr, Sonarr or Plex does that. For **torrents**, **leftovers** and **duplicates** the app has to see the files. Mount **one** folder that has both your media and your downloads in it:
+Movies and series can be removed without it, because Radarr, Sonarr or Plex does that. For **torrents**, **leftovers** and **duplicates**, DeveMediaManager needs access to the files. Mount **one** folder that contains both your media and your downloads:
 
 ```yaml
     volumes:
@@ -74,9 +74,9 @@ Movies and series can be removed without it, because Radarr, Sonarr or Plex does
       - /path/to/your/data:/media
 ```
 
-- Don't mount your media and your downloads separately. A file can't be linked from one mount to another, and then the app can't see what belongs together either.
-- It doesn't matter what your other containers call that folder. The app finds out by itself what is where. See **Settings → Folders** if something isn't found.
-- Do you want the same path here as in your other containers? Then mount it there, and tell the app with `MediaDirectory`:
+- Don't mount your media and your downloads separately. Hardlinks don't work between two mounts, and DeveMediaManager can't tell which files belong together then.
+- The folder can have a different path in your other containers. DeveMediaManager detects this automatically. Check **Settings → Folders** if a folder isn't found.
+- To use the same path as in your other containers, mount it there and set `MediaDirectory`:
 
   ```yaml
       environment:
@@ -86,21 +86,21 @@ Movies and series can be removed without it, because Radarr, Sonarr or Plex does
         - /path/to/your/data:/data
   ```
 
-  It isn't needed, but then a path in the log is the same everywhere, and links in your library that have a full path in them always work here too.
-- The user that the container runs as has to be able to read all of it. When it can't look in a folder of your library, no torrent or leftover is called unneeded, and **Settings → Folders** says which folder that is and what to do. Is it a Plex library that this app doesn't have to look at? Then leave it out under **Services → Plex**.
-- Don't make it read-only (`:ro`), or the app can only look and not clean up. Everything stays on Manual until you say otherwise.
-- `PUID` and `PGID` have to be a user that may change those files, usually the same as for Radarr and Sonarr.
-- Does Radarr, Sonarr or qBittorrent use a recycle bin? Then the space comes back when that is emptied.
+  This is optional. It makes paths in the activity the same everywhere, and symbolic links with a full path always work.
+- The user that runs the container needs permission to read all of it. If a library folder can't be read, no torrents or leftovers are marked as unused, and **Settings → Folders** shows which folder it is and how to fix it. If it belongs to a Plex library that DeveMediaManager doesn't need, exclude that library under **Services → Plex**.
+- Don't mount it read-only (`:ro`), or DeveMediaManager can't clean up anything. Everything stays on Manual until you turn on Auto.
+- `PUID` and `PGID` need permission to change those files. Usually they are the same as for Radarr and Sonarr.
+- If Radarr, Sonarr or qBittorrent uses a recycling bin, the space is freed when that is emptied.
 
 ![Where the disk space goes](docs/overview.png)
 
 ## Good to know
 
-- **Coming from an older version?** Your settings stay. Everything new starts on Manual, so nothing is removed until you choose to.
-- **Connect Plex, and Tautulli if you have it.** Without Plex, rules about who watched what do nothing. Plex by itself only remembers what someone watched to the end. Tautulli also knows what was half watched.
-- **What can't be found in Plex only goes by hand** when a rule is about watching, because nobody knows whether someone watched it. The rule says which titles these are.
-- **Rules look at whole series.** Single seasons can only be removed by hand. A series with a new season counts as new: the filter looks at its newest episode.
-- **Give every movie and series a folder of its own.** Radarr and Sonarr remove the whole folder, with everything in it. With the media folder connected, the app checks that first, and a rule leaves the folder alone when there is another video in it.
+- **Updating from an older version?** Your settings are kept. New features start on Manual, so nothing is removed until you choose to.
+- **Connect Plex, and Tautulli if you have it.** Without Plex, rules that use watch history don't remove anything. Plex only remembers what was watched to the end. Tautulli also knows what was partly watched.
+- **Titles that aren't found in Plex can only be removed manually** when a rule uses watch history, because it is unknown whether they were watched. The rule tells you how many there are.
+- **Rules look at whole series.** Single seasons can only be removed manually. A series with a new season counts as new: the filter uses the date of its newest episode.
+- **Give every movie and series its own folder.** Radarr and Sonarr delete the whole folder with everything in it. With the media folder mounted, DeveMediaManager checks that first, and a rule skips the title if its folder contains another video.
 - **Update**: `docker compose pull`, and then `docker compose up -d`.
 - **Backup**: everything is in the `config` folder. It also holds the key that your API keys and passwords are encrypted with, so keep it to yourself. To store that key somewhere else, mount a second folder and set `KeysDirectory` to its path in the container.
 - **Forgot your password?** Run `docker exec devemediamanager reset-password`.

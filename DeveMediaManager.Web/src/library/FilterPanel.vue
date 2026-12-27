@@ -6,10 +6,11 @@ import HistogramSlider from '@/charts/HistogramSlider.vue'
 import ChoiceField from './ChoiceField.vue'
 import { countActive, noFilters, type ChoiceDefinition, type FilterResult, type Filters, type Prepared } from './filters'
 
-const props = defineProps<{ prepared: Prepared; histograms: FilterResult['histograms'] }>()
+const props = defineProps<{ prepared: Prepared; histograms: FilterResult['histograms']; /** Only on the tab with everything: a rule always skips what is excluded. */ canHideExcluded?: boolean }>()
 const filters = defineModel<Filters>({ required: true })
+const hideExcluded = defineModel<boolean>('hideExcluded', { default: false })
 
-const active = computed(() => countActive(filters.value))
+const active = computed(() => countActive(filters.value) + Number(props.canHideExcluded && hideExcluded.value))
 const activeMore = computed(() => countActive(filters.value, false))
 const isMoreOpen = ref(activeMore.value > 0)
 
@@ -23,10 +24,15 @@ const groups = computed(() =>
 )
 
 const requesters = [
-  { title: "Doesn't matter", value: 'any' },
+  { title: 'Any', value: 'any' },
   { title: 'Has watched it', value: 'watched' },
-  { title: 'Never watched it', value: 'not-watched' },
+  { title: 'Has not watched it', value: 'not-watched' },
 ]
+
+function clear() {
+  filters.value = noFilters()
+  if (props.canHideExcluded) hideExcluded.value = false
+}
 
 function set<T extends 'ranges' | 'choices'>(part: T, key: keyof Filters[T], value: Filters[T][keyof Filters[T]] | undefined) {
   const next = { ...filters.value[part] }
@@ -40,9 +46,10 @@ function set<T extends 'ranges' | 'choices'>(part: T, key: keyof Filters[T], val
   <div class="filters">
     <div class="head">
       <h2>Filters</h2>
-      <v-btn variant="text" size="small" :prepend-icon="mdiFilterRemoveOutline" :disabled="active === 0" @click="filters = noFilters()">Clear{{ active ? ` ${active}` : '' }}</v-btn>
+      <v-btn variant="text" size="small" :prepend-icon="mdiFilterRemoveOutline" :disabled="active === 0" @click="clear">Clear{{ active ? ` ${active}` : '' }}</v-btn>
     </div>
     <v-text-field :model-value="filters.search" :prepend-inner-icon="mdiMagnify" placeholder="Search titles" aria-label="Search titles" clearable @update:model-value="(value: string | null) => (filters = { ...filters, search: value ?? '' })" />
+    <v-checkbox v-if="canHideExcluded" v-model="hideExcluded" label="Hide excluded titles" class="hide-excluded" />
 
     <template v-for="group in groups" :key="String(group.isMain)">
       <button v-if="!group.isMain" type="button" class="more" :aria-expanded="isMoreOpen" @click="isMoreOpen = !isMoreOpen">
@@ -52,7 +59,7 @@ function set<T extends 'ranges' | 'choices'>(part: T, key: keyof Filters[T], val
         <HistogramSlider v-for="slider in group.sliders" :key="slider.key" :slider="slider" :counts="histograms[slider.key]!" :model-value="filters.ranges[slider.key]" @update:model-value="(value) => set('ranges', slider.key, value)" />
         <template v-for="choice in group.choices" :key="choice.key">
           <ChoiceField :title="choice.title" :options="choice.options" :label="choice.label" :model-value="filters.choices[choice.key]" @update:model-value="(value) => set('choices', choice.key, value)" />
-          <FormField v-if="choice.key === 'requestedBy'" v-slot="{ id }" label="The one who requested it">
+          <FormField v-if="choice.key === 'requestedBy'" v-slot="{ id }" label="Requester">
             <v-select :id="id" :model-value="filters.requester" :items="requesters" @update:model-value="(value: Filters['requester']) => (filters = { ...filters, requester: value })" />
           </FormField>
         </template>
@@ -72,6 +79,11 @@ function set<T extends 'ranges' | 'choices'>(part: T, key: keyof Filters[T], val
   display: flex;
   height: 28px;
   justify-content: space-between;
+}
+
+.hide-excluded {
+  height: 28px;
+  margin: -8px 0 2px -6px;
 }
 
 h2 {

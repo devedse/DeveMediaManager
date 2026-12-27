@@ -33,7 +33,7 @@ public static class LeftoverEndpoints
         group.MapPost("/check", async (JobQueue jobs, MediaDisk disk, ClaimsPrincipal user, CancellationToken ct) =>
         {
             disk.Forget(); // Someone who asks for it may have just changed something on the disk.
-            await jobs.AddAsync([JobQueue.Create(JobKind.CheckLeftovers, new { }, "Look for leftovers", "Started by hand", user.UserName(), "check-leftovers")], ct);
+            await jobs.AddAsync([JobQueue.Create(JobKind.CheckLeftovers, new { }, "Look for leftovers", "Started manually", user.UserName(), "check-leftovers")], ct);
             return Results.Accepted();
         });
 
@@ -41,9 +41,9 @@ public static class LeftoverEndpoints
         {
             var paths = chosen.Select(c => c.Path).ToList();
             var found = await db.Leftovers.AsNoTracking().Where(l => paths.Contains(l.Path)).ToListAsync(ct);
-            if (found.Count == 0 || found.Count != paths.Distinct().Count()) return Results.Problem("Some of these are gone already. Look at the list again.", statusCode: StatusCodes.Status400BadRequest);
-            if (found.FirstOrDefault(l => !chosen.Contains(new ChosenLeftover(l.Path, LeftoverCheck.SeenOf(l)))) is { } changed) return Results.Problem($"What is known about {changed.Name} changed since you looked at it. Look at the list again.", statusCode: StatusCodes.Status400BadRequest);
-            if (found.FirstOrDefault(l => l.Reason == LeftoverReason.Busy) is { } busy) return Results.Problem($"{busy.Name} is still busy.", statusCode: StatusCodes.Status400BadRequest);
+            if (found.Count == 0 || found.Count != paths.Distinct().Count()) return Results.Problem("Some of these leftovers no longer exist. Review the updated list and try again.", statusCode: StatusCodes.Status400BadRequest);
+            if (found.FirstOrDefault(l => !chosen.Contains(new ChosenLeftover(l.Path, LeftoverCheck.SeenOf(l)))) is { } changed) return Results.Problem($"{changed.Name} has changed since the list was loaded. Review the updated list and try again.", statusCode: StatusCodes.Status400BadRequest);
+            if (found.FirstOrDefault(l => l.Reason == LeftoverReason.Busy) is { } busy) return Results.Problem($"{busy.Name} can't be removed, because it may still be in use.", statusCode: StatusCodes.Status400BadRequest);
             var together = $"by-hand:{Guid.NewGuid():N}";
             return Results.Ok(new { Added = await jobs.AddAsync(found.Select(l => LeftoverCheck.CreateJob(l, false, user.UserName(), together)).ToList(), ct) });
         });

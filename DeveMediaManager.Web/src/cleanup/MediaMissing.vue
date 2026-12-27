@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { mdiHarddisk } from '@mdi/js'
 import { useRoute } from 'vue-router'
+import ScrollBars from '@/components/ScrollBars.vue'
 
 /** The app needs to see the files themselves for this. Says what to add to the container. */
 defineProps<{ text: string; isSmall?: boolean }>()
@@ -16,10 +17,10 @@ const compose = `services:
   <section class="panel missing" :class="{ slim: isSmall }">
     <v-icon :icon="mdiHarddisk" size="34" color="accent" />
     <div class="text">
-      <h2>Your media folder isn't connected</h2>
-      <p>{{ text }} Give the container one folder that has both your library and your downloads. They have to be in the same one: a hard link can't go from one volume to another.</p>
-      <pre>{{ compose }}</pre>
-      <p class="small soft">The app finds out by itself what each service calls its folders. To use the same path here as in your other containers, mount it there and set <code>MediaDirectory</code> to that path.<template v-if="!isOnFolders"> See <router-link to="/settings/folders">Settings, Folders</router-link>.</template></p>
+      <h2>Media folder not mounted</h2>
+      <p>{{ text }} Mount one folder that contains both your library and your downloads. Don't mount them separately, because hardlinks don't work across volumes.</p>
+      <div class="code"><pre>{{ compose }}</pre><ScrollBars /></div>
+      <p class="small soft">DeveMediaManager detects automatically which paths your services use. To use the same path as in your other containers, mount it there and set <code>MediaDirectory</code> to that path.<template v-if="!isOnFolders"> See <router-link to="/settings/folders">Settings &gt; Folders</router-link>.</template></p>
     </div>
   </section>
 </template>
@@ -47,6 +48,11 @@ h2 {
   margin-bottom: 6px;
 }
 
+.code {
+  margin: 14px 0;
+  position: relative;
+}
+
 pre {
   background: var(--background);
   border: 1px solid var(--line);
@@ -54,7 +60,6 @@ pre {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-size: 0.8125rem;
   line-height: 1.55;
-  margin: 14px 0;
   overflow-x: auto;
   padding: 12px 16px;
 }

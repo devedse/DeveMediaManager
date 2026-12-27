@@ -12,6 +12,7 @@ import FormField from '@/components/FormField.vue'
 import HistoryButton from '@/components/HistoryButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import SelectionBar from '@/components/SelectionBar.vue'
 import SyncStatus from '@/components/SyncStatus.vue'
 import { formatNumber, formatSize, plural } from '@/format'
@@ -75,10 +76,13 @@ const marks = computed(() => readKept(kept.value))
 const isKept = (item: LibraryItem) => marks.value.isKept(item)
 /** What is excluded from a rule is not in its tab, so the tab shows exactly what the rule removes. */
 const items = computed(() => (rule.value ? all.value.filter((item) => !marks.value.isKeptFrom(item, rule.value!.id)) : all.value))
+/** Part of the filters, but not of a rule: those always skip what is excluded. */
+const hidesExcluded = usePreference<boolean>(`hide-excluded.${feature}`, false)
+const shownItems = computed(() => (!rule.value && hidesExcluded.value ? items.value.filter((item) => !isKept(item)) : items.value))
 const totalSize = computed(() => items.value.reduce((sum, item) => sum + item.sizeBytes, 0))
-const prepared = computed(() => prepare(props.kind, items.value, now))
+const prepared = computed(() => prepare(props.kind, shownItems.value, now))
 const result = computed(() => applyFilters(prepared.value, filters.value))
-const activeFilters = computed(() => countActive(filters.value))
+const activeFilters = computed(() => countActive(filters.value) + Number(!rule.value && hidesExcluded.value))
 const excludedHere = computed(() => (rule.value ? applyFilters(prepare(props.kind, all.value.filter((item) => marks.value.isKeptFrom(item, rule.value!.id)), now), filters.value).items.length : 0))
 const uncertainHere = computed(() => (rule.value ? describeUncertain(findUncertain(result.value.items, filters.value, library.value?.historyStartsAt ?? null, now), props.kind, result.value.items.length) : []))
 const plays = computed(() => {
@@ -127,7 +131,7 @@ const naming = reactive({ isOpen: false, name: '' })
 const isAdding = ref(false)
 
 async function addRule(newName: string, newFilters: Filters) {
-  const saved = await saveRule(null, { name: newName, filters: newFilters, mode: 'Manual' }, 'The rule is added. It is on Manual, so it removes nothing by itself')
+  const saved = await saveRule(null, { name: newName, filters: newFilters, mode: 'Manual' }, 'Rule added. It is set to Manual, so nothing is removed automatically')
   if (!saved) return
   isAdding.value = false
   await router.push({ query: { rule: String(saved.id) } })
@@ -136,21 +140,21 @@ async function addRule(newName: string, newFilters: Filters) {
 async function chooseMode(mode: RemovalMode) {
   const current = rule.value!
   if (mode === 'Auto') await askForAuto(current)
-  else await saveRule(current.id, { name: current.name, filters: savedFilters(current), mode }, `${current.name} is on Manual now, and removes nothing by itself`)
+  else await saveRule(current.id, { name: current.name, filters: savedFilters(current), mode }, `${current.name} was set to Manual`)
 }
 
 /** New filters for an automatic rule can find other titles, so those are shown first as well. */
 async function saveFilters() {
   const current = rule.value!
   if (current.mode === 'Auto') await askForAuto(current)
-  else await saveRule(current.id, { name: current.name, filters: filters.value, mode: 'Manual' }, 'The filters are saved')
+  else await saveRule(current.id, { name: current.name, filters: filters.value, mode: 'Manual' }, 'Filters saved')
 }
 
 async function rename() {
   const current = rule.value!
   const newName = naming.name.trim()
   const draft = drafts[current.id]
-  const saved = await saveRule(current.id, { name: newName, filters: current.filters as Filters, mode: current.mode }, `The rule is called ${newName} now`)
+  const saved = await saveRule(current.id, { name: newName, filters: current.filters as Filters, mode: current.mode }, `Rule renamed to ${newName}`)
   if (!saved) return
   if (draft) drafts[current.id] = draft
   naming.isOpen = false
@@ -173,18 +177,18 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
 
 <template>
   <div class="page" :class="{ full: isOn(feature) }">
-    <PageHeader :title="name" subtitle="What you have, who asked for it, who watched it, and what can go.">
+    <PageHeader :title="name" :subtitle="`Your ${titlesName} with their size, requests and watch history.`">
       <template v-if="isOn(feature)">
         <SyncStatus />
       </template>
       <template v-if="isOn(feature)" #corner>
-        <HistoryButton kind="Titles" label="What was removed" />
-        <FeatureSettings :feature="feature" :off-text="`When this is off, ${titlesName} are no longer synced and its rules do nothing. What is stored stays, and nothing is deleted.`" />
+        <HistoryButton kind="Titles" label="Removal history" />
+        <FeatureSettings :feature="feature" :off-text="`When this is off, ${titlesName} are not synced and their rules do not run. Stored data is kept, and no files are deleted.`" />
       </template>
     </PageHeader>
 
-    <FeatureOff v-if="!isOn(feature)" :feature="feature" :text="`Turn it on to see how much space your ${titlesName} take, who asked for them, and who watched them when.`" />
-    <EmptyState v-else-if="library && all.length === 0" :icon="mdiServerNetworkOutline" :title="sync.busy ? 'Syncing' : `No ${titlesName} yet`" :text="sync.busy ? 'Your library shows up here in a moment.' : `Connect ${kind === 'Movie' ? 'Radarr' : 'Sonarr'} or Plex to see your ${titlesName} here.`">
+    <FeatureOff v-if="!isOn(feature)" :feature="feature" :text="`Turn it on to see how much space your ${titlesName} take up, who requested them and who watched them.`" />
+    <EmptyState v-else-if="library && all.length === 0" :icon="mdiServerNetworkOutline" :title="sync.busy ? 'Syncing' : `No ${titlesName} yet`" :text="sync.busy ? 'Your library appears here in a moment.' : `Connect ${kind === 'Movie' ? 'Radarr' : 'Sonarr'} or Plex to see your ${titlesName} here.`">
       <v-progress-circular v-if="sync.busy" indeterminate color="accent" />
       <v-btn v-else color="primary" size="large" to="/services">Go to Services</v-btn>
     </EmptyState>
@@ -220,13 +224,17 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
       <ExcludedList v-if="library && tab === 'excluded'" :kept="kept" :rules="rules" :items="all" :busy="busyKept" @undo="include([$event])" @open="opened = $event" />
       <div v-else :key="`layout-${library !== null}`" class="layout">
         <aside v-if="lgAndUp" class="panel side">
-          <FilterPanel v-if="library" :key="tab" v-model="filters" :prepared="prepared" :histograms="result.histograms" />
-          <div v-else class="side-loading">
-            <PlaceHolder :width="70" height="28px" />
-            <PlaceHolder height="40px" />
-            <PlaceHolder v-for="i in 4" :key="i" height="84px" />
-            <PlaceHolder v-for="i in 4" :key="i" height="66px" />
+          <div class="side-body">
+            <FilterPanel v-if="library" :key="tab" v-model="filters" v-model:hide-excluded="hidesExcluded" :can-hide-excluded="!rule" :prepared="prepared" :histograms="result.histograms" />
+            <div v-else class="side-loading">
+              <PlaceHolder :width="70" height="28px" />
+              <PlaceHolder height="40px" />
+              <PlaceHolder v-if="asked === 'all'" :width="170" height="20px" />
+              <PlaceHolder v-for="i in 4" :key="i" height="84px" />
+              <PlaceHolder v-for="i in 4" :key="i" height="66px" />
+            </div>
           </div>
+          <ScrollBars />
         </aside>
         <div class="content">
           <div class="toolbar">
@@ -248,7 +256,7 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
               <v-btn value="viewing" :prepend-icon="mdiChartTimelineVariant">Last year</v-btn>
             </v-btn-toggle>
           </div>
-          <section v-if="!lgAndUp && areFiltersOpen && library" class="panel"><FilterPanel :key="tab" v-model="filters" :prepared="prepared" :histograms="result.histograms" /></section>
+          <section v-if="!lgAndUp && areFiltersOpen && library" class="panel"><FilterPanel :key="tab" v-model="filters" v-model:hide-excluded="hidesExcluded" :can-hide-excluded="!rule" :prepared="prepared" :histograms="result.histograms" /></section>
           <section v-if="view === 'table'" class="panel table-panel">
             <LibraryTable v-if="library" v-model:selected="visibleSelection" class="fill" :kind="kind" :items="result.items" :columns="columns" :history="describeHistory(library)" :is-kept="isKept" :going="going" @open="opened = $event" />
             <div v-else class="fill">
@@ -256,20 +264,23 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
               <div v-for="i in 9" :key="i" class="row-loading"><PlaceHolder :width="44" :height="66" /><span><PlaceHolder :width="160" /><br /><PlaceHolder :width="50" /></span></div>
             </div>
             <SelectionBar v-if="selectedItems.length > 0" :count="selectedItems.length" :bytes="selectedItems.reduce((sum, item) => sum + item.sizeBytes, 0)" @clear="selected = []">
-              <v-btn v-if="!rule" :prepend-icon="mdiShieldCheckOutline" variant="tonal" height="38" title="No rule finds them anymore, and they can't be removed by hand" @click="exclude(selectedItems).then(() => (selected = []))">Exclude</v-btn>
+              <v-btn v-if="!rule" :prepend-icon="mdiShieldCheckOutline" variant="tonal" height="38" title="Rules skip excluded titles, and they can't be removed manually" @click="exclude(selectedItems).then(() => (selected = []))">Exclude</v-btn>
               <v-menu v-else location="top start">
                 <template #activator="{ props: activator }"><v-btn v-bind="activator" :prepend-icon="mdiShieldCheckOutline" variant="tonal" height="38">Exclude</v-btn></template>
                 <v-list rounded="lg">
-                  <v-list-item title="From this rule only" subtitle="Other rules can still find them." @click="exclude(selectedItems, rule.id).then(() => (selected = []))" />
-                  <v-list-item title="From everything" subtitle="No rule finds them, and they can't be removed by hand." @click="exclude(selectedItems).then(() => (selected = []))" />
+                  <v-list-item title="From this rule only" subtitle="Other rules can still match them." @click="exclude(selectedItems, rule.id).then(() => (selected = []))" />
+                  <v-list-item title="From all rules" subtitle="They can't be removed manually either." @click="exclude(selectedItems).then(() => (selected = []))" />
                 </v-list>
               </v-menu>
               <v-btn :prepend-icon="mdiTrashCanOutline" color="danger" height="38" @click="askToRemove(selectedItems, isKept)">Remove</v-btn>
             </SelectionBar>
           </section>
-          <div v-else class="viewing">
-            <ViewingPanel v-if="library && year" :plays="plays" :now="now" :history="describeHistory(library)" @open="(id) => (opened = all.find((item) => item.id === id) ?? null)" />
-            <section v-else class="panel"><PlaceHolder height="280px" /></section>
+          <div v-else class="viewing-box">
+            <div class="viewing">
+              <ViewingPanel v-if="library && year" :plays="plays" :now="now" :history="describeHistory(library)" @open="(id) => (opened = all.find((item) => item.id === id) ?? null)" />
+              <section v-else class="panel"><PlaceHolder height="280px" /></section>
+            </div>
+            <ScrollBars />
           </div>
         </div>
       </div>
@@ -278,31 +289,31 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
     <TitleDrawer v-model="opened" :kind="kind" :minimum-percent="library?.minimumPercent ?? 0" :is-kept="isKept" :going="going" @remove="(item, seasons) => askToRemove([item], isKept, seasons)" @exclude="exclude([$event])" @include="include(entriesOf($event))" />
 
     <ConfirmDialog v-model="removal.isOpen" :title="`Remove ${removalWhat}?`" :items="removalRows" :confirm-text="`Remove ${removalWhat}, ${formatSize(removalSize)}`" :is-saving="removal.isSaving" :warnings="[
-      removal.excluded > 0 && `${plural(removal.excluded, 'title')} that you selected ${removal.excluded === 1 ? 'is' : 'are'} excluded, so ${removal.excluded === 1 ? 'it stays' : 'they stay'}.`,
-      recentlyWatched > 0 && `Someone watched ${removal.items.length === 1 ? 'this' : `${recentlyWatched} of these`} in the last 30 days.`,
+      removal.excluded > 0 && `${plural(removal.excluded, 'selected title')} ${removal.excluded === 1 ? 'is' : 'are'} excluded and will be skipped.`,
+      recentlyWatched > 0 && `${removal.items.length === 1 ? 'This was' : `${recentlyWatched} of these ${recentlyWatched === 1 ? 'was' : 'were'}`} watched in the last 30 days.`,
       ...describeUncertain(removal.items.filter((item) => item.doubt), kind, removal.items.length),
     ]" @confirm="remove(closeAfterRemoval)">
-      <p>The files are deleted, and that can't be undone. <template v-if="removal.seasons.length > 0">Sonarr doesn't look for {{ removal.seasons.length === 1 ? 'this season' : 'these seasons' }} again.</template><template v-else>{{ kind === 'Movie' ? 'Radarr' : 'Sonarr' }} forgets {{ removal.items.length === 1 ? 'it' : 'them' }}, its lists don't add {{ removal.items.length === 1 ? 'it' : 'them' }} again, and people can ask for {{ removal.items.length === 1 ? 'it' : 'them' }} again.</template></p>
+      <p>This deletes the files. <template v-if="removal.seasons.length > 0">Sonarr stops monitoring {{ removal.seasons.length === 1 ? 'this season, so it isn\'t' : 'these seasons, so they aren\'t' }} downloaded again.</template><template v-else>{{ removal.items.length === 1 ? 'It is' : 'They are' }} also removed from {{ kind === 'Movie' ? 'Radarr' : 'Sonarr' }} and added to its import list exclusions. {{ removal.items.length === 1 ? 'It' : 'They' }} can still be requested again.</template></p>
     </ConfirmDialog>
 
-    <ConfirmDialog v-model="auto.isOpen" :title="`Let ${auto.rule?.name} remove by itself?`" :items="previewRows" :confirm-text="preview?.ids.length && !preview.problem ? `Turn on, and remove these ${formatNumber(preview.ids.length)}` : 'Turn on Auto'" :is-saving="isSavingRule" :is-blocked="!!preview?.mistake" :warnings="preview ? [
+    <ConfirmDialog v-model="auto.isOpen" :title="`Turn on Auto for ${auto.rule?.name}?`" :items="previewRows" :confirm-text="preview?.ids.length && !preview.problem ? `Turn on and remove ${formatNumber(preview.ids.length)}` : 'Turn on Auto'" :is-saving="isSavingRule" :is-blocked="!!preview?.mistake" :warnings="preview ? [
       preview.mistake,
-      preview.problem && `It does nothing as long as this isn't solved: ${preview.problem}`,
+      preview.problem && `Nothing is removed until this is fixed: ${preview.problem}`,
       ...uncertainInPreview,
-      uncertainInPreview.length > 0 && 'Those stay. You can still remove them by hand.',
+      uncertainInPreview.length > 0 && 'These are not removed automatically. You can still remove them manually.',
     ] : []" @confirm="agreeToAuto">
-      <p v-if="!preview">Looking what it finds…</p>
-      <p v-else-if="preview.ids.length === 0">It finds nothing right now. After every sync it looks again, and removes what it finds.</p>
-      <p v-else>It starts with {{ preview.ids.length === 1 ? 'this one' : `these ${titles(preview.ids.length)}` }}, {{ formatSize(preview.sizeBytes) }}. After that it looks again after every sync. Everything it removes is on the Activity page, with the reason.</p>
-      <p v-if="preview && preview.kept > 0" class="soft mt-2">{{ titles(preview.kept) }} that it would find {{ preview.kept === 1 ? 'is' : 'are' }} excluded.</p>
-      <template #actions><v-btn v-if="canFixAge" color="primary" height="42" class="mr-auto" @click="askForAuto(auto.rule!, { ...auto.filters!, ranges: { ...auto.filters!.ranges, age: [30, auto.filters!.ranges.age?.[1] ?? null] } })">Only what is here for over a month</v-btn></template>
+      <p v-if="!preview">Checking which titles match…</p>
+      <p v-else-if="preview.ids.length === 0">No titles match right now. The rule runs after every sync and removes the titles that match.</p>
+      <p v-else>This removes {{ titles(preview.ids.length) }} ({{ formatSize(preview.sizeBytes) }}) now. After that, the rule runs after every sync. Everything it removes is listed on the Activity page, with the reason.</p>
+      <p v-if="preview && preview.kept > 0" class="soft mt-2">{{ titles(preview.kept) }} that also {{ preview.kept === 1 ? 'matches is' : 'match are' }} excluded and will be skipped.</p>
+      <template #actions><v-btn v-if="canFixAge" color="primary" height="42" class="mr-auto" @click="askForAuto(auto.rule!, { ...auto.filters!, ranges: { ...auto.filters!.ranges, age: [30, auto.filters!.ranges.age?.[1] ?? null] } })">Only titles added over a month ago</v-btn></template>
     </ConfirmDialog>
 
     <NewRuleDialog v-model="isAdding" :kind="kind" :filters="filters" :is-saving="isSavingRule" @save="addRule" />
     <v-dialog v-model="naming.isOpen" max-width="440">
-      <v-card aria-label="Rename the rule" class="pa-6">
+      <v-card aria-label="Rename rule" class="pa-6">
         <form @submit.prevent="rename">
-          <FormField v-slot="{ id }" label="Name of the rule"><v-text-field :id="id" v-model="naming.name" maxlength="60" autocomplete="off" autofocus /></FormField>
+          <FormField v-slot="{ id }" label="Rule name"><v-text-field :id="id" v-model="naming.name" maxlength="60" autocomplete="off" autofocus /></FormField>
           <div class="d-flex justify-end ga-3 mt-5"><v-btn variant="tonal" height="42" @click="naming.isOpen = false">Cancel</v-btn><v-btn type="submit" color="primary" height="42" :loading="isSavingRule" :disabled="!naming.name.trim()">Rename</v-btn></div>
         </form>
       </v-card>
@@ -348,7 +359,7 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
 }
 
 .summary {
-  flex: 1 1 260px;
+  flex: 1 1 200px;
 }
 
 .total {
@@ -431,9 +442,15 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
   }
 
   .side {
+    overflow: hidden;
+    padding: 0;
+    position: relative;
+  }
+
+  .side-body {
+    height: 100%;
     overflow-y: auto;
-    scrollbar-gutter: stable;
-    scrollbar-width: thin;
+    padding: 20px 22px;
   }
 
   .content {
@@ -446,13 +463,17 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
     min-height: 0;
   }
 
-  .viewing {
+  .viewing-box {
     flex: 1 1 0;
-    margin-right: -14px;
+    margin-right: -16px;
     min-height: 0;
-    overflow-y: scroll;
-    padding-right: 6px;
-    scrollbar-width: thin;
+    position: relative;
+  }
+
+  .viewing {
+    height: 100%;
+    overflow-y: auto;
+    padding-right: 16px;
   }
 }
 </style>

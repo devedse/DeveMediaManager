@@ -5,6 +5,7 @@ import type { TitleRule } from '@/api'
 import ModeBadge from '@/components/ModeBadge.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import { formatNumber } from '@/format'
+import { vMore } from '@/more'
 
 /** Everything, then a tab per rule that shows whether it is automatic, and what is excluded at the end. */
 defineProps<{ rules: TitleRule[] | null; current: number | 'all' | 'excluded'; changed: (rule: TitleRule) => boolean; allText: string; excluded: number }>()
@@ -13,11 +14,11 @@ const to = (query: Record<string, string>): RouteLocationRaw => ({ query })
 </script>
 
 <template>
-  <div class="tabs" role="navigation" aria-label="Rules">
+  <div v-more class="tabs" role="navigation" aria-label="Rules">
     <router-link :to="to({})" :class="{ active: current === 'all' }" :aria-current="current === 'all' ? 'page' : undefined">{{ allText }}</router-link>
     <template v-if="rules">
       <router-link v-for="rule in rules" :key="rule.id" :to="to({ rule: String(rule.id) })" :class="{ active: current === rule.id }" :aria-current="current === rule.id ? 'page' : undefined">
-        <span class="truncate">{{ rule.name }}</span><span v-if="changed(rule)" class="dot" title="Not saved yet" /><ModeBadge :mode="rule.mode" :is-paused="rule.pausedBecause !== null" />
+        <span class="truncate">{{ rule.name }}</span><span v-if="changed(rule)" class="dot" title="Unsaved changes" /><ModeBadge :mode="rule.mode" :is-paused="rule.pausedBecause !== null" />
       </router-link>
       <button type="button" @click="$emit('add')"><v-icon :icon="mdiPlus" size="19" />New rule</button>
       <router-link :to="to({ tab: 'excluded' })" class="last" :class="{ active: current === 'excluded' }" :aria-current="current === 'excluded' ? 'page' : undefined">Excluded<span class="num count">{{ formatNumber(excluded) }}</span></router-link>

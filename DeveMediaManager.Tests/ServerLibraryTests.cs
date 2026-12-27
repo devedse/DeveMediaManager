@@ -72,9 +72,9 @@ public class ServerLibraryTests
         try
         {
             var activity = await app.SyncAsync();
-            var problem = $"This app may not look in {closed}, and plex has 12 titles there. So it isn't known what is still used there. See Settings, Folders.";
+            var problem = $"No permission to read {closed}, but plex has 12 titles there. DeveMediaManager can't tell which downloads are still in use. Check Settings > Folders.";
             Assert.AreEqual(ActivityStatus.Warning, activity.Status);
-            Assert.AreEqual(1, activity.Steps.Count(s => s.Message == $"What was left behind the last time stays on the list. {problem}"), string.Join("\n", activity.Steps.Select(s => s.Message)));
+            Assert.AreEqual(1, activity.Steps.Count(s => s.Message == $"{problem} Keeping the list from the last check."), string.Join("\n", activity.Steps.Select(s => s.Message)));
             var (leftovers, torrents) = (await LeftoversAsync(client), await TorrentsAsync(client));
             Assert.AreEqual((problem, 0, false), (leftovers.Problem, leftovers.Items.Count, leftovers.IsCurrent));
             Assert.AreEqual(problem, torrents.Problem);
@@ -122,12 +122,12 @@ public class ServerLibraryTests
         await app.SyncAsync();
         Assert.AreEqual((before.All - 12, 0, 0), await CountAsync());
         Assert.IsTrue((await LibrariesAsync(app, client)).Single(library => library.Name == "Home videos") is { IsLeftOut: true, Titles: 12 });
-        var change = await app.QueryAsync(db => db.Activities.OrderBy(a => a.Id).FirstAsync(a => a.Title == "Choose the libraries of plex"));
-        Assert.AreEqual(("No longer looks at Home videos.", "demo"), (change.Summary, change.TriggeredBy));
+        var change = await app.QueryAsync(db => db.Activities.OrderBy(a => a.Id).FirstAsync(a => a.Title == "Change the libraries of plex"));
+        Assert.AreEqual(("Excluded: Home videos.", "demo"), (change.Summary, change.TriggeredBy));
 
         await LeaveOutAsync(app, client);
         Assert.AreEqual(before, await CountAsync());
-        Assert.AreEqual("Looks again at Home videos.", await app.QueryAsync(db => db.Activities.Where(a => a.Title == "Choose the libraries of plex").OrderByDescending(a => a.Id).Select(a => a.Summary).FirstAsync()));
+        Assert.AreEqual("Included again: Home videos.", await app.QueryAsync(db => db.Activities.Where(a => a.Title == "Change the libraries of plex").OrderByDescending(a => a.Id).Select(a => a.Summary).FirstAsync()));
     }
 
     [TestMethod]
@@ -166,13 +166,13 @@ public class ServerLibraryTests
 
         await LeaveOutAsync(app, client, "Home videos");
         CollectionAssert.DoesNotContain(await FoundAsync(), item.Id);
-        StringAssert.StartsWith(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.PausedBecause).SingleAsync()), "The libraries of plex that count changed");
+        StringAssert.StartsWith(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.PausedBecause).SingleAsync()), "The included libraries of plex were changed");
 
         // As if it was chosen just before.
         await app.AddJobAsync(item.Id, null);
         app.Clock.Advance(TimeSpan.FromMinutes(2));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == "Remove it");
-        Assert.AreEqual((ActivityStatus.Failed, "Recording 1 is in a library that this app doesn't have to look at anymore, so it stays."), (activity.Status, activity.Summary));
+        Assert.AreEqual((ActivityStatus.Failed, "Not removed: Recording 1 is in a Plex library that is no longer included on the Services page."), (activity.Status, activity.Summary));
         Assert.IsTrue(app.Fakes.Titles.Any(t => t.Title == "Recording 1"));
         // It can't be chosen anymore either.
         Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } })).StatusCode);
@@ -315,7 +315,7 @@ public class ServerLibraryTests
 
         await client.PostAsync("/api/leftovers/check", null);
         await app.FinishJobsAsync();
-        Assert.AreEqual($"{recordings} is empty here, and plex has 12 titles there. So it isn't known what is still used there. See Settings, Folders.", (await LeftoversAsync(client)).Problem);
+        Assert.AreEqual($"{recordings} is empty inside the container, but plex has 12 titles there. DeveMediaManager can't tell which downloads are still in use. Check Settings > Folders.", (await LeftoversAsync(client)).Problem);
         Assert.AreEqual("Home videos", (await HiddenAsync(client)).Single().Libraries.Single());
         services = (await client.GetFromJsonAsync<FolderEndpoints.FoldersDto>("/api/folders", TestApp.Json))!.Services;
         Assert.AreEqual("", string.Join(", ", services.Where(service => service.Folders.Count == 0).Select(service => service.Name)), "what is wrong has nothing to do with these");
@@ -350,7 +350,7 @@ public class ServerLibraryTests
         await app.SyncAsync();
         CollectionAssert.AreEquivalent(Enumerable.Range(0, 3).Select(i => $"{app.MediaDirectory}/library/disk {i}").ToList(), (await HiddenAsync(client)).Select(hidden => hidden.Folder).ToList());
         var problem = (await LeftoversAsync(client)).Problem!;
-        StringAssert.StartsWith(problem, "3 folders of your library aren't in the media folder, like ");
+        StringAssert.StartsWith(problem, "3 folders of your library don't exist in the media folder, such as ");
         Assert.IsLessThan(400, problem.Length, problem);
     }
 }

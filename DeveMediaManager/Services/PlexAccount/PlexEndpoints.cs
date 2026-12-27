@@ -21,7 +21,7 @@ public static class PlexEndpoints
 
         group.MapGet("/sign-in/{id:guid}", (Guid id, PlexTvClient plex, PlexSignIns signIns, CancellationToken ct) => TryAsync(async () =>
         {
-            var gone = Results.Problem("This sign-in took too long. Start it again.", statusCode: StatusCodes.Status410Gone);
+            var gone = Results.Problem("The Plex sign-in has expired. Sign in again.", statusCode: StatusCodes.Status410Gone);
             if (signIns.Find(id) is not { } signIn) return gone;
             try
             {
@@ -53,7 +53,7 @@ public static class PlexEndpoints
         }
         catch (ServiceException ex)
         {
-            return Results.Problem(ex.Problem == ServiceProblem.Refused ? "Plex does not accept this sign-in anymore. Sign in again." : ex.Message, statusCode: StatusCodes.Status502BadGateway);
+            return Results.Problem(ex.Problem == ServiceProblem.Refused ? "Your Plex sign-in is no longer valid. Sign in again." : ex.Message, statusCode: StatusCodes.Status502BadGateway);
         }
     }
 }

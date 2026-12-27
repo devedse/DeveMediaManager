@@ -29,18 +29,18 @@ public sealed class LoginLog(IActivityRunner activities, IDbContextFactory<AppDb
             var now = time.GetUtcNow();
             foreach (var old in _failures.Where(f => now - f.Value.Last > SameAttack)) _failures.TryRemove(old.Key, out _);
 
-            var tried = username is null ? "with a username that doesn't exist" : $"as {username}";
+            var tried = username is null ? "with an unknown username" : $"as {username}";
             if (_failures.TryGetValue(from, out var failure))
             {
                 _failures[from] = failure = (failure.ActivityId, failure.Count + 1, now);
                 await using var db = await dbFactory.CreateDbContextAsync();
                 await db.Activities.Where(a => a.Id == failure.ActivityId).ExecuteUpdateAsync(set => set
-                    .SetProperty(a => a.Summary, $"{failure.Count} failed attempts from {from}, the last one {tried}")
+                    .SetProperty(a => a.Summary, $"{failure.Count} failed attempts from {from}, most recently {tried}")
                     .SetProperty(a => a.FinishedAt, now.UtcDateTime));
                 return;
             }
 
-            var id = await activities.RecordAsync(new(ActivityKind.Account, "Failed login", "The username and password didn't match", "Someone"), $"Failed attempt from {from}, {tried}", ActivityStatus.Warning);
+            var id = await activities.RecordAsync(new(ActivityKind.Account, "Failed login", "Incorrect username or password", "Someone"), $"Failed attempt from {from}, {tried}", ActivityStatus.Warning);
             _failures[from] = (id, 1, now);
         }
         finally

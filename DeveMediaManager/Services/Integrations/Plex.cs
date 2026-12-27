@@ -13,7 +13,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
     private const long OwnerId = 1;
 
     public ServiceDefinition Definition { get; } = new("plex", "Plex", ServiceGroups.MediaServer,
-        "Your media server: what is in your libraries, and what everyone watched on it.", CredentialKind.PlexSignIn, 32400, "https://support.plex.tv/articles/", HasLibraries: true);
+        "Your media server: what is in your libraries and who watched it.", CredentialKind.PlexSignIn, 32400, "https://support.plex.tv/articles/", HasLibraries: true);
 
     public bool IsDetailed => false;
 
@@ -30,7 +30,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         }
         catch (ServiceException ex) when (ex.Problem == ServiceProblem.Refused)
         {
-            throw new ServiceException(ServiceProblem.Refused, $"{service.Name} lets this account in, but doesn't show it who watched what. Sign in with the account that owns the server.", ex);
+            throw new ServiceException(ServiceProblem.Refused, $"This account doesn't have access to the watch history of {service.Name}. Sign in with the account that owns the server.", ex);
         }
 
         var name = "Plex";
@@ -125,7 +125,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         }
         catch (ServiceException ex) when (ex.Problem is ServiceProblem.Refused || ex.Status == HttpStatusCode.BadRequest)
         {
-            throw new ServiceException(ServiceProblem.Refused, $"{service.Name} doesn't allow this app to remove files. Turn on \"Allow media deletion\" in Plex, under Settings → Library.", ex);
+            throw new ServiceException(ServiceProblem.Refused, $"Not removed: {service.Name} doesn't allow files to be deleted. Enable \"Allow media deletion\" in Plex under Settings → Library.", ex);
         }
     }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import ScrollBars from '@/components/ScrollBars.vue'
 import { formatDuration, plural } from '@/format'
 import { groupByTitle, heatLevel, type PersonYear, type Week } from '@/library/viewing'
 import ChartTip from './ChartTip.vue'
@@ -11,6 +12,9 @@ const selected = defineModel<{ user: string; week: number } | null>({ default: n
 const hovered = ref<{ row: number; week: number; x: number; y: number } | null>(null)
 const focus = ref({ row: 0, week: props.weeks.length - 1 })
 const grid = ref<HTMLElement>()
+const scroller = useTemplateRef<HTMLElement>('scroller')
+/** On a phone the last months are in sight first. */
+onMounted(() => (scroller.value!.scrollLeft = scroller.value!.scrollWidth))
 
 const tip = computed(() => {
   if (!hovered.value) return null
@@ -47,37 +51,40 @@ async function move(event: KeyboardEvent) {
 
 <template>
   <div>
-    <div class="scroller">
-      <div ref="grid" class="heatmap" role="grid" aria-label="Hours watched per person per week" @keydown="move" @mouseleave="hovered = null">
-        <div class="row" aria-hidden="true">
-          <span class="name" />
-          <div class="cells months">
-            <span v-for="(week, i) in weeks" :key="i"><span v-if="week.month">{{ week.month }}</span></span>
+    <div class="scroller-box">
+      <div ref="scroller" class="scroller">
+        <div ref="grid" class="heatmap" role="grid" aria-label="Hours watched per person per week" @keydown="move" @mouseleave="hovered = null">
+          <div class="row" aria-hidden="true">
+            <span class="name" />
+            <div class="cells months">
+              <span v-for="(week, i) in weeks" :key="i"><span v-if="week.month">{{ week.month }}</span></span>
+            </div>
+            <span class="total" />
           </div>
-          <span class="total" />
-        </div>
-        <div v-for="(person, row) in people" :key="person.user" class="row" role="row">
-          <span class="name truncate" role="rowheader" :title="person.user">{{ person.user }}</span>
-          <div class="cells">
-            <button
-              v-for="(cell, week) in person.weeks"
-              :key="week"
-              type="button"
-              role="gridcell"
-              class="cell"
-              :class="{ selectable: isSelectable && cell.plays.length > 0, selected: selected?.user === person.user && selected.week === week }"
-              :style="{ '--shade': `var(--heat-${heatLevel(cell.minutes)})` }"
-              :tabindex="focus.row === row && focus.week === week ? 0 : -1"
-              :aria-label="`${person.user}, ${weeks[week]!.label}: ${cell.minutes ? formatDuration(cell.minutes) : 'nothing'}`"
-              @mouseenter="show($event, row, week)"
-              @focus="((focus = { row, week }), show($event, row, week))"
-              @blur="hovered = null"
-              @click="cell.plays.length && toggle(person.user, week)"
-            />
+          <div v-for="(person, row) in people" :key="person.user" class="row" role="row">
+            <span class="name truncate" role="rowheader" :title="person.user">{{ person.user }}</span>
+            <div class="cells">
+              <button
+                v-for="(cell, week) in person.weeks"
+                :key="week"
+                type="button"
+                role="gridcell"
+                class="cell"
+                :class="{ selectable: isSelectable && cell.plays.length > 0, selected: selected?.user === person.user && selected.week === week }"
+                :style="{ '--shade': `var(--heat-${heatLevel(cell.minutes)})` }"
+                :tabindex="focus.row === row && focus.week === week ? 0 : -1"
+                :aria-label="`${person.user}, ${weeks[week]!.label}: ${cell.minutes ? formatDuration(cell.minutes) : 'nothing'}`"
+                @mouseenter="show($event, row, week)"
+                @focus="((focus = { row, week }), show($event, row, week))"
+                @blur="hovered = null"
+                @click="cell.plays.length && toggle(person.user, week)"
+              />
+            </div>
+            <span class="total num">{{ formatDuration(person.minutes) }}</span>
           </div>
-          <span class="total num">{{ formatDuration(person.minutes) }}</span>
         </div>
       </div>
+      <ScrollBars />
     </div>
     <div class="legend small soft">
       <span>Hours per week</span>
@@ -99,25 +106,26 @@ async function move(event: KeyboardEvent) {
 
 <style scoped>
 .scroller {
-  overflow-x: auto;
-  padding: 3px 0;
+  padding: 3px 0 14px;
 }
 
 .heatmap {
-  min-width: 760px;
+  min-width: 590px;
 }
 
 .row {
   align-items: center;
   display: grid;
-  gap: 12px;
-  grid-template-columns: 140px 1fr 56px;
+  gap: 10px;
+  grid-template-columns: clamp(76px, 16%, 140px) minmax(0, 1fr) 50px;
 }
 
 .name {
+  align-self: stretch;
   background: var(--panel);
   font-size: 0.8125rem;
   left: 0;
+  line-height: 26px;
   position: sticky;
   z-index: 1;
 }
@@ -130,7 +138,7 @@ async function move(event: KeyboardEvent) {
 
 .cells {
   display: grid;
-  grid-template-columns: repeat(53, 1fr);
+  grid-template-columns: repeat(53, minmax(0, 1fr));
 }
 
 .months {
@@ -178,7 +186,6 @@ async function move(event: KeyboardEvent) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  margin-top: 12px;
 }
 
 .swatch {

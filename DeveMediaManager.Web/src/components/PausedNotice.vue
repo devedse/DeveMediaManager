@@ -10,7 +10,7 @@ defineEmits<{ look: [] }>()
   <section class="panel paused" role="status">
     <v-icon :icon="mdiPauseCircleOutline" size="26" color="warning" />
     <p><strong>Paused.</strong> {{ reason }}</p>
-    <v-btn color="primary" height="40" @click="$emit('look')">Look at the list</v-btn>
+    <v-btn color="primary" height="40" @click="$emit('look')">Review list</v-btn>
   </section>
 </template>
 

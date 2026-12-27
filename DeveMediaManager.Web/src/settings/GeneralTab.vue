@@ -38,8 +38,8 @@ api.settings().then(use, notifyError)
 
 <template>
   <section class="panel mb-6">
-    <SettingRow label="Colors" help="Saved in this browser.">
-      <v-btn-toggle v-model="themeChoice" mandatory variant="tonal" rounded="lg" class="themes" aria-label="Colors">
+    <SettingRow label="Theme" help="Stored in this browser.">
+      <v-btn-toggle v-model="themeChoice" mandatory variant="tonal" rounded="lg" class="themes" aria-label="Theme">
         <v-btn value="system" :prepend-icon="mdiMonitor">System</v-btn>
         <v-btn value="light" :prepend-icon="mdiWhiteBalanceSunny">Light</v-btn>
         <v-btn value="dark" :prepend-icon="mdiWeatherNight">Dark</v-btn>
@@ -48,11 +48,11 @@ api.settings().then(use, notifyError)
   </section>
 
   <form class="panel" @submit.prevent="save">
-    <SettingRow v-slot="{ id }" label="Sync with your services" help="How often the app reads what is new. After a problem it tries again within an hour.">
+    <SettingRow v-slot="{ id }" label="Sync interval" help="How often your services are synced. A failed sync is retried within an hour.">
       <v-select v-if="settings" :id="id" v-model="settings.syncIntervalHours" :items="intervals" />
       <PlaceHolder v-else height="40px" />
     </SettingRow>
-    <SettingRow v-slot="{ id }" label="Keep the activity for" help="Older entries of the Activity page are removed.">
+    <SettingRow v-slot="{ id }" label="Activity retention" help="Older entries on the Activity page are deleted.">
       <v-select v-if="settings" :id="id" v-model="settings.keepActivityDays" :items="periods" />
       <PlaceHolder v-else height="40px" />
     </SettingRow>

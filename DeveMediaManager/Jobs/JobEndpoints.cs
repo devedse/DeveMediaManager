@@ -31,7 +31,7 @@ public static class JobEndpoints
         group.MapDelete("", async (AppDbContext db, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var stopped = await db.Jobs.Where(j => j.StartedAt == null).ExecuteDeleteAsync(ct);
-            if (stopped > 0) await activities.RecordAsync(new(ActivityKind.Settings, "Stop what was still waiting", "Stopped by hand", user.UserName()), $"{Text.Count(stopped, "job")} will not be done. Nothing happened to what they were about.");
+            if (stopped > 0) await activities.RecordAsync(new(ActivityKind.Settings, "Cancel the queue", "Cancelled manually", user.UserName()), $"Cancelled {Text.Count(stopped, "job")} before {(stopped == 1 ? "it" : "they")} started. Nothing was changed.");
             return Results.NoContent();
         });
     }

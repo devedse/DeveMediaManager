@@ -14,13 +14,13 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
   const toRow = (item: LibraryItem): ConfirmItem => ({ key: item.id, title: `${item.title}${item.year && !item.title.endsWith(`(${item.year})`) ? ` (${item.year})` : ''}`, note: describe(item), bytes: item.sizeBytes })
 
   /** What is waiting or being removed right now, with how to say it. */
-  const going = computed(() => new Map(jobs.value.filter((job) => job.kind === 'RemoveTitle').map((job) => [job.payload.itemId!, job.isRunning ? (job.payload.seasons ? 'Removing seasons' : 'Being removed') : 'Waiting to go'])))
+  const going = computed(() => new Map(jobs.value.filter((job) => job.kind === 'RemoveTitle').map((job) => [job.payload.itemId!, job.isRunning ? (job.payload.seasons ? 'Removing seasons' : 'Removing') : 'Queued for removal'])))
 
   const removal = reactive({ isOpen: false, isSaving: false, items: [] as LibraryItem[], seasons: [] as number[], excluded: 0 })
 
   function askToRemove(items: LibraryItem[], isKept: (item: LibraryItem) => boolean, seasons: number[] = []) {
     const free = items.filter((item) => !isKept(item) && !going.value.has(item.id))
-    if (free.length === 0) return notify(items.length === 1 ? `${items[0]!.title} is excluded` : 'All of these are excluded')
+    if (free.length === 0) return notify(items.length === 1 ? `${items[0]!.title} is excluded` : 'All selected titles are excluded')
     Object.assign(removal, { isOpen: true, items: free, seasons, excluded: items.length - free.length })
   }
 
@@ -92,7 +92,7 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
       await api.removeRule(rule.id)
       delete store.drafts[rule.id]
       await reloadRules(kind)
-      notify(`The rule ${rule.name} is gone. The titles are still there`)
+      notify(`Rule ${rule.name} deleted. No titles were removed`)
       return true
     } catch (error) {
       notifyError(error)
@@ -132,7 +132,7 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
 
   async function agreeToAuto() {
     const { rule, filters } = auto
-    const saved = await saveRule(rule!.id, { name: rule!.name, filters: filters!, mode: 'Auto', confirmed: previewItems.value.map((item) => item.seen) }, `${rule!.name} is on Auto now`)
+    const saved = await saveRule(rule!.id, { name: rule!.name, filters: filters!, mode: 'Auto', confirmed: previewItems.value.map((item) => item.seen) }, `${rule!.name} was set to Auto`)
     if (saved) return (auto.isOpen = false)
     // The list changed, so it has to be seen again.
     await reloadLibrary(kind).catch(notifyError)

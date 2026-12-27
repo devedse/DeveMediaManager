@@ -23,11 +23,11 @@ let popup: Window | null = null
 let timer = 0
 let attempt = 0
 
-const kinds = { Local: 'your network', LocalSecure: 'your network, encrypted', Remote: 'over the internet', Relay: 'through Plex, slow' }
+const kinds = { Local: 'Local network', LocalSecure: 'Local network, encrypted', Remote: 'Internet', Relay: 'Plex relay, slow' }
 // Servers can have the same name: Plex keeps an old installation in the account after it was replaced.
 const choices = computed(() => servers.value?.map((item) => ({ value: item.id, title: item.name, subtitle: describe(item) })) ?? [])
 const server = computed(() => servers.value?.find((item) => item.id === serverId.value))
-const addresses = computed(() => server.value?.addresses.map((address) => ({ value: address.url, title: address.url, subtitle: `${kinds[address.kind]}, answers in ${address.milliseconds} ms` })) ?? [])
+const addresses = computed(() => server.value?.addresses.map((address) => ({ value: address.url, title: address.url, subtitle: `${kinds[address.kind]}, responds in ${address.milliseconds} ms` })) ?? [])
 
 function stop() {
   attempt++
@@ -78,7 +78,7 @@ async function find(load: () => Promise<PlexServer[]>) {
   problem.value = ''
   try {
     servers.value = await load()
-    if (servers.value.length === 0) problem.value = 'This account has no Plex server of its own. Sign in with the account of the owner.'
+    if (servers.value.length === 0) problem.value = "This account doesn't own a Plex server. Sign in with the account of the server owner."
     else choose(servers.value.find((item) => item.id === serverId.value) ?? servers.value[0]!)
     step.value = 'idle'
   } catch (error) {
@@ -88,8 +88,8 @@ async function find(load: () => Promise<PlexServer[]>) {
 
 function describe(item: PlexServer) {
   const version = item.version ? `Plex ${item.version}` : 'Plex'
-  if (item.addresses.length) return `${version}, answers`
-  return `${version}, doesn't answer${item.lastSeenAt ? `, last seen ${formatAgo(item.lastSeenAt)}` : ''}`
+  if (item.addresses.length) return `${version}, available`
+  return `${version}, unavailable${item.lastSeenAt ? `, last seen ${formatAgo(item.lastSeenAt)}` : ''}`
 }
 
 function choose(value: PlexServer) {
@@ -99,7 +99,7 @@ function choose(value: PlexServer) {
   // Not read back from the model: that keeps its old value until the parent has updated.
   const best = value.addresses[0]?.url ?? ''
   url.value = best
-  if (!best) problem.value = `${value.name} doesn't answer at any address that this app can reach. Is it on?`
+  if (!best) problem.value = `Unable to connect to ${value.name} at any of its addresses. Check that it is running.`
 }
 
 function fail(error: unknown) {
@@ -121,7 +121,7 @@ onBeforeUnmount(stop)
   <template v-if="isManual">
     <FormField label="Address">
       <template #default="{ id }"><v-text-field :id="id" v-model="url" placeholder="http://192.168.1.10:32400" autocomplete="off" inputmode="url" spellcheck="false" /></template>
-      <template #help>With an address that you enter by hand, the app can't find the server again when its address changes.</template>
+      <template #help>With a manual address, DeveMediaManager can't find the server again when the address changes.</template>
     </FormField>
     <FormField label="Token">
       <template #default="{ id }"><v-text-field :id="id" v-model="token" type="password" :placeholder="connection?.hasApiKey ? 'Saved. Leave empty to keep it.' : ''" autocomplete="new-password" spellcheck="false" /></template>
@@ -136,20 +136,20 @@ onBeforeUnmount(stop)
         <v-select :id="id" :model-value="serverId" :items="choices" item-props @update:model-value="(id: string) => choose(servers!.find((item) => item.id === id)!)" />
       </FormField>
       <FormField label="Address">
-        <template #default="{ id }"><v-select :id="id" v-model="url" :items="addresses" item-props no-data-text="No address answers" /></template>
-        <template #help>Only addresses that work from here are in the list, the best one first. If it changes later, the app finds the new one.</template>
+        <template #default="{ id }"><v-select :id="id" v-model="url" :items="addresses" item-props no-data-text="No working address found" /></template>
+        <template #help>Only addresses that DeveMediaManager can reach are listed, best one first. If the address changes, the new one is found automatically.</template>
       </FormField>
     </template>
     <div v-else-if="connection?.followsServer" class="known">
       <div class="small soft">Address</div>
       <div class="address">{{ connection.url }}</div>
-      <div class="small soft">If this changes, the app finds the new address through your Plex account.</div>
+      <div class="small soft">If this address changes, the new one is found automatically through your Plex account.</div>
       <v-btn variant="tonal" size="small" height="34" class="mt-3" :loading="step === 'loading'" @click="find(() => api.plexServersOf(connection!.id))">Choose another server or address</v-btn>
     </div>
 
     <div class="sign-in">
       <template v-if="step === 'waiting'">
-        <div class="d-flex align-center ga-3"><v-progress-circular indeterminate size="20" width="2" color="accent" /><span>{{ isBlocked ? 'Your browser blocked the Plex window. Open it here, and sign in there.' : 'Sign in at the Plex window that just opened.' }}</span></div>
+        <div class="d-flex align-center ga-3"><v-progress-circular indeterminate size="20" width="2" color="accent" /><span>{{ isBlocked ? 'Your browser blocked the Plex window. Open it below to sign in.' : 'Sign in using the Plex window that just opened.' }}</span></div>
         <div class="d-flex flex-wrap ga-3 mt-3">
           <v-btn :href="signInUrl || undefined" target="plex-sign-in" :prepend-icon="mdiOpenInNew" variant="tonal" size="small" height="34" :disabled="!signInUrl" @click="isBlocked = false">{{ isBlocked ? 'Open Plex' : 'Open it again' }}</v-btn>
           <v-btn variant="text" size="small" height="34" @click="stop">Cancel</v-btn>
@@ -161,11 +161,11 @@ onBeforeUnmount(stop)
           <template #prepend><ServiceLogo type="plex" :size="22" /></template>
           {{ connection || servers ? 'Sign in again' : 'Sign in with Plex' }}
         </v-btn>
-        <p class="small soft mt-2">You sign in at plex.tv itself, so your password stays there.</p>
+        <p class="small soft mt-2">You sign in on plex.tv, so DeveMediaManager never sees your password.</p>
       </template>
       <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
     </div>
-    <button type="button" class="switch" @click="enterByHand">Enter an address and token by hand</button>
+    <button type="button" class="switch" @click="enterByHand">Enter address and token manually</button>
   </template>
 </template>
 

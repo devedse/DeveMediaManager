@@ -57,7 +57,7 @@ public class RemovalTests
         Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, Describe([activity]));
         Assert.AreEqual($"Remove {title.Title}", activity.Title);
         Assert.AreEqual("demo", activity.TriggeredBy);
-        StringAssert.StartsWith(activity.Reason, "Chosen by hand: ");
+        StringAssert.StartsWith(activity.Reason, "Selected manually: ");
         Assert.AreEqual(title.SizeBytes, activity.BytesFreed);
         Assert.IsTrue(activity.Steps.Any(s => s.Path == title.MovieFile && s.Bytes == title.SizeBytes), "it has to say which file is gone and how big it was");
         Assert.IsFalse(File.Exists(file));
@@ -67,7 +67,7 @@ public class RemovalTests
         Assert.IsFalse((await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Any(i => i.Id == item.Id));
         Assert.AreEqual(plays, await app.QueryAsync(db => db.MediaPlays.CountAsync()), "what people watched stays known");
 
-        StringAssert.Contains((await app.SyncAsync()).Summary, "0 new, 0 gone", "the next sync has nothing to add to this");
+        StringAssert.Contains((await app.SyncAsync()).Summary, "0 added, 0 removed", "the next sync has nothing to add to this");
     }
 
     [TestMethod]
@@ -81,7 +81,7 @@ public class RemovalTests
 
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(0, activity.BytesFreed, Describe([activity]));
-        StringAssert.Contains(activity.Summary, "A download still uses");
+        StringAssert.Contains(activity.Summary, "is still in use by a download, see the Torrents page.");
         Assert.IsFalse(File.Exists(app.Fakes.ToLocal(title.MovieFile)));
 
         // Its torrent was in use, and now it is what is left over from the movie.
@@ -90,7 +90,7 @@ public class RemovalTests
         var record = await app.QueryAsync(db => db.Torrents.SingleAsync(t => t.Hash == torrent.Hash));
         Assert.AreEqual(TorrentUse.NoLongerNeeded, record.Use, "Radarr forgot that it imported it, but this app may not");
         Assert.IsFalse(record.CanGo, "its tracker has no rule");
-        StringAssert.Contains(record.Explanation, "has no rule");
+        StringAssert.Contains(record.Explanation, "There is no rule for tracker.");
     }
 
     [TestMethod]
@@ -117,7 +117,7 @@ public class RemovalTests
 
         var after = (await app.GetLibraryAsync(client, MediaKind.Series)).Items.Single(i => i.Id == item.Id);
         CollectionAssert.AreEqual(item.Seasons.Where(s => s.Number != season.Number).Select(s => (s.Number, s.EpisodeFileCount, s.SizeBytes)).ToList(), after.Seasons.Select(s => (s.Number, s.EpisodeFileCount, s.SizeBytes)).ToList());
-        StringAssert.Contains((await app.SyncAsync()).Summary, "0 new, 0 gone");
+        StringAssert.Contains((await app.SyncAsync()).Summary, "0 added, 0 removed");
         Assert.AreEqual(after.SizeBytes / 1000, (await app.GetLibraryAsync(client, MediaKind.Series)).Items.Single(i => i.Id == item.Id).SizeBytes / 1000);
     }
 
@@ -138,7 +138,7 @@ public class RemovalTests
         await RemoveAsync(client, (item.Id, [numbers[0]]));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, Describe([activity]));
-        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("will not import \"Whole.Season\" anymore")), Describe([activity]));
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("Removed \"Whole.Season\" from the queue of sonarr")), Describe([activity]));
         Assert.AreEqual(0, app.Fakes.Titles.Single(t => t.Id == title.Id && !t.IsMovie).Seasons.Single(s => s.Number == numbers[0]).OnDisk.Count, "it came back");
         CollectionAssert.AreEqual(new[] { "Whole.Season" }, app.Fakes.Ignored, "the download client keeps it");
         CollectionAssert.IsSubsetOf(new[] { "BBBB", "CCCC" }, app.Fakes.Queue.Select(q => q.DownloadId).ToList());
@@ -171,8 +171,8 @@ public class RemovalTests
         await RemoveAsync(client, (items[0].Id, null), (items[1].Id, isMovie ? null : [items[1].Seasons[0].Number]));
         var activities = await app.FinishJobsAsync();
         var first = activities.First(a => a.Status == ActivityStatus.Failed);
-        StringAssert.Contains(first.Summary, "right now, so nothing was removed. Is that disk connected?");
-        Assert.IsTrue(activities.Any(a => a.Title == "Stop with 1 other"), Describe(activities));
+        StringAssert.Contains(first.Summary, "is missing. Check that the disk is mounted.");
+        Assert.IsTrue(activities.Any(a => a.Title == "Cancel 1 other job"), Describe(activities));
         Assert.AreEqual(0, app.Fakes.Changes.Count(change => change.Contains(service)), "it would forget the title and leave the files");
 
         if (isMovie) return;
@@ -182,8 +182,8 @@ public class RemovalTests
     }
 
     [TestMethod]
-    [DataRow(7, "comes back when that is emptied, after 7 days.")]
-    [DataRow(0, "it doesn't do that by itself.")]
+    [DataRow(7, "will be freed when it is emptied, which happens after 7 days.")]
+    [DataRow(0, "will be freed when it is emptied, which doesn't happen automatically.")]
     public async Task What_goes_to_a_recycle_bin_gives_no_space_back_yet(int days, string expected)
     {
         var (app, client) = await StartAsync(withFiles: true);
@@ -194,7 +194,7 @@ public class RemovalTests
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, Describe([activity]));
         Assert.AreEqual(0, activity.BytesFreed);
-        StringAssert.Contains(activity.Summary, "It is in the recycle bin of radarr, /media/.bin.");
+        StringAssert.Contains(activity.Summary, "Moved to the recycling bin of radarr (/media/.bin).");
         StringAssert.Contains(activity.Summary, expected);
     }
 
@@ -267,7 +267,7 @@ public class RemovalTests
         await client.PostAsync("/api/duplicates/check", null); // Wakes up the worker.
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "demo excluded");
+        StringAssert.Contains(activity.Summary, "was excluded by demo");
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
 
         var kept = (await client.GetFromJsonAsync<JsonElement>("/api/kept/Movie")).EnumerateArray().Single();
@@ -328,7 +328,7 @@ public class RemovalTests
         await RemoveAsync(client, (item.Id, null));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "Nothing was removed");
+        StringAssert.Contains(activity.Summary, "Not removed: ");
         Assert.AreEqual(0, app.Fakes.Changes.Count);
     }
 
@@ -369,7 +369,7 @@ public class RemovalTests
                 db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.SeenOf(item), MediaKind.Movie, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
             });
             await client.PostAsync("/api/duplicates/check", null);
-            Assert.AreEqual("It stays: the rule doesn't find it anymore.", (await app.FinishJobsAsync(last)).Single(a => a.Kind == ActivityKind.Titles).Summary);
+            Assert.AreEqual("Not removed: it no longer matches the rule.", (await app.FinishJobsAsync(last)).Single(a => a.Kind == ActivityKind.Titles).Summary);
         }
 
         Assert.AreEqual(0, app.Fakes.Changes.Count);
@@ -387,12 +387,12 @@ public class RemovalTests
         var activities = (await app.FinishJobsAsync()).Where(a => a.Kind == ActivityKind.Titles).ToList();
         Assert.AreEqual(2, activities.Count, Describe(activities));
         Assert.AreEqual(ActivityStatus.Failed, activities[0].Status);
-        Assert.AreEqual("Stop with 5 others", activities[1].Title);
+        Assert.AreEqual("Cancel 5 other jobs", activities[1].Title);
         var after = await client.GetFromJsonAsync<Jobs.JobEndpoints.JobsDto>("/api/jobs", TestApp.Json);
         Assert.AreNotEqual(before!.Version, after!.Version, "a page sees that something was done, however fast it went");
         Assert.IsNull(before.Problem);
         Assert.AreEqual(activities[0].Title, after.Problem!.Title);
-        StringAssert.StartsWith(after.Problem.Message, "radarr isn't available right now");
+        StringAssert.StartsWith(after.Problem.Message, "radarr is unavailable (503).");
         Assert.AreEqual(ActivityStatus.Warning, activities[1].Status);
     }
 
@@ -428,7 +428,7 @@ public class RemovalTests
         await RemoveAsync(client, (item.Id, null));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Failed, activity.Status, Describe([activity]));
-        StringAssert.Contains(activity.Summary, "is in the same folder, and radarr removes that whole folder");
+        StringAssert.Contains(activity.Summary, "is in the same folder, and radarr deletes the whole folder");
         Assert.AreEqual(0, app.Fakes.Changes.Count);
     }
 
@@ -444,7 +444,7 @@ public class RemovalTests
         await RemoveAsync(client, (item.Id, null));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual((ActivityStatus.Succeeded, title.SizeBytes + 5000), (activity.Status, activity.BytesFreed), Describe([activity]));
-        Assert.IsTrue(activity.Steps.Any(s => s.Path == other && s.Bytes == 5000 && s.Message.StartsWith("Goes with it")), Describe([activity]));
+        Assert.IsTrue(activity.Steps.Any(s => s.Path == other && s.Bytes == 5000 && s.Message.StartsWith("Also deleting this file")), Describe([activity]));
         Assert.IsFalse(File.Exists(other));
     }
 
@@ -463,13 +463,13 @@ public class RemovalTests
         await ReadAsync(await SaveRuleAsync(client, filters, "Auto", (await PreviewAsync(client, filters)).Ids));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == $"Remove {title.Title}");
         Assert.AreEqual(ActivityStatus.Failed, activity.Status, Describe([activity]));
-        StringAssert.Contains(activity.Summary, "There is a video in its folder that radarr doesn't know, Director's cut.mkv.");
+        StringAssert.Contains(activity.Summary, "its folder also contains Director's cut.mkv, which is not in radarr.");
         Assert.IsTrue(File.Exists(other) && File.Exists(app.Fakes.ToLocal(title.MovieFile)));
 
         // The same message after every sync helps nobody.
         await app.SyncAsync();
         Assert.AreEqual(0, (await app.FinishJobsAsync(activity.Id)).Count(a => a.Kind == ActivityKind.Titles));
-        StringAssert.Contains(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()), "1 of them couldn't go before");
+        StringAssert.Contains(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()), "1 of them could not be removed earlier (see Activity)");
         File.Delete(other);
         app.Clock.Advance(TimeSpan.FromHours(25));
         await app.SyncAsync();
@@ -490,7 +490,7 @@ public class RemovalTests
         await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         await TestApp.WaitUntilAsync(async () => (await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastRunAt).SingleAsync())) is not null, "the rule runs after a sync");
         var activities = await app.FinishJobsAsync();
-        Assert.IsTrue(activities.Any(a => a.Kind == ActivityKind.Sync && a.Reason == "The rule \"Old movies\" is on Auto now" && a.TriggeredBy == "demo"), Describe(activities.Where(a => a.Kind == ActivityKind.Sync)));
+        Assert.IsTrue(activities.Any(a => a.Kind == ActivityKind.Sync && a.Reason == "Auto was turned on for the rule \"Old movies\"" && a.TriggeredBy == "demo"), Describe(activities.Where(a => a.Kind == ActivityKind.Sync)));
         Assert.AreEqual(preview.Ids.Count - 1, activities.Count(a => a.Kind == ActivityKind.Titles && a.Status == ActivityStatus.Succeeded), Describe(activities.Where(a => a.Kind == ActivityKind.Titles)));
         Assert.IsTrue(app.Fakes.Titles.Contains(title), "someone watched it a moment ago");
     }
@@ -527,14 +527,14 @@ public class RemovalTests
     }
 
     [TestMethod]
-    [DataRow("tautulli", "who watched what", true, false, false)]
-    [DataRow("plex", "your library", true, true, true)]
-    [DataRow("radarr", "your library", true, true, true)]
-    [DataRow("sonarr", "", false, true, true)]
-    [DataRow("seerr", "", false, false, false)]
-    [DataRow("qbittorrent", "", false, true, true)]
-    [DataRow("nzbget", "", false, false, true)]
-    public async Task Disconnecting_a_service_pauses_what_depends_on_it(string service, string lost, bool pausesRule, bool pausesTorrents, bool pausesLeftovers)
+    [DataRow("tautulli", true, false, false)]
+    [DataRow("plex", true, true, true)]
+    [DataRow("radarr", true, true, true)]
+    [DataRow("sonarr", false, true, true)]
+    [DataRow("seerr", false, false, false)]
+    [DataRow("qbittorrent", false, true, true)]
+    [DataRow("nzbget", false, false, true)]
+    public async Task Disconnecting_a_service_pauses_what_depends_on_it(string service, bool pausesRule, bool pausesTorrents, bool pausesLeftovers)
     {
         var (app, client) = await StartAsync(false, "qbittorrent", "nzbget");
         await using var _ = app;
@@ -559,8 +559,8 @@ public class RemovalTests
         var tracker = await app.QueryAsync(db => db.TrackerRules.AsNoTracking().SingleAsync());
         var feature = await app.QueryAsync(db => db.FeatureSettings.AsNoTracking().SingleAsync(f => f.Key == "leftovers"));
         Assert.AreEqual((pausesRule, pausesTorrents, pausesLeftovers), (rule.Auto.PausedBecause is not null, tracker.Auto.PausedBecause is not null, feature.Auto.PausedBecause is not null), rule.Auto.PausedBecause + tracker.Auto.PausedBecause);
-        if (pausesRule) StringAssert.Contains(rule.Auto.PausedBecause, $"{service} was disconnected, so less is known about {lost}");
-        Assert.AreEqual(pausesRule || pausesLeftovers, (await app.ActivityTitlesAsync()).Contains("Pause what goes by itself"));
+        if (pausesRule) StringAssert.Contains(rule.Auto.PausedBecause, $"{service} was disconnected, so this rule may match different titles.");
+        Assert.AreEqual(pausesRule || pausesLeftovers, (await app.ActivityTitlesAsync()).Contains("Pause automatic removal"));
         // The movie rule goes on when it doesn't need that service, and what is paused does nothing.
         Assert.IsFalse(app.Fakes.Changes.Any(change => (pausesRule && change.Contains("/movie/")) || (pausesTorrents && change.Contains("/torrents/delete"))), string.Join(", ", app.Fakes.Changes));
     }
@@ -636,12 +636,12 @@ public class RemovalTests
         rule = await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids, id: rule.Id));
         var removed = (await app.FinishJobsAsync()).Where(a => a.Kind == ActivityKind.Titles).ToList();
         CollectionAssert.AreEquivalent(expected.Skip(2).Select(i => $"Remove {i.Title}").ToList(), removed.Select(a => a.Title).ToList(), "each title has an entry of its own");
-        Assert.IsTrue(removed.All(a => a.Status == ActivityStatus.Succeeded && a.TriggeredBy == "Schedule" && a.Reason.StartsWith("The rule \"Old movies\" found it: ")), Describe(removed));
+        Assert.IsTrue(removed.All(a => a.Status == ActivityStatus.Succeeded && a.TriggeredBy == "Schedule" && a.Reason.StartsWith("Matches the rule \"Old movies\": ")), Describe(removed));
         CollectionAssert.AreEquivalent(library.Select(i => i.Id).Except(preview.Ids).ToList(), (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Select(i => i.Id).ToList());
         Assert.AreEqual(0, await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.Confirmed).SingleAsync()), "what someone agreed to is used up");
 
         await app.SyncAsync();
-        Assert.AreEqual("Found nothing to remove.", await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()));
+        Assert.AreEqual("Nothing to remove.", await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()));
     }
 
     [TestMethod]
@@ -668,7 +668,7 @@ public class RemovalTests
         await app.SyncAsync();
         await app.FinishJobsAsync();
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
-        StringAssert.StartsWith(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()), "Did nothing.");
+        StringAssert.StartsWith(await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastResult).SingleAsync()), "Skipped. The last sync of ");
 
         // It is no reason to stop for good: as soon as everything works again, so does the rule.
         app.Fakes.Faults.Clear();
@@ -687,7 +687,7 @@ public class RemovalTests
         var preview = await PreviewAsync(client, Idle);
         Assert.IsTrue(preview.Ids.Count > 0, "to Radarr alone everything looks as if nobody watched it");
         StringAssert.Contains(preview.Problem, "who watched what");
-        StringAssert.Contains((await PreviewAsync(client, new { ranges = new { age = new int?[] { 30, null } }, choices = new { requestedBy = new[] { "(nobody)" } } })).Problem, "who asked for what");
+        StringAssert.Contains((await PreviewAsync(client, new { ranges = new { age = new int?[] { 30, null } }, choices = new { requestedBy = new[] { "(nobody)" } } })).Problem, "to know who requested what");
         await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         await app.FinishJobsAsync();
         Assert.AreEqual(0, app.Fakes.Changes.Count);
@@ -730,7 +730,7 @@ public class RemovalTests
         await app.FinishJobsAsync();
         Assert.AreEqual(changes, app.Fakes.Changes.Count);
         var paused = await app.QueryAsync(db => db.TitleRules.SingleAsync());
-        StringAssert.Contains(paused.Auto.PausedBecause, "suddenly finds");
+        StringAssert.Contains(paused.Auto.PausedBecause, "can be removed at once, which is more than usual");
         Assert.IsTrue(await app.QueryAsync(db => db.Activities.AnyAsync(a => a.Kind == ActivityKind.Titles && a.Status == ActivityStatus.Warning && a.Title == "Pause the rule \"Old movies\"")));
 
         // It only goes on after someone saw the list.
@@ -779,7 +779,7 @@ public class RemovalTests
         });
         await client.PostAsync("/api/duplicates/check", null);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
-        Assert.AreEqual("It stays: the rule doesn't find it anymore.", activity.Summary);
+        Assert.AreEqual("Not removed: it no longer matches the rule.", activity.Summary);
         Assert.AreEqual(0, app.Fakes.Changes.Count);
     }
 
@@ -795,10 +795,10 @@ public class RemovalTests
             StringAssert.Contains(await answer.Content.ReadAsStringAsync(), because);
         }
 
-        await Refused(new { }, "Auto", "Without a filter");
-        await Refused(new { ranges = new { idle = new int?[] { 300, null } } }, "Auto", "came in today");
-        await Refused(Idle, "Auto", "Look at what it would remove", isConfirmed: false);
-        await Refused(Idle, "Auto", "The list changed since you looked at it: 1 title", confirmed: (await PreviewAsync(client, Idle)).Ids.Skip(1));
+        await Refused(new { }, "Auto", "Set at least one filter.");
+        await Refused(new { ranges = new { idle = new int?[] { 300, null } } }, "Auto", "titles that nobody has had time to watch yet");
+        await Refused(Idle, "Auto", "Review the list before you turn on Auto.", isConfirmed: false);
+        await Refused(Idle, "Auto", "The list has changed: 1 title is new or different.", confirmed: (await PreviewAsync(client, Idle)).Ids.Skip(1));
         await Refused(new { ranges = new { somethingNew = new int?[] { 1, null } } }, "Manual", "somethingNew");
         await Refused(new { ranges = new { episodes = new int?[] { 1, null } } }, "Manual", "episodes");
         await Refused(new { choices = new { genre = "Drama" } }, "Manual", "genre");
@@ -810,7 +810,7 @@ public class RemovalTests
         CollectionAssert.AreEqual(new[] { "Old movies" }, (await client.GetFromJsonAsync<List<RemovalEndpoints.RuleDto>>("/api/title-rules/Movie", TestApp.Json))!.Select(r => r.Name).ToList());
         Assert.AreEqual(0, (await client.GetFromJsonAsync<List<RemovalEndpoints.RuleDto>>("/api/title-rules/Series", TestApp.Json))!.Count, "each page has its own");
         var twice = await SaveRuleAsync(client, Idle, name: "old MOVIES");
-        StringAssert.Contains(await twice.Content.ReadAsStringAsync(), "another rule with this name");
+        StringAssert.Contains(await twice.Content.ReadAsStringAsync(), "A rule with this name already exists");
     }
 
     [TestMethod]
@@ -824,7 +824,7 @@ public class RemovalTests
         Assert.IsNull(preview.Problem);
         await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         Assert.AreEqual(preview.Ids.Count, (await app.FinishJobsAsync()).Count(a => a.Kind == ActivityKind.Titles && a.Status == ActivityStatus.Succeeded));
-        StringAssert.Contains((await PreviewAsync(client, Idle, MediaKind.Series)).Problem, "sonarr could not be read");
+        StringAssert.Contains((await PreviewAsync(client, Idle, MediaKind.Series)).Problem, "The last sync of sonarr failed.");
     }
 
     [TestMethod]
@@ -846,7 +846,7 @@ public class RemovalTests
         await RemoveAsync(client, (item.Id, null));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == $"Remove {item.Title}");
         Assert.AreEqual(ActivityStatus.Succeeded, activity.Status, Describe([activity]));
-        Assert.IsTrue(activity.Steps.Any(s => s.Message == "The request in seerr stays, because there is another copy"), Describe([activity]));
+        Assert.IsTrue(activity.Steps.Any(s => s.Message == "Kept the request in seerr, because you have another copy"), Describe([activity]));
         Assert.IsTrue(app.Fakes.Requests.Any(r => r.Title.Title == item.Title));
     }
 

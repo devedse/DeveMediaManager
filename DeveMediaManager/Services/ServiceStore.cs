@@ -23,7 +23,7 @@ public sealed class ServiceStore(AppDbContext db, SecretProtector secrets, IEnum
         }
         catch (CryptographicException ex)
         {
-            throw new ServiceException(ServiceProblem.Refused, $"The stored key of {connection.Name} can't be read anymore, because the \"keys\" folder of this app was removed or replaced. Enter the key again.", ex);
+            throw new ServiceException(ServiceProblem.Refused, $"Unable to decrypt the API key of {connection.Name}, because the \"keys\" folder of DeveMediaManager was removed or replaced. Enter it again.", ex);
         }
     }
 

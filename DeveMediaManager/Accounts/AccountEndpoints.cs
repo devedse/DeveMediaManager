@@ -39,7 +39,7 @@ public static class AccountEndpoints
             await SetupLock.WaitAsync();
             try
             {
-                if (await db.Users.AnyAsync()) return Problem("There is already an account. Log in instead.");
+                if (await db.Users.AnyAsync()) return Problem("An account already exists. Log in instead.");
                 var user = Create(username, credentials.Password!);
                 db.Users.Add(user);
                 await db.SaveChangesAsync();
@@ -50,7 +50,7 @@ public static class AccountEndpoints
                 SetupLock.Release();
             }
 
-            await activities.RecordAsync(new(ActivityKind.Account, "Create account", "The app was opened for the first time", username), $"Account \"{username}\" created");
+            await activities.RecordAsync(new(ActivityKind.Account, "Create account", "First start", username), $"Account \"{username}\" created");
             return Results.NoContent();
         }).AllowAnonymous().RequireRateLimiting(LoginRateLimit);
 
@@ -61,7 +61,7 @@ public static class AccountEndpoints
             if (user is null || result == PasswordVerificationResult.Failed)
             {
                 await log.FailedAsync(user?.Username, http.Connection.RemoteIpAddress);
-                return Problem("That username and password don't match.");
+                return Problem("Incorrect username or password.");
             }
 
             await SignInAsync(http, user);
@@ -78,13 +78,13 @@ public static class AccountEndpoints
         group.MapPost("/password", async (PasswordChange change, AppDbContext db, HttpContext http, IActivityRunner activities) =>
         {
             var user = await db.Users.SingleAsync(u => u.Id == http.User.UserId());
-            if (Hasher.VerifyHashedPassword(user, user.PasswordHash, change.CurrentPassword ?? "") == PasswordVerificationResult.Failed) return Problem("The current password is not correct.");
+            if (Hasher.VerifyHashedPassword(user, user.PasswordHash, change.CurrentPassword ?? "") == PasswordVerificationResult.Failed) return Problem("The current password is incorrect.");
             if (FindProblem(user.Username, change.NewPassword) is { } problem) return Problem(problem);
 
             SetPassword(user, change.NewPassword!);
             await db.SaveChangesAsync();
             await SignInAsync(http, user);
-            await activities.RecordAsync(new(ActivityKind.Account, "Change password", "Changed on the Settings page", user.Username), "Password changed; other sessions were logged out");
+            await activities.RecordAsync(new(ActivityKind.Account, "Change password", "Changed on the Settings page", user.Username), "Password changed. All other sessions were logged out");
             return Results.NoContent();
         }).RequireRateLimiting(LoginRateLimit);
 
@@ -96,24 +96,24 @@ public static class AccountEndpoints
         {
             var username = credentials.Username?.Trim() ?? "";
             if (FindProblem(username, credentials.Password) is { } problem) return Problem(problem);
-            if ((await db.Users.AsNoTracking().ToListAsync()).Find(username) is not null) return Problem($"There is already an account called {username}.");
+            if ((await db.Users.AsNoTracking().ToListAsync()).Find(username) is not null) return Problem($"An account with the name {username} already exists.");
 
             var added = Create(username, credentials.Password!);
             db.Users.Add(added);
             await db.SaveChangesAsync();
-            await activities.RecordAsync(new(ActivityKind.Account, "Add account", "Added on the Settings page", user.UserName()), $"{username} can log in now");
+            await activities.RecordAsync(new(ActivityKind.Account, "Add account", "Added on the Settings page", user.UserName()), $"{username} can now log in");
             return Results.Ok(new UserDto(added.Id, added.Username, false));
         });
 
         group.MapDelete("/users/{id:int}", async (int id, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities) =>
         {
             // That also means that there is always one left.
-            if (id == user.UserId()) return Problem("You can't remove your own account. Let someone else do that.");
+            if (id == user.UserId()) return Problem("You can't remove your own account. Ask someone else with an account to do it.");
             if (await db.Users.FindAsync(id) is not { } removed) return Results.NotFound();
             await db.UserPreferences.Where(p => p.UserId == id).ExecuteDeleteAsync();
             db.Users.Remove(removed);
             await db.SaveChangesAsync();
-            await activities.RecordAsync(new(ActivityKind.Account, "Remove account", "Removed on the Settings page", user.UserName()), $"{removed.Username} can't log in anymore");
+            await activities.RecordAsync(new(ActivityKind.Account, "Remove account", "Removed on the Settings page", user.UserName()), $"{removed.Username} can no longer log in");
             return Results.NoContent();
         });
     }
@@ -137,8 +137,8 @@ public static class AccountEndpoints
 
     private static string? FindProblem(string username, string? password) =>
         username.Length == 0 ? "Choose a username."
-        : username.Length > 50 ? "Choose a shorter username."
-        : (password?.Length ?? 0) < MinimumPasswordLength ? $"Use at least {MinimumPasswordLength} characters for the password." : null;
+        : username.Length > 50 ? "The username can be at most 50 characters."
+        : (password?.Length ?? 0) < MinimumPasswordLength ? $"The password must be at least {MinimumPasswordLength} characters." : null;
 
     public static int UserId(this ClaimsPrincipal user) => int.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 

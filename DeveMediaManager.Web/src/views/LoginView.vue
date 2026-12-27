@@ -23,7 +23,7 @@ onMounted(() => first.value?.focus())
 async function submit() {
   problem.value = ''
   if (isNew && password.value !== repeated.value) {
-    problem.value = 'The passwords are not the same.'
+    problem.value = "The passwords don't match."
     return
   }
 
@@ -45,20 +45,20 @@ async function submit() {
   <div class="login">
     <img src="/logo.svg" alt="" width="190" height="177" />
     <h1>{{ isNew ? 'Welcome to DeveMediaManager' : 'DeveMediaManager' }}</h1>
-    <p class="soft">{{ isNew ? 'Choose a username and password. You need them to log in from now on.' : 'Log in to continue.' }}</p>
+    <p class="soft">{{ isNew ? 'Create an account to get started.' : 'Log in to continue.' }}</p>
     <form class="panel" @submit.prevent="submit">
       <FormField v-slot="{ id }" label="Username"><v-text-field :id="id" ref="first" v-model="username" autocomplete="username" required /></FormField>
       <FormField label="Password">
         <template #default="{ id }"><v-text-field :id="id" v-model="password" type="password" :autocomplete="isNew ? 'new-password' : 'current-password'" required /></template>
         <template v-if="isNew" #help>At least 8 characters.</template>
       </FormField>
-      <FormField v-if="isNew" v-slot="{ id }" label="Password again"><v-text-field :id="id" v-model="repeated" type="password" autocomplete="new-password" required /></FormField>
+      <FormField v-if="isNew" v-slot="{ id }" label="Confirm password"><v-text-field :id="id" v-model="repeated" type="password" autocomplete="new-password" required /></FormField>
       <p class="problem" role="alert"><template v-if="problem"><v-icon :icon="mdiAlertCircle" size="18" />{{ problem }}</template></p>
       <v-btn type="submit" color="primary" size="large" block :loading="busy">{{ isNew ? 'Create account' : 'Log in' }}</v-btn>
     </form>
     <template v-if="!isNew">
       <button type="button" class="small soft help" :aria-expanded="isHelpOpen" @click="isHelpOpen = !isHelpOpen">Forgot your password?</button>
-      <p class="small soft answer"><template v-if="isHelpOpen">Someone else with an account can remove yours and add it again. Otherwise, run this where Docker runs:<code>docker exec devemediamanager reset-password</code></template></p>
+      <p class="small soft answer"><template v-if="isHelpOpen">Another user can remove your account and add it again. Or run this command on your Docker host:<code>docker exec devemediamanager reset-password</code></template></p>
     </template>
   </div>
 </template>

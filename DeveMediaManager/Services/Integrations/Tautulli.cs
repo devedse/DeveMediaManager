@@ -9,7 +9,7 @@ public sealed class TautulliIntegration(ServiceHttp http) : IWatchHistorySource
     private const int PageSize = 25_000;
 
     public ServiceDefinition Definition { get; } = new("tautulli", "Tautulli", ServiceGroups.WatchHistory,
-        "Who watched what, when, for how long and how far they got.", CredentialKind.ApiKey, 8181, "https://github.com/Tautulli/Tautulli/wiki",
+        "Detailed watch history: who watched what, when and for how long.", CredentialKind.ApiKey, 8181, "https://github.com/Tautulli/Tautulli/wiki",
         "/settings#tabs_tabs-web_interface", "Settings → Web Interface → API");
 
     public bool IsDetailed => true;
@@ -78,11 +78,11 @@ public sealed class TautulliIntegration(ServiceHttp http) : IWatchHistorySource
         }
         catch (ServiceException ex) when (ex.Problem == ServiceProblem.WrongAddress)
         {
-            throw new ServiceException(ex.Problem, $"{ex.Message} If this is {service.Name}, turn on its API: Settings → Web Interface → Enable API.", ex);
+            throw new ServiceException(ex.Problem, $"{ex.Message} If the address is correct, enable the API in {service.Name}: Settings → Web Interface → Enable API.", ex);
         }
 
         var response = answer.Get("response") ?? throw ServiceHttp.NotTheService(service);
-        if (response.Text("result") != "success") throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} refused the request: {ServiceHttp.Hide(service, response.Text("message")) ?? "no reason given"}.");
+        if (response.Text("result") != "success") throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} returned an error: {ServiceHttp.Hide(service, response.Text("message")) ?? "no reason given"}.");
         return response.Get("data") ?? throw ServiceHttp.Unexpected(service, "data");
     }
 }

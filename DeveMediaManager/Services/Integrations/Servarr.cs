@@ -81,7 +81,7 @@ public abstract class ServarrIntegration(ServiceHttp http) : ILibrarySource
         {
             var root = (folder.Text("path") ?? "").TrimEnd('/', '\\');
             if (path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && path[root.Length..] is ['/' or '\\', ..] && folder.Get("accessible")?.ValueKind == JsonValueKind.False)
-                throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} can't reach its folder {root} right now, so nothing was removed. Is that disk connected?");
+                throw new ServiceException(ServiceProblem.BadAnswer, $"Not removed: {service.Name} reports that its root folder {root} is missing. Check that the disk is mounted.");
         }
     }
 
@@ -128,7 +128,7 @@ public abstract class ServarrIntegration(ServiceHttp http) : ILibrarySource
         var messages = row.Get("statusMessages").Items().SelectMany(message => message.Texts("messages")).Prepend(row.Text("errorMessage")).OfType<string>().Distinct().ToList();
         // Importing or waiting for its turn is no problem, and neither is a tracker that doesn't answer.
         var isStuck = row.Text("trackedDownloadState") is "importBlocked" or "failedPending" or "failed" || (row.Text("trackedDownloadState") == "importPending" && row.Text("trackedDownloadStatus") is "warning" or "error");
-        return new QueueEntry(row.Int("id") ?? 0, row.Text("downloadId")?.ToUpperInvariant(), row.Text("title") ?? "Unknown", row.Text("outputPath"), isStuck ? messages.Count > 0 ? string.Join(" ", messages.Take(3)) : "It can't be imported." : null);
+        return new QueueEntry(row.Int("id") ?? 0, row.Text("downloadId")?.ToUpperInvariant(), row.Text("title") ?? "Unknown", row.Text("outputPath"), isStuck ? messages.Count > 0 ? string.Join(" ", messages.Take(3)) : "no reason given" : null);
     }
 
     public Task RejectDownloadAsync(ServiceEndpoint service, int queueId, CancellationToken ct) =>
@@ -170,7 +170,7 @@ public abstract class ServarrIntegration(ServiceHttp http) : ILibrarySource
 public sealed class RadarrIntegration(ServiceHttp http) : ServarrIntegration(http)
 {
     public override ServiceDefinition Definition { get; } = new("radarr", "Radarr", ServiceGroups.Library,
-        "Your movies: which ones you have, how big they are and what quality they are in.", CredentialKind.ApiKey, 7878, "https://wiki.servarr.com/radarr",
+        "Your movies, with their size and quality.", CredentialKind.ApiKey, 7878, "https://wiki.servarr.com/radarr",
         "/settings/general", "Settings → General → API Key");
 
     public override MediaKind Kind => MediaKind.Movie;
@@ -230,7 +230,7 @@ public sealed class RadarrIntegration(ServiceHttp http) : ServarrIntegration(htt
 public sealed class SonarrIntegration(ServiceHttp http) : ServarrIntegration(http)
 {
     public override ServiceDefinition Definition { get; } = new("sonarr", "Sonarr", ServiceGroups.Library,
-        "Your series: which seasons and episodes you have and how much space each season takes.", CredentialKind.ApiKey, 8989, "https://wiki.servarr.com/sonarr",
+        "Your series, with the size of every season.", CredentialKind.ApiKey, 8989, "https://wiki.servarr.com/sonarr",
         "/settings/general", "Settings → General → API Key");
 
     public override MediaKind Kind => MediaKind.Series;
@@ -262,7 +262,7 @@ public sealed class SonarrIntegration(ServiceHttp http) : ServarrIntegration(htt
         var downloads = (await GetQueueRowsAsync(service, ct)).Where(row => row.Int("seriesId") == externalId).GroupBy(row => row.Text("downloadId") ?? row.Id("id")?.ToString(CultureInfo.InvariantCulture))
             .Where(rows => rows.Any(row => row.Int("seasonNumber") is not { } season || seasons.Contains(season))).ToList();
         if (downloads.FirstOrDefault(rows => rows.Any(row => row.Int("seasonNumber") is not { } season || !seasons.Contains(season))) is { } mixed)
-            throw new RemovalException($"{service.Name} is still busy with the download \"{mixed.First().Text("title")}\", which has other seasons in it as well. Try again when that is done.");
+            throw new RemovalException($"Not removed: \"{mixed.First().Text("title")}\" is still in the queue of {service.Name} and also contains other seasons. Try again when it has been imported.");
 
         var show = JsonNode.Parse((await GetAsync(service, $"/api/v3/series/{externalId}", ct)).GetRawText())!.AsObject();
         if (show["seasons"] is not JsonArray list) throw ServiceHttp.Unexpected(service, "list of seasons");

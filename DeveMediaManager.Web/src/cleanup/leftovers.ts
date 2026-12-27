@@ -2,13 +2,13 @@ import { mdiAlertDecagramOutline, mdiCheckCircleOutline, mdiCloseCircleOutline, 
 import type { LeftoverReason } from '@/api'
 
 export const reasons: { key: LeftoverReason; title: string; text: string; icon: string; color?: string }[] = [
-  { key: 'Suspicious', title: 'Suspicious', text: 'Radarr or Sonarr asked for it, and there is a program in it, like an .exe. A movie or series never has that.', icon: mdiAlertDecagramOutline, color: 'warning' },
-  { key: 'Failed', title: 'Failed downloads', text: 'The download failed, and this is what it left.', icon: mdiCloseCircleOutline },
-  { key: 'Imported', title: 'Already imported', text: 'It is in your library, and this stayed behind.', icon: mdiCheckCircleOutline },
-  { key: 'WithoutTorrent', title: 'Without a torrent', text: 'Files in the folders of your torrents that no torrent has. Look at these before you let them go.', icon: mdiLinkVariantOff },
-  { key: 'NeverImported', title: 'Never imported', text: 'It was downloaded and never got into your library. It can be the only copy.', icon: mdiTrayAlert },
-  { key: 'Unknown', title: 'Unknown', text: 'No service knows what it is.', icon: mdiHelpCircleOutline },
-  { key: 'Busy', title: 'Still busy', text: 'It is still downloading, unpacking or waiting. This always stays.', icon: mdiProgressClock },
+  { key: 'Suspicious', title: 'Suspicious', text: 'Requested by Radarr or Sonarr, but contains an executable, such as an .exe file. Movies and episodes never do.', icon: mdiAlertDecagramOutline, color: 'warning' },
+  { key: 'Failed', title: 'Failed downloads', text: 'Files that failed downloads left on the disk.', icon: mdiCloseCircleOutline },
+  { key: 'Imported', title: 'Already imported', text: 'Already in your library. These files were left in the download folder after importing.', icon: mdiCheckCircleOutline },
+  { key: 'WithoutTorrent', title: 'Without a torrent', text: 'In a torrent folder, but not part of any torrent. Check these before you remove them.', icon: mdiLinkVariantOff },
+  { key: 'NeverImported', title: 'Never imported', text: 'Downloaded, but never imported into your library. This may be your only copy.', icon: mdiTrayAlert },
+  { key: 'Unknown', title: 'Unknown', text: 'None of your services know these files.', icon: mdiHelpCircleOutline },
+  { key: 'Busy', title: 'In progress', text: 'Still downloading, unpacking or waiting to be imported. These are never removed.', icon: mdiProgressClock },
 ]
 
 export const reasonOf = (key: LeftoverReason) => reasons.find((reason) => reason.key === key)!

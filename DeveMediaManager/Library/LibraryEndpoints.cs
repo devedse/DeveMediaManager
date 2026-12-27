@@ -23,7 +23,7 @@ public static class LibraryEndpoints
             await SyncWorker.GetDateAsync(db, LibrarySync.AttemptedAtSetting, ct), await db.ServiceConnections.Where(c => c.SyncProblem != null).OrderBy(c => c.Id).Select(c => c.Name).ToListAsync(ct)));
         group.MapPost("/sync", (SyncWorker worker, ClaimsPrincipal user) =>
         {
-            worker.Request("Started by hand", user.UserName());
+            worker.Request("Started manually", user.UserName());
             return Results.Accepted();
         });
 

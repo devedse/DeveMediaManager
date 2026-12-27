@@ -74,13 +74,13 @@ public class LookAgainTests
     // Torrents
 
     [TestMethod]
-    [DataRow("a link in the library", "It stays: the rule of its tracker doesn't let it go anymore.")]
-    [DataRow("another tracker", "It stays: the rule of its tracker doesn't let it go anymore.")]
-    [DataRow("a paused rule", "It stays: the rule of its tracker doesn't let it go anymore.")]
-    [DataRow("another folder", "changed since the last check, so it stays")]
-    [DataRow("a disk that is gone", "The folder with your media isn't there right now")]
-    [DataRow("a page that is off", "It stays: the Torrents page is turned off.")]
-    [DataRow("half of its files", "It stays: the rule of its tracker doesn't let it go anymore.")]
+    [DataRow("a link in the library", "it no longer matches the rule for its tracker.")]
+    [DataRow("another tracker", "it no longer matches the rule for its tracker.")]
+    [DataRow("a paused rule", "Not removed: Auto is turned off or paused for tracker.alpha.example.")]
+    [DataRow("another folder", "has changed since the last check.")]
+    [DataRow("a disk that is gone", "he media folder is missing or empty")]
+    [DataRow("a page that is off", "Not removed: the Torrents page is turned off.")]
+    [DataRow("half of its files", "it no longer matches the rule for its tracker.")]
     public async Task A_torrent_that_changed_while_it_waited_stays(string what, string because)
     {
         var (app, client) = await StartAsync(null, "radarr", "sonarr", "plex", "qbittorrent");
@@ -184,7 +184,7 @@ public class LookAgainTests
         Assert.AreEqual((TorrentUse.Unknown, false), (records.Single(r => r.Hash == torrent.Hash).Use, records.Single(r => r.Hash == torrent.Hash).CanGo));
 
         (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(records.Single(r => r.Hash == torrent.Hash)) })).EnsureSuccessStatusCode();
-        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent")).Summary, "only gave a part of the files of Double.Bill");
+        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent")).Summary, "returned an incomplete file list for Double.Bill");
         Assert.IsTrue(File.Exists(app.Fakes.ToLocal("/downloads/movies/Double.Bill/second.mkv")));
 
         // What was read before isn't kept either: with the whole list it knows better.
@@ -234,16 +234,16 @@ public class LookAgainTests
     // Movies and series
 
     [TestMethod]
-    [DataRow("a video with the same name in a folder of its own", "There is a video in its folder that radarr doesn't know")]
-    [DataRow("a video with other capitals", "There is a video in its folder that radarr doesn't know")]
-    [DataRow("another folder", "radarr has it in another folder than at the last sync")]
-    [DataRow("a better version", "radarr has other files of it than at the last sync")]
+    [DataRow("a video with the same name in a folder of its own", "which is not in radarr. radarr deletes the whole folder")]
+    [DataRow("a video with other capitals", "which is not in radarr. radarr deletes the whole folder")]
+    [DataRow("another folder", "its folder in radarr has changed to")]
+    [DataRow("a better version", "its files in radarr have changed since the last sync")]
     [DataRow("someone who watches, but Plex doesn't say who", "plex")]
-    [DataRow("a disk that is gone", "The folder with your media isn't there right now")]
-    [DataRow("a disk that is gone, after a sync with only half of it", "The folder with your media isn't there right now")]
-    [DataRow("an exclusion at the last moment", "demo excluded")]
-    [DataRow("a better version at the last moment", "radarr is busy with it right now")]
-    [DataRow("a rule that is made manual at the last moment", "It stays: the rule doesn't find it anymore.")]
+    [DataRow("a disk that is gone", "he media folder is missing or empty")]
+    [DataRow("a disk that is gone, after a sync with only half of it", "he media folder is missing or empty")]
+    [DataRow("an exclusion at the last moment", "was excluded by demo")]
+    [DataRow("a better version at the last moment", "radarr is changing its files right now")]
+    [DataRow("a rule that is made manual at the last moment", "Not removed: it no longer matches the rule.")]
     public async Task A_movie_that_changed_while_it_waited_stays(string what, string because)
     {
         var (app, client) = await StartAsync(null, "radarr", "sonarr", "plex", "tautulli");
@@ -330,7 +330,7 @@ public class LookAgainTests
             app.Fakes.Titles = app.Fakes.Titles.Select(t => t == title ? t with { Seasons = [.. t.Seasons.SkipLast(1), better] } : t).ToList();
             return Task.CompletedTask;
         });
-        StringAssert.Contains(activity.Summary, "sonarr has other files of it than at the last sync, so it stays. Sync first.");
+        StringAssert.Contains(activity.Summary, "its files in sonarr have changed since the last sync. Sync and try again.");
         Assert.IsFalse(app.Fakes.Changes.Any(change => change.StartsWith("DELETE")));
     }
 
@@ -354,20 +354,20 @@ public class LookAgainTests
         await app.ChangeAsync(db => Task.FromResult(db.TitleRules.Add(new TitleRule { Id = 7, Kind = MediaKind.Movie, Name = "Old", FiltersJson = JsonSerializer.Serialize(Old), Mode = RemovalMode.Auto })));
         var job = TitleRules.CreateJob(MediaKind.Movie, item, null, 7, "Test", "Schedule", TitleRules.GroupOf(7));
         var activity = await ChangeWhileItWaitsAsync(app, job, () => Task.CompletedTask);
-        StringAssert.Contains(activity.Summary, "Its folder can't be found in the media folder with certainty");
+        StringAssert.Contains(activity.Summary, "from radarr) in the media folder");
         Assert.IsTrue(File.Exists($"{fakes.ToLocal(title.Folder)}/Only here.mkv"));
     }
 
     // Leftovers
 
     [TestMethod]
-    [DataRow("a link in the library", "is a link to it, so it stays")]
-    [DataRow("a folder of the library that can't be read", "stays.")]
-    [DataRow("a movie that has it as its folder", "is a part of your library now, so it stays")]
-    [DataRow("something else in its place", "changed since the last check, so it stays")]
-    [DataRow("an import that is on its way", "It is waiting to be imported.")]
-    [DataRow("a page that is off", "Leftovers page")]
-    [DataRow("a longer wait", "It stays: the settings of the Leftovers page don't let it go anymore.")]
+    [DataRow("a link in the library", "is a symbolic link to it, so your library would lose the file")]
+    [DataRow("a folder of the library that can't be read", "No permission to read")]
+    [DataRow("a movie that has it as its folder", "is now part of your library")]
+    [DataRow("something else in its place", "has changed since the last check.")]
+    [DataRow("an import that is on its way", "Waiting to be imported.")]
+    [DataRow("a page that is off", "Not removed: Auto is turned off or paused for leftovers.")]
+    [DataRow("a longer wait", "it no longer matches the settings of the Leftovers page.")]
     public async Task A_leftover_that_changed_while_it_waited_stays(string what, string because)
     {
         if (what == "a folder of the library that can't be read" && (OperatingSystem.IsWindows() || Environment.UserName == "root")) return; // Nothing is closed for those.
@@ -450,7 +450,7 @@ public class LookAgainTests
         app.Fakes.Usenet[index] = app.Fakes.Usenet[index] with { Status = null! };
         var activity = await app.SyncAsync();
         Assert.AreEqual(ActivityStatus.Warning, activity.Status);
-        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("status of its downloads") && s.Message.EndsWith("What was left behind the last time stays on the list.")), string.Join("\n", activity.Steps.Select(s => s.Message)));
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("status of its downloads") && s.Message.EndsWith("Keeping the list from the last check.")), string.Join("\n", activity.Steps.Select(s => s.Message)));
         CollectionAssert.AreEqual(before.Select(l => (l.Path, l.Reason)).ToList(), (await app.QueryAsync(db => db.Leftovers.AsNoTracking().OrderBy(l => l.Path).ToListAsync())).Select(l => (l.Path, l.Reason)).ToList());
     }
 
@@ -473,7 +473,7 @@ public class LookAgainTests
         {
             var activity = await ChangeWhileItWaitsAsync(app, JobQueue.Create(kind, payload, "Do it", "Test", "demo", "by-hand"), () => Task.CompletedTask);
             Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-            StringAssert.Contains(activity.Summary, "changed since it was chosen, so it stays");
+            StringAssert.Contains(activity.Summary, "has changed since you selected it");
         }
 
         Assert.AreEqual(0, app.Fakes.Changes.Count);

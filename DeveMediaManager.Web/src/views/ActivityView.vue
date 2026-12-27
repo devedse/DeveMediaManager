@@ -10,8 +10,8 @@ import PlaceHolder from '@/components/PlaceHolder.vue'
 import { dayNumber, formatDate } from '@/format'
 import { jobs, notifyError, sync } from '@/state'
 
-const kinds = [{ title: 'Everything', value: null }, { title: 'Movies and series', value: 'Titles' }, { title: 'Torrents', value: 'Torrents' }, { title: 'Leftovers', value: 'Leftovers' }, { title: 'Duplicates', value: 'Duplicates' }, { title: 'Sync', value: 'Sync' }, { title: 'Services', value: 'Services' }, { title: 'Settings', value: 'Settings' }, { title: 'Accounts', value: 'Account' }]
-const statuses = [{ title: 'Any result', value: null }, { title: 'Done', value: 'Succeeded' }, { title: 'With problems', value: 'Warning' }, { title: 'Failed', value: 'Failed' }, { title: 'Interrupted', value: 'Interrupted' }, { title: 'Running', value: 'Running' }]
+const kinds = [{ title: 'All types', value: null }, { title: 'Movies and series', value: 'Titles' }, { title: 'Torrents', value: 'Torrents' }, { title: 'Leftovers', value: 'Leftovers' }, { title: 'Duplicates', value: 'Duplicates' }, { title: 'Sync', value: 'Sync' }, { title: 'Services', value: 'Services' }, { title: 'Settings', value: 'Settings' }, { title: 'Accounts', value: 'Account' }]
+const statuses = [{ title: 'Any status', value: null }, { title: 'Completed', value: 'Succeeded' }, { title: 'Completed with warnings', value: 'Warning' }, { title: 'Failed', value: 'Failed' }, { title: 'Interrupted', value: 'Interrupted' }, { title: 'Running', value: 'Running' }]
 
 // Other pages link to what they did, so the kind is in the address.
 const route = useRoute()
@@ -96,10 +96,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <PageHeader title="Activity" subtitle="Everything the app did, and why.">
+    <PageHeader title="Activity" subtitle="Everything DeveMediaManager did, and why.">
       <v-btn v-if="waiting.length > 0" :prepend-icon="mdiArrowUp" color="primary" height="40" @click="showWaiting">Show {{ waiting.length }} new</v-btn>
-      <v-select v-model="kind" :items="kinds" aria-label="What" class="filter" />
-      <v-select v-model="status" :items="statuses" aria-label="Result" class="filter" />
+      <v-select v-model="kind" :items="kinds" aria-label="Type" class="filter" />
+      <v-select v-model="status" :items="statuses" aria-label="Status" class="filter" />
     </PageHeader>
 
     <template v-if="!items">
@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </template>
-    <EmptyState v-else-if="items.length === 0" :icon="mdiHistory" title="Nothing here" :text="kind || status ? 'No activity matches these filters.' : 'Everything the app does shows up here.'" />
+    <EmptyState v-else-if="items.length === 0" :icon="mdiHistory" title="No activity" :text="kind || status ? 'No activity matches these filters.' : 'Everything DeveMediaManager does is listed here.'" />
     <template v-for="day in days" v-else :key="day.label">
       <h2>{{ day.label }}</h2>
       <section class="panel rows"><ActivityRow v-for="item in day.items" :key="item.id" :activity="item" /></section>
@@ -122,7 +122,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .filter {
-  width: 170px;
+  width: 200px;
+}
+
+/* Next to each other on a phone as well. */
+@media (max-width: 700px) {
+  .filter {
+    flex: 1 1 130px;
+    width: auto;
+  }
 }
 
 h2 {

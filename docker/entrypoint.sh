@@ -14,7 +14,7 @@ if [ "$(id -u)" = 0 ]; then
 fi
 
 if ! $run test -w "$ConfigDirectory"; then
-  echo "The config folder can't be written to by $($run id -u):$($run id -g) (user:group)." >&2
+  echo "The config folder is not writable by $($run id -u):$($run id -g) (user:group)." >&2
   echo "Set PUID and PGID to the user and group that own the folder, or make them the owner." >&2
   exit 1
 fi

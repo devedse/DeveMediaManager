@@ -24,11 +24,11 @@ export const titleColumn: Column = { key: 'title', title: 'Title', sortValue: (i
 
 /** Every column that can be switched on, in the order of the table. */
 const columns: Column[] = [
-  { key: 'size', title: 'Size', isDefault: true, align: 'end', width: 84, sortValue: (i) => i.sizeBytes },
-  { key: 'lastWatched', title: 'Last watched', isDefault: true, width: 120, sortValue: (i) => time(i.lastWatchedAt) },
-  { key: 'watchers', title: 'Watched by', isDefault: true, width: 240, grow: 160, sortValue: (i) => i.watchers.length },
-  { key: 'requestedBy', title: 'Requested by', isDefault: true, width: 104, grow: 80, sortValue: (i) => i.requests[0]?.user.toLowerCase() ?? '\uffff' },
-  { key: 'requestedAt', title: 'Requested on', isDefault: true, width: 119, sortValue: (i) => time(i.requests[0]?.requestedAt) },
+  { key: 'size', title: 'Size', isDefault: true, align: 'end', width: 82, sortValue: (i) => i.sizeBytes },
+  { key: 'lastWatched', title: 'Last watched', isDefault: true, width: 112, sortValue: (i) => time(i.lastWatchedAt) },
+  { key: 'watchers', title: 'Watched by', isDefault: true, width: 226, grow: 174, sortValue: (i) => i.watchers.length },
+  { key: 'requestedBy', title: 'Requested by', isDefault: true, width: 102, grow: 82, sortValue: (i) => i.requests[0]?.user.toLowerCase() ?? '\uffff' },
+  { key: 'requestedAt', title: 'Requested', isDefault: true, width: 104, grow: 16, sortValue: (i) => time(i.requests[0]?.requestedAt) },
   { key: 'trend', title: 'Last 12 months', width: 150, sortValue: (i) => i.monthlyMinutes.reduce((a, b) => a + b, 0) },
   { key: 'plays', title: 'Plays', align: 'end', width: 90, sortValue: (i) => i.playCount, text: (i) => formatNumber(i.playCount) },
   { key: 'added', title: 'Added', width: 140, sortValue: (i) => time(i.addedAt) },

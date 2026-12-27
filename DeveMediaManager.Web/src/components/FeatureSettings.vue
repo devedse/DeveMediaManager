@@ -34,17 +34,17 @@ async function save(update: FeatureUpdate, done: string) {
     <v-card width="380" class="pa-5">
       <h2>{{ feature.name }} settings</h2>
       <template v-if="feature.minimumPercent !== null">
-        <div class="d-flex justify-space-between mt-4"><span class="font-weight-medium">What counts as watched</span><span class="num chosen">{{ percent === 0 ? 'Everything' : `From ${percent}%` }}</span></div>
+        <div class="d-flex justify-space-between mt-4"><span class="font-weight-medium">What counts as watched</span><span class="num chosen">{{ percent === 0 ? 'Every play' : `From ${percent}%` }}</span></div>
         <v-slider v-model="percent" :min="0" :max="90" :step="5" color="accent" hide-details thumb-size="16" track-size="3" aria-label="What counts as watched" />
-        <p class="small soft">{{ percent === 0 ? 'Also when someone stopped right away.' : `Someone who stopped before ${percent}% has not watched it.` }} After a change, automatic rules about watching wait until you have looked at their list.</p>
-        <div class="text-end mt-2"><v-btn color="primary" size="small" height="34" :loading="isSaving" :disabled="percent === feature.minimumPercent" @click="save({ minimumPercent: percent }, 'Saved')">Save</v-btn></div>
+        <p class="small soft">{{ percent === 0 ? 'Every play counts, even when someone stopped right away.' : `Plays that stopped before ${percent}% don\'t count as watched.` }} Changing this pauses automatic rules that use watch history until you review their list.</p>
+        <div class="text-end mt-2"><v-btn color="primary" size="small" height="34" :loading="isSaving" :disabled="percent === feature.minimumPercent" @click="save({ minimumPercent: percent }, 'Settings saved')">Save</v-btn></div>
         <v-divider class="my-4" />
       </template>
       <template v-if="$slots.default">
-        <slot :save="(options: Feature['options']) => save({ options }, 'Saved')" :is-saving="isSaving" />
+        <slot :save="(options: Feature['options']) => save({ options }, 'Settings saved')" :is-saving="isSaving" />
         <v-divider class="my-4" />
       </template>
-      <v-switch :model-value="feature.enabled" :label="`Use ${feature.name}`" :disabled="isSaving" :class="{ 'mt-3': feature.minimumPercent === null && !$slots.default }" @update:model-value="save({ enabled: false }, `${feature.name} is off`)" />
+      <v-switch :model-value="feature.enabled" :label="`Enable ${feature.name}`" :disabled="isSaving" :class="{ 'mt-3': feature.minimumPercent === null && !$slots.default }" @update:model-value="save({ enabled: false }, `${feature.name} was turned off`)" />
       <p class="small soft mt-1">{{ offText }}</p>
     </v-card>
   </v-menu>

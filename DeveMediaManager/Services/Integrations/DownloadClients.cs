@@ -77,7 +77,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
         {
-            throw new ServiceException(ServiceProblem.Unreachable, $"{service.Name} stopped halfway through its answer.", ex);
+            throw new ServiceException(ServiceProblem.Unreachable, $"{service.Name} closed the connection before its response was complete.", ex);
         }
     }
 
@@ -133,7 +133,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
         }
         catch (ServiceException ex) when (ex.Problem == ServiceProblem.Refused && service.ApiKey is null)
         {
-            throw new ServiceException(ex.Problem, $"{service.Name} accepted the login, but its Web UI security blocks this app. Check the options under Tools → Options → Web UI → Security.", ex);
+            throw new ServiceException(ex.Problem, $"{service.Name} accepted the login, but the security settings of its Web UI block DeveMediaManager. Check Tools → Options → Web UI → Security.", ex);
         }
     }
 
@@ -148,7 +148,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
         request.Headers.Referrer = new Uri(service.Url); // Its protection against cross-site requests requires this.
         request.Content = new FormUrlEncodedContent([new("username", service.Username ?? ""), new("password", service.Password ?? "")]);
         // It gives the same answer when the port of the address isn't its own port, which happens easily with Docker.
-        var refused = $"{service.Name} did not accept the username and password. If you are sure they are right: it also says this when the port in the address is not the one under Tools → Options → Web UI.";
+        var refused = $"{service.Name} rejected the username or password. If they are correct, check the port: it has to be the one under Tools → Options → Web UI.";
         try
         {
             using var response = await http.SendAsync(service, request, ct);
@@ -160,7 +160,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
         catch (ServiceException ex) when (ex.Problem == ServiceProblem.Refused)
         {
             var isBlocked = ex.Answer?.Contains("banned", StringComparison.OrdinalIgnoreCase) == true;
-            var message = isBlocked ? $"{service.Name} blocks this app for a while, because of too many failed logins. Wait an hour, or restart {service.Name}, and then test again." : refused;
+            var message = isBlocked ? $"{service.Name} has temporarily banned DeveMediaManager after too many failed logins. Wait an hour or restart {service.Name}, then test again." : refused;
             refusedLogins.Add(service, message);
             throw new ServiceException(ex.Problem, message, ex);
         }
@@ -170,7 +170,7 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
 public sealed partial class NzbGetIntegration(ServiceHttp http) : IDownloadSource
 {
     public ServiceDefinition Definition { get; } = new("nzbget", "NZBGet", ServiceGroups.Downloads,
-        "Your Usenet downloads, with what failed and where they ended up.", CredentialKind.Login, 6789, "https://nzbget.com/documentation/");
+        "Your Usenet downloads, including the ones that failed.", CredentialKind.Login, 6789, "https://nzbget.com/documentation/");
 
     public async Task<ServiceInfo> TestAsync(ServiceEndpoint service, CancellationToken ct) =>
         new($"NZBGet {(await CallAsync(service, "version", ct)).GetString()}");

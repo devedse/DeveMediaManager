@@ -28,8 +28,8 @@ public static class SettingsEndpoints
 
         api.MapPut("/settings", async (AppSettings settings, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities) =>
         {
-            if (settings.SyncIntervalHours is < 1 or > 168) return Results.Problem("Sync at least once a week, and at most once an hour.", statusCode: StatusCodes.Status400BadRequest);
-            if (settings.KeepActivityDays is < 7 or > 3650) return Results.Problem("Keep the activity between 7 days and 10 years.", statusCode: StatusCodes.Status400BadRequest);
+            if (settings.SyncIntervalHours is < 1 or > 168) return Results.Problem("The sync interval must be between 1 hour and 1 week.", statusCode: StatusCodes.Status400BadRequest);
+            if (settings.KeepActivityDays is < 7 or > 3650) return Results.Problem("Activity must be kept for at least 7 days and at most 10 years.", statusCode: StatusCodes.Status400BadRequest);
 
             await db.SetSettingAsync(nameof(AppSettings.SyncIntervalHours), settings.SyncIntervalHours.ToString(CultureInfo.InvariantCulture));
             await db.SetSettingAsync(nameof(AppSettings.KeepActivityDays), settings.KeepActivityDays.ToString(CultureInfo.InvariantCulture));

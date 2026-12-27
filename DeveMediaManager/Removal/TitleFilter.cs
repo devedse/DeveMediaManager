@@ -86,7 +86,7 @@ public sealed class TitleFilter
     /// <exception cref="FormatException">With a message for the user.</exception>
     public static TitleFilter Parse(JsonElement json, MediaKind kind)
     {
-        if (json.ValueKind != JsonValueKind.Object) throw new FormatException("There are no filters.");
+        if (json.ValueKind != JsonValueKind.Object) throw new FormatException("No filters were given.");
         foreach (var part in json.EnumerateObject()) if (part.Name is not ("search" or "requester" or "ranges" or "choices")) throw Unknown(part.Name);
 
         var requester = Get(json, "requester")?.GetString() ?? "any";
@@ -118,7 +118,7 @@ public sealed class TitleFilter
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            throw new FormatException("These filters can't be read.", ex);
+            throw new FormatException("These filters are invalid.", ex);
         }
     }
 
@@ -159,7 +159,7 @@ public sealed class TitleFilter
         foreach (var (key, chosen) in _choices.Where(choice => Choices[choice.Key].IsExclusion))
         {
             var known = all.SelectMany(Choices[key].Values).ToHashSet();
-            if (chosen.FirstOrDefault(value => !known.Contains(value)) is { } missing) return $"The filter \"{Choices[key].Name}\" has \"{missing}\", but nothing in your library has that anymore.";
+            if (chosen.FirstOrDefault(value => !known.Contains(value)) is { } missing) return $"The filter \"{Choices[key].Name}\" is set to \"{missing}\", which no longer exists in your library.";
         }
 
         return null;
@@ -181,7 +181,7 @@ public sealed class TitleFilter
 
     private static double? ReadEnd(JsonElement end, string name) => end.ValueKind switch { JsonValueKind.Null => null, JsonValueKind.Number => end.GetDouble(), _ => throw Unknown(name) };
 
-    private static FormatException Unknown(string name) => new($"The filter \"{name}\" isn't known.");
+    private static FormatException Unknown(string name) => new($"Unknown filter: \"{name}\".");
 
     /// <summary>Without accents and capitals, so "amelie" finds "Amélie".</summary>
     private static string Normalize(string text) =>

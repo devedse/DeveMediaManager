@@ -181,9 +181,9 @@ export function findUncertain(items: LibraryItem[], filters: Filters, historySta
 export function describeUncertain(items: LibraryItem[], kind: Kind, total = 0) {
   const manager = kind === 'Movie' ? 'Radarr' : 'Sonarr'
   const reasons: [Doubt | null, (isOne: boolean) => string][] = [
-    [null, (isOne) => `${isOne ? 'was' : 'were'} here before the watch history starts, so nobody knows whether ${isOne ? 'it was' : 'they were'} watched`],
-    ['NotInServer', (isOne) => `can't be found in Plex, so it isn't known whether someone watched ${isOne ? 'it' : 'them'}`],
-    ['LoosePlays', (isOne) => `${isOne ? 'has' : 'have'} the same name as something that was watched, and it isn't clear whether that was ${isOne ? 'it' : 'one of these'}`],
+    [null, (isOne) => `${isOne ? 'was' : 'were'} added before the watch history starts, so it is unknown whether ${isOne ? 'it was' : 'they were'} watched`],
+    ['NotInServer', (isOne) => `${isOne ? "wasn't" : "weren't"} found in Plex, so it is unknown whether ${isOne ? 'it was' : 'they were'} watched`],
+    ['LoosePlays', (isOne) => `${isOne ? 'has' : 'have'} the same name as a watched title, but it is unclear whether that was ${isOne ? 'this one' : 'one of these'}`],
     ['LostByManager', (isOne) => `${isOne ? 'is' : 'are'} in Plex, but ${manager} can't find the files and may download ${isOne ? 'it' : 'them'} again`],
   ]
   return reasons.flatMap(([doubt, describe]) => {
