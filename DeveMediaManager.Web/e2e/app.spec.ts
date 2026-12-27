@@ -217,6 +217,53 @@ test('activity says what happened and why', async () => {
   await expect(page.locator('ol li').first()).toBeVisible()
 })
 
+test('new activity pops in at the top, and what someone reads further down stays where it is', async () => {
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 500 })
+  await page.goto('/activity')
+  const rows = page.locator('.row')
+  const synced = () => expect.poll(async () => (await (await page.request.get('/api/library/sync')).json()).busy, { timeout: 40_000 }).toBe(false)
+  const comingIn = page.locator('.row.pop-enter-active')
+  await expect(rows.nth(8)).toBeVisible()
+  await synced()
+  await expect(comingIn, 'what is there when the page opens').toHaveCount(0)
+
+  await rows.first().getByRole('button').click()
+  let count = await rows.count()
+  await page.request.post('/api/library/sync')
+  await expect(comingIn.first()).toBeVisible({ timeout: 15_000 })
+  expect(await rows.count()).toBeGreaterThan(count)
+  await expect(rows.first()).toContainText('Sync library')
+  await expect(rows.first().getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+  await expect(rows.locator('[aria-expanded="true"]'), 'what was open stays open').toHaveCount(1)
+  await synced()
+  await expect(comingIn).toHaveCount(0)
+
+  const reading = await rows.nth(6).elementHandle()
+  const top = () => reading!.evaluate((row) => row.getBoundingClientRect().top)
+  await reading!.evaluate((row) => window.scrollBy({ top: row.getBoundingClientRect().top - 120, behavior: 'instant' }))
+  const before = await top()
+  count = await rows.count()
+  await page.request.post('/api/library/sync')
+  await expect.poll(() => rows.count(), { timeout: 15_000 }).toBeGreaterThan(count)
+  expect(Math.abs((await top()) - before)).toBeLessThan(1)
+  await expect(comingIn).toHaveCount(0)
+  await synced()
+  await page.setViewportSize(size)
+})
+
+test('activity that is done leaves the list of what is running', async () => {
+  const { items } = await (await page.request.get('/api/activity')).json()
+  let running = [{ ...items[0], status: 'Running', summary: null, finishedAt: null }]
+  await page.route(/\/api\/activity\?.*status=Running/, (route) => route.fulfill({ json: { items: running, hasMore: false } }))
+  await page.goto('/activity')
+  await choose(page.getByLabel('Status'), 'Running')
+  await expect(page.locator('.row')).toHaveCount(1)
+  running = []
+  await expect(page.getByText('No activity matches these filters.')).toBeVisible()
+  await expect(page.locator('.row')).toHaveCount(0)
+})
+
 test('settings are saved, and there can be more accounts', async ({ browser }) => {
   await page.goto('/settings')
   await choose(page.getByLabel('Sync interval'), 'Every 12 hours')
