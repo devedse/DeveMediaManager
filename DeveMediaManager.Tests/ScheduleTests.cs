@@ -24,6 +24,13 @@ public class ScheduleTests
         }
     }
 
+    /// <summary>
+    /// Why a sync has to start. The app looks at the same clock, so it can be ahead of the test: then that sync is already in
+    /// the activity, and nothing is due anymore.
+    /// </summary>
+    private static async Task<string?> GetReasonAsync(TestApp app) =>
+        (await FindDueAsync(app))?.Reason ?? await app.QueryAsync(db => db.Activities.Where(a => a.Kind == ActivityKind.Sync && a.TriggeredBy == ActivityStart.Schedule).OrderByDescending(a => a.Id).Select(a => a.Reason).FirstOrDefaultAsync());
+
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
@@ -53,7 +60,7 @@ public class ScheduleTests
         app.Clock.Advance(TimeSpan.FromHours(11));
         Assert.IsNull(await FindDueAsync(app));
         app.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.AreEqual("Runs every 12 hours", (await FindDueAsync(app))?.Reason);
+        Assert.AreEqual("Runs every 12 hours", await GetReasonAsync(app));
     }
 
     [TestMethod]
@@ -67,7 +74,7 @@ public class ScheduleTests
         app.Clock.Advance(TimeSpan.FromMinutes(59));
         Assert.IsNull(await FindDueAsync(app));
         app.Clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.AreEqual("Not everything could be read the last time", (await FindDueAsync(app))?.Reason);
+        Assert.AreEqual("Not everything could be read the last time", await GetReasonAsync(app));
     }
 
     [TestMethod]
@@ -76,10 +83,10 @@ public class ScheduleTests
         await using var app = await TestApp.StartAsync();
         await app.AddServicesAsync("radarr");
         await app.ChangeAsync(db => db.Settings.ExecuteDeleteAsync());
-        Assert.AreEqual("Nothing was copied from the services yet", (await FindDueAsync(app))?.Reason);
+        Assert.AreEqual("Nothing was copied from the services yet", await GetReasonAsync(app));
         await app.SyncAsync();
         await app.ChangeAsync(db => db.Settings.Where(s => s.Key == LibrarySync.AttemptedAtSetting).ExecuteDeleteAsync());
-        Assert.AreEqual("This version looks at more than the one before", (await FindDueAsync(app))?.Reason);
+        Assert.AreEqual("This version looks at more than the one before", await GetReasonAsync(app));
     }
 
     [TestMethod]
