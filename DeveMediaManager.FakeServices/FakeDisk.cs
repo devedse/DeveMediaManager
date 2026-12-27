@@ -175,7 +175,10 @@ public sealed partial class FakeLibrary
     /// <summary>The media server looks at its folders, and takes what is gone off its list.</summary>
     public void RefreshPlex() => StillInPlex = [];
 
-    /// <summary>The client forgets the torrent at once, and removes the files a moment later.</summary>
+    /// <summary>For what happens before each file that the torrent client deletes: it can take a while, or be refused.</summary>
+    public Func<string, Task>? OnDelete { get; set; }
+
+    /// <summary>The client forgets the torrent at once. It removes the files after that, one by one.</summary>
     public void RemoveTorrent(FakeTorrent torrent, bool withFiles)
     {
         Torrents = Torrents.Where(t => t != torrent).ToList();
@@ -185,6 +188,7 @@ public sealed partial class FakeLibrary
             await Task.Delay(300);
             foreach (var path in torrent.Files.Select(file => $"{torrent.Folder}/{file.Path}"))
             {
+                if (OnDelete is { } wait) await wait(ToLocal(path));
                 if (MovesToTrash && File.Exists(ToLocal(path)))
                 {
                     Directory.CreateDirectory($"{MediaRoot}/.Trash-1000/files");

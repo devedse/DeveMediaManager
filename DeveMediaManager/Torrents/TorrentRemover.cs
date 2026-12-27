@@ -9,8 +9,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DeveMediaManager.Torrents;
 
-/// <summary>Removes one torrent with its files. Files that the library uses have a name of their own there, which stays.</summary>
-public sealed class TorrentRemover(AppDbContext db, ServiceStore services, TorrentCheck check, FolderSettings folders, MediaDisk disk)
+/// <summary>
+/// Lets the torrent client remove one torrent with its files, and waits until it is done. Files that the library uses have a
+/// name of their own there, which stays.
+/// </summary>
+public sealed class TorrentRemover(AppDbContext db, ServiceStore services, TorrentCheck check, FolderSettings folders, MediaDisk disk, TimeProvider time)
 {
     /// <param name="Tracker">The one whose automatic rule found it. Null when someone chose it by hand.</param>
     /// <param name="Seen">See <see cref="TorrentJudge.SeenOf"/>: what was known about it at that moment.</param>
@@ -68,17 +71,27 @@ public sealed class TorrentRemover(AppDbContext db, ServiceStore services, Torre
         var withFiles = !record.SharesFiles;
         var hasBin = withFiles && await source.Integration.UsesRecycleBinAsync(service, ct);
 
-        await log.InfoAsync(record.Files.OrderByDescending(file => file.SizeBytes).Take(200).Select(file => new ActivityLine(!withFiles ? "Keeping this file, because another torrent uses it too" : file.UsedAt is null ? "Deleting this file, because it is no longer in use" : $"Deleting this file. The hardlink in your library is kept: {file.UsedAt}", file.Path, file.SizeBytes)));
+        var client = source.Connection.Name;
+        await log.InfoAsync(record.Files.OrderByDescending(file => file.SizeBytes).Take(200).Select(file => new ActivityLine(!withFiles ? $"{client} will keep this file, because another torrent uses it too" : file.UsedAt is null ? $"{client} will delete this file, because it is no longer in use" : $"{client} will delete this file. The hardlink in your library is kept: {file.UsedAt}", file.Path, file.SizeBytes)));
         disk.Forget();
         await source.Integration.RemoveAsync(service, job.Hash, withFiles, ct);
-        await log.InfoAsync($"Removed the torrent{(withFiles ? " and its files" : "")} from {source.Connection.Name}{(withFiles ? "" : " without deleting its files")}");
+        // From here on it is gone there, whatever happens with its files.
+        if (rule is { Auto.Confirmed: > 0 }) rule.Auto.Confirmed--;
+        await db.SaveChangesAsync(CancellationToken.None);
+        await ForgetAsync(record, CancellationToken.None);
+        await log.InfoAsync(!withFiles ? $"{client} removed the torrent and kept its files" : files.Count == 0 ? $"{client} removed the torrent and its files" : $"{client} removed the torrent. Waiting until it has deleted {(files.Count == 1 ? "the file" : $"all {files.Count} files")}");
 
         long freed = 0;
+        var kept = 0;
         if (withFiles && files.Count > 0)
         {
-            var left = await WaitUntilGoneAsync(files.Select(file => file.Path).ToList(), ct);
-            foreach (var file in left) await log.WarnAsync($"{source.Connection.Name} removed the torrent, but this file still exists", file, new FileInfo(file).Length);
-            freed = hasBin ? 0 : files.Where(file => !left.Contains(file.Path)).GroupBy(file => file.FileId).Where(names => names.Count() >= names.First().Links).Sum(names => names.First().SizeBytes);
+            var left = await DeletedFiles.WaitAsync(files.Select(file => file.Path), time, ct);
+            kept = left.Count;
+            foreach (var (path, bytes) in left.OrderByDescending(file => file.Value).Take(200)) await log.WarnAsync($"{client} didn't delete this file", path, bytes);
+            // The same would happen with the next torrent.
+            if (kept == files.Count) throw new DiskException($"{client} removed the torrent, but didn't delete its files. Check that {client} has permission to delete them. They will be listed on the Leftovers page after the next check.");
+            if (kept == 0) await log.InfoAsync($"{client} deleted {(files.Count == 1 ? "the file" : $"all {files.Count} files")}");
+            freed = hasBin ? 0 : files.Where(file => !left.ContainsKey(file.Path)).GroupBy(file => file.FileId).Where(names => names.Count() >= names.First().Links).Sum(names => names.First().SizeBytes);
         }
         else if (withFiles)
         {
@@ -86,23 +99,9 @@ public sealed class TorrentRemover(AppDbContext db, ServiceStore services, Torre
         }
 
         if (freed > 0) await log.FreedAsync(freed);
-        if (rule is { Auto.Confirmed: > 0 }) rule.Auto.Confirmed--;
-        await db.SaveChangesAsync(ct);
-        await ForgetAsync(record, ct);
-        log.Summarize(freed > 0 ? $"Freed {Text.Size(freed)}. {record.Explanation}" : hasBin ? $"{source.Connection.Name} moved the files to the recycling bin, so no space was freed yet. {record.Explanation}" : $"Removed, but no space was freed. {record.Explanation}");
+        var result = freed > 0 ? $"Removed from {client}, which freed {Text.Size(freed)}." : hasBin ? $"{client} moved the files to the recycling bin, so no space was freed yet." : $"Removed from {client}, but no space was freed.";
+        log.Summarize($"{result}{(kept > 0 ? $" {client} didn't delete {Text.Count(kept, "file")}." : "")} {record.Explanation}");
     }
 
     private Task ForgetAsync(TorrentRecord record, CancellationToken ct) => db.Torrents.Where(t => t.ServiceConnectionId == record.ServiceConnectionId && t.Hash == record.Hash).ExecuteDeleteAsync(ct);
-
-    private static async Task<HashSet<string>> WaitUntilGoneAsync(List<string> files, CancellationToken ct)
-    {
-        var left = files.Where(File.Exists).ToHashSet();
-        for (var i = 0; i < 40 && left.Count > 0; i++)
-        {
-            await Task.Delay(250, ct);
-            left.RemoveWhere(file => !File.Exists(file));
-        }
-
-        return left;
-    }
 }

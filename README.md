@@ -14,7 +14,7 @@ See what is in your Plex library and who actually watched it, and free up disk s
 - **Removing**: movies, whole series or single seasons. They are also removed from Radarr or Sonarr, added to the import list exclusions, and can be requested again in Seerr.
 - **Excluding**: exclude a title from one rule or from all rules, and hide excluded titles from the list. You can also exclude a whole Plex library, such as recordings or home videos.
 - **Last year**: who watched what, week by week.
-- **Torrents**: see which torrents your library still uses. Add a rule for a tracker, such as "after 14 days of seeding or a ratio of 1", to remove the ones that are no longer needed.
+- **Torrents**: see which torrents your library still uses. Add a rule for a tracker, such as "after 14 days of seeding or a ratio of 1", to remove the ones that are no longer needed. qBittorrent removes the torrent and deletes its files, and DeveMediaManager waits until that is done before it starts with the next one.
 - **Leftovers**: files that Usenet downloads left behind, failed downloads, files that are not part of any torrent, and fake "movies" that contain an executable.
 - **Duplicates**: replaces videos, music and archives that are stored more than once with hardlinks.
 - **Activity**: everything DeveMediaManager did, with the reason, the files and how much space it freed up.

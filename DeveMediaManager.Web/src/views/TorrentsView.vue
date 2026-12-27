@@ -62,7 +62,7 @@ const shown = computed(() => {
 const ready = computed(() => all.value.filter((torrent) => torrent.canGo))
 watch(data, (value) => value && trackerCount.remember(trackers.value.length), { immediate: true })
 
-const going = computed(() => new Set(jobs.value.filter((job) => job.kind === 'RemoveTorrent').map((job) => `${job.payload.connectionId} ${job.payload.hash}`)))
+const going = computed(() => new Map(jobs.value.filter((job) => job.kind === 'RemoveTorrent').map((job) => [`${job.payload.connectionId} ${job.payload.hash}`, job.isRunning ? 'Removing' : 'Queued'])))
 const isChecking = computed(() => isWaitingFor('CheckTorrents'))
 const visibleSelection = computed({ get: () => shown.value.filter((torrent) => selected.value.includes(torrent.key)).map((torrent) => torrent.key), set: (value) => (selected.value = value) })
 const selectedTorrents = computed(() => shown.value.filter((torrent) => selected.value.includes(torrent.key)))
@@ -221,7 +221,7 @@ async function turnOnAuto() {
                 <template #[`item.tracker`]="{ item }"><span class="truncate d-block" :title="item.tracker ?? undefined">{{ item.tracker ?? '–' }}</span></template>
                 <template #[`item.seeding`]="{ item }"><span class="num">{{ seeded(item) }}</span></template>
                 <template #[`item.ratio`]="{ item }"><span class="num">{{ formatRatio(item.ratio) ?? '–' }}</span></template>
-                <template #[`item.canGo`]="{ item }"><span :class="item.canGo ? 'now' : 'soft'">{{ going.has(keyOf(item)) ? 'Queued' : canGoText(item) }}</span></template>
+                <template #[`item.canGo`]="{ item }"><span :class="item.canGo ? 'now' : 'soft'">{{ going.get(keyOf(item)) ?? canGoText(item) }}</span></template>
                 <template #no-data><div class="py-12 soft">No torrents match these filters.</div></template>
               </v-data-table-virtual>
               <ScrollBars />
@@ -257,7 +257,7 @@ async function turnOnAuto() {
       unfinished > 0 && `${removal.torrents.length === 1 ? 'This torrent is' : `${unfinished} of these torrents ${unfinished === 1 ? 'is' : 'are'}`} still downloading or waiting to be imported.`,
       removal.torrents.some((torrent) => torrent.sharesFiles) && 'Files that another torrent also uses are not deleted.',
     ]" @confirm="remove">
-      <p>This deletes the {{ removal.torrents.length === 1 ? 'torrent and its' : 'torrents and their' }} files, and frees up {{ formatSize(sum(removal.torrents, (torrent) => torrent.freesBytes)) }}. Hardlinked files in your library are kept.</p>
+      <p>qBittorrent removes the {{ removal.torrents.length === 1 ? 'torrent and deletes its' : 'torrents one by one and deletes their' }} files, which frees up {{ formatSize(sum(removal.torrents, (torrent) => torrent.freesBytes)) }}. Hardlinked files in your library are kept.</p>
     </ConfirmDialog>
 
     <ConfirmDialog v-model="isAskingAuto" :title="`Turn on Auto for ${asked}?`" :items="toRows(autoList)" :confirm-text="autoList.length ? `Turn on and remove ${autoList.length}` : 'Turn on Auto'" :is-saving="isSaving" :is-blocked="isOld" :warnings="[oldList]" @confirm="turnOnAuto">

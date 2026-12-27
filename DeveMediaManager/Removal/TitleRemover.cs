@@ -14,7 +14,7 @@ namespace DeveMediaManager.Removal;
 /// Removes one title, or some of its seasons, from everything that knows it. Everything that could be a reason not to is
 /// checked before the first change, so it either happens completely or not at all.
 /// </summary>
-public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRules rules, LibraryFolders libraryFolders, MediaDisk disk)
+public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRules rules, LibraryFolders libraryFolders, MediaDisk disk, TimeProvider time)
 {
     /// <param name="Seen">See <see cref="TitleKey.SeenOf"/>: the row could stand for something else by the time this runs.</param>
     /// <param name="Seasons">Null for the whole title.</param>
@@ -249,19 +249,12 @@ public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRu
         return space;
     }
 
-    private static async Task<bool> CheckGoneAsync(ITitleRemover remover, ServiceEndpoint service, MediaItem item, int[]? seasons, Space? space, IActivityLog log, CancellationToken ct)
+    private async Task<bool> CheckGoneAsync(ITitleRemover remover, ServiceEndpoint service, MediaItem item, int[]? seasons, Space? space, IActivityLog log, CancellationToken ct)
     {
         if (space is not null)
         {
-            var left = space.Files.Where(File.Exists).ToList();
-            // A service can answer before the last file is really gone.
-            for (var i = 0; i < 20 && left.Count > 0; i++)
-            {
-                await Task.Delay(250, ct);
-                left = left.Where(File.Exists).ToList();
-            }
-
-            foreach (var file in left) await log.WarnAsync($"{service.Name} reported it as removed, but this file still exists", file, new FileInfo(file).Length);
+            var left = await DeletedFiles.WaitAsync(space.Files, time, ct); // A service can answer before the last file is really gone.
+            foreach (var (path, bytes) in left) await log.WarnAsync($"{service.Name} reported it as removed, but didn't delete this file", path, bytes);
             return left.Count == 0;
         }
 

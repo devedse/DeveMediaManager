@@ -235,6 +235,7 @@ test('a torrent that is partly used goes when it frees enough, and the library k
   await api('POST', '/torrents/remove', [{ clientId: pack.clientId, hash: pack.hash, seen: pack.seen }])
   await idle()
   const activity = await newest('Remove the torrent The.Lucy.Show')
+  assert.ok(activity.steps.some((step) => /^\S+ deleted all \d+ files$/.test(step.message)), describe(activity))
   succeeded(activity)
   assert.equal(activity.bytesFreed, pack.freesBytes, describe(activity))
   assert.ok(!existsSync(onDisk('downloads/torrents/sonarr/The.Lucy.Show.S01.1080p.WEB.H264-LAB')))

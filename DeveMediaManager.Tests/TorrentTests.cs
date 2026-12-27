@@ -159,6 +159,73 @@ public class TorrentTests
     }
 
     [TestMethod]
+    public async Task It_waits_for_a_client_that_takes_minutes_to_delete_the_files()
+    {
+        var (app, client) = await StartAsync();
+        await using var disposing = app;
+        var records = (await RecordsAsync(app)).Where(r => r.Use == TorrentUse.NoLongerNeeded && !r.SharesFiles).OrderByDescending(r => r.Files.Count).Take(2).ToList();
+        var stillThere = new List<string>();
+        app.Fakes.OnDelete = async _ =>
+        {
+            app.Clock.Advance(TimeSpan.FromSeconds(100)); // In total far longer than it waits for one file.
+            await Task.Delay(300);
+        };
+        app.Fakes.OnRequest = request =>
+        {
+            if (request.StartsWith("POST") && request.EndsWith("/torrents/delete")) stillThere.AddRange(records.Where(r => app.Fakes.Torrents.All(t => t.Hash != r.Hash)).SelectMany(r => r.Files).Select(f => f.Path).Where(File.Exists));
+        };
+        (await client.PostAsJsonAsync("/api/torrents/remove", records.Select(TestApp.Chosen))).EnsureSuccessStatusCode();
+        var activities = (await app.FinishJobsAsync()).Where(a => a.Title.StartsWith("Remove the torrent")).ToList();
+        Assert.AreEqual(2, activities.Count);
+        foreach (var (record, activity) in records.Zip(activities))
+        {
+            Assert.AreEqual((ActivityStatus.Succeeded, record.FreesBytes), (activity.Status, activity.BytesFreed), activity.Summary);
+            StringAssert.StartsWith(activity.Summary, "Removed from qbittorrent, which freed ");
+            Assert.IsTrue(record.Files.All(f => !File.Exists(f.Path)));
+        }
+
+        Assert.IsTrue(records[0].Files.Count > 10 && activities[0].Steps.Any(s => s.Message == $"qbittorrent deleted all {records[0].Files.Count} files"), string.Join('\n', activities[0].Steps.Select(s => s.Message)));
+        Assert.AreEqual(0, stillThere.Count, "the next torrent only goes when the files of the one before it are gone");
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(3)]
+    public async Task Files_that_the_client_can_not_delete_are_not_counted_as_free(int deletes)
+    {
+        var (app, client) = await StartAsync();
+        await using var disposing = app;
+        var records = (await RecordsAsync(app)).Where(r => r.Use == TorrentUse.NoLongerNeeded && !r.SharesFiles).OrderByDescending(r => r.Files.Count).Take(2).ToList();
+        var asked = 0;
+        app.Fakes.OnDelete = async _ =>
+        {
+            if (asked++ != deletes) return;
+            await Task.Delay(1000); // So what went before is noticed first.
+            app.Clock.Advance(TimeSpan.FromMinutes(3));
+            throw new UnauthorizedAccessException();
+        };
+        (await client.PostAsJsonAsync("/api/torrents/remove", records.Select(TestApp.Chosen))).EnsureSuccessStatusCode();
+        var activities = await app.FinishJobsAsync();
+        var first = activities.First(a => a.Title.StartsWith("Remove the torrent"));
+        var left = records[0].Files.Where(f => File.Exists(f.Path)).ToList();
+        Assert.AreEqual(records[0].Files.Count - deletes, left.Count);
+        CollectionAssert.AreEquivalent(left.Select(f => (f.Path, f.SizeBytes)).ToList(), first.Steps.Where(s => s.Message == "qbittorrent didn't delete this file").Select(s => (s.Path!, s.Bytes!.Value)).ToList());
+        Assert.IsTrue((await RecordsAsync(app)).All(r => r.Hash != records[0].Hash), "the client doesn't have it anymore");
+        if (deletes == 0)
+        {
+            Assert.AreEqual((ActivityStatus.Failed, 0L), (first.Status, first.BytesFreed), first.Summary);
+            StringAssert.Contains(first.Summary, "Check that qbittorrent has permission to delete them.");
+            Assert.IsTrue(activities.Any(a => a.Title == "Cancel 1 other job") && app.Fakes.Torrents.Any(t => t.Hash == records[1].Hash), "the same would happen with the next one");
+        }
+        else
+        {
+            Assert.AreEqual((ActivityStatus.Warning, records[0].Files.Except(left).Sum(f => f.SizeBytes)), (first.Status, first.BytesFreed), first.Summary);
+            StringAssert.Contains(first.Summary, $"qbittorrent didn't delete {left.Count} files.");
+            Assert.IsTrue(app.Fakes.Torrents.All(t => t.Hash != records[1].Hash));
+        }
+    }
+
+    [TestMethod]
     public async Task Files_that_another_torrent_has_as_well_stay()
     {
         var (app, client) = await StartAsync();

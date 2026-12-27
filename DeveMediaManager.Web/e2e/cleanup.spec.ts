@@ -374,6 +374,7 @@ test('torrents go when their tracker allows it', async () => {
   await expect(drawer.locator('.files li').first()).toContainText('GB')
   const name = await drawer.getByRole('heading', { level: 2 }).innerText()
   await drawer.getByRole('button', { name: 'Remove torrent' }).click()
+  await expect(dialog()).toContainText('qBittorrent removes the torrent and deletes its files')
   await dialog().getByRole('button', { name: 'Remove 1 torrent' }).click()
   await waitForJobs(page)
   await expect(table.getByText(name, { exact: true })).toHaveCount(0)
