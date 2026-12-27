@@ -1,25 +1,33 @@
 <script setup lang="ts">
 import { mdiEyeOffOutline } from '@mdi/js'
+import { computed } from 'vue'
 import type { HiddenFolder } from '@/api'
-import { explainHidden } from '@/cleanup/problems'
+import { groupHidden, listOf } from '@/cleanup/problems'
 
 /** The folders of the library that the app can't see, why that is, and what someone can do about it. */
-defineProps<{ folders: HiddenFolder[]; librariesPage?: string }>()
+const props = defineProps<{ folders: HiddenFolder[]; librariesPage?: string }>()
+const groups = computed(() => groupHidden(props.folders))
+const libraries = computed(() => [...new Set(props.folders.flatMap((folder) => folder.libraries))].sort())
 </script>
 
 <template>
   <section class="panel hidden" aria-label="Folders that can't be seen">
-    <h2 class="panel-title d-flex align-center ga-2"><v-icon :icon="mdiEyeOffOutline" color="warning" size="22" />The app can't see all of your library</h2>
-    <p class="soft">What is in {{ folders.length === 1 ? 'this folder' : 'these folders' }} can still use a download. As long as that isn't known, no torrent or leftover is called unneeded.</p>
-    <ul>
-      <li v-for="folder in folders" :key="`${folder.folder} ${folder.services}`">
-        <strong>{{ explainHidden(folder).title }}</strong>
-        <span>{{ explainHidden(folder).reason }} {{ explainHidden(folder).what }}</span>
-        <span class="small soft">{{ explainHidden(folder).solution }}</span>
-      </li>
-    </ul>
-    <div v-if="librariesPage && folders.some((folder) => folder.libraries.length)" class="leave">
-      <p>Are these recordings, or something else that never comes from a download? Then you can leave out the whole library.</p>
+    <div>
+      <h2 class="panel-title d-flex align-center ga-2 mb-1"><v-icon :icon="mdiEyeOffOutline" color="warning" size="22" />The app can't see all of your library</h2>
+      <p class="soft">What it can't see may still use a download. Until that is known, no torrent or leftover is called unneeded.</p>
+    </div>
+    <div v-for="group in groups" :key="group.because" class="part">
+      <h3>{{ group.title }}</h3>
+      <ul>
+        <li v-for="folder in group.folders" :key="folder.name + folder.detail"><span class="name">{{ folder.name }}</span><span class="small soft num">{{ folder.detail }}</span></li>
+      </ul>
+      <p class="small soft">{{ group.solution }}</p>
+    </div>
+    <div v-if="librariesPage" class="part leave">
+      <div>
+        <h3>Or leave them out</h3>
+        <p class="small soft">For recordings and home videos, which never come from a download. {{ libraries.length ? `These are in ${listOf(libraries)}.` : 'You choose which libraries this app looks at.' }}</p>
+      </div>
       <v-btn color="primary" height="40" :to="librariesPage">Choose libraries</v-btn>
     </div>
   </section>
@@ -28,36 +36,46 @@ defineProps<{ folders: HiddenFolder[]; librariesPage?: string }>()
 <style scoped>
 .hidden {
   display: grid;
-  gap: 10px;
+  gap: 16px;
+}
+
+.part {
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  padding-top: 14px;
+}
+
+h3 {
+  font-size: 1rem;
+  font-weight: 650;
 }
 
 ul {
-  display: grid;
   list-style: none;
 }
 
 li {
-  border-top: 1px solid var(--line);
-  display: grid;
-  gap: 2px;
-  padding: 12px 0;
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  justify-content: space-between;
+  padding: 3px 0;
 }
 
-strong {
-  font-weight: 650;
+.name {
   overflow-wrap: anywhere;
 }
 
 .leave {
   align-items: center;
-  border-top: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
   gap: 12px 16px;
-  padding-top: 14px;
 }
 
-.leave p {
-  flex: 1 1 320px;
+.leave > div {
+  flex: 1 1 300px;
 }
 </style>

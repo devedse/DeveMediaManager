@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
-import type { CheckedList } from '@/api'
-import { explainHidden, splitProblem } from './problems'
+import type { CheckedList, HiddenFolder } from '@/api'
+import { groupHidden, splitProblem } from './problems'
 import { useAutoQuestion } from './useAutoQuestion'
 
 describe('the question whether something may go by itself', () => {
@@ -49,24 +49,29 @@ describe('the question whether something may go by itself', () => {
 })
 
 describe('what the app can not see of the library', () => {
-  const recordings = { folder: '/media/recordings', because: 'NotAllowed', services: ['Plex'], titles: 12, libraries: ['Recordings'] } as const
-  const explain = (change: Partial<Parameters<typeof explainHidden>[0]> = {}) => explainHidden({ ...recordings, services: ['Plex'], libraries: ['Recordings'], ...change })
+  const folder = (change: Partial<HiddenFolder> = {}): HiddenFolder => ({ folder: '/media/recordings', because: 'NotAllowed', services: ['Plex'], titles: 12, libraries: ['Recordings'], ...change })
 
   it('has a button instead of saying where to look', () => {
-    expect(splitProblem("This app can't see 3 folders. See Settings, Folders.")).toEqual({ text: "This app can't see 3 folders.", isAboutFolders: true })
-    expect(splitProblem('Radarr could not be reached.')).toEqual({ text: 'Radarr could not be reached.', isAboutFolders: false })
+    expect(splitProblem("This app can't see 3 folders. See Settings, Folders.")).toEqual({ parts: ["This app can't see 3 folders."], isAboutFolders: true })
+    expect(splitProblem('Radarr could not be reached.')).toEqual({ parts: ['Radarr could not be reached.'], isAboutFolders: false })
   })
 
-  it('says for every reason what someone can do', () => {
-    expect(explain()).toMatchObject({ title: '/media/recordings', what: 'Plex has 12 titles there, in the library Recordings.', reason: 'This app may not look in it.' })
-    expect(explain().solution).toContain('permission to read')
-    expect(explain({ because: 'NotThere' }).solution).toContain('When Plex gets it from another disk or volume')
-    expect(explain({ because: 'NotFound' }).solution).toBe('When they are there, choose the folder of Plex below.')
+  it('keeps a path in one piece', () => {
+    expect(splitProblem('2 folders are empty here, like /media/a and /media/b.c. So it is not known.').parts).toEqual(['2 folders are empty here, like ', '/media/a', ' and ', '/media/b.c', '. So it is not known.'])
+    expect(splitProblem('This app may not look in /media/a, and Plex has 2 titles there.').parts[1]).toBe('/media/a')
+  })
+
+  it('says once what is wrong with folders that have the same problem', () => {
+    const groups = groupHidden([folder({ because: 'Empty', titles: 2479 }), folder({ folder: '/media/family', because: 'Empty', titles: 1, libraries: ['Family', 'Trips'] }), folder({ folder: '/media/closed' })])
+    expect(groups.map((group) => group.title)).toEqual(['This app may not look in this folder', 'These folders are empty here'])
+    expect(groups[1]!.folders).toEqual([{ name: '/media/recordings', detail: '2,479 titles of Plex, in Recordings' }, { name: '/media/family', detail: '1 title of Plex, in Family and Trips' }])
+    expect(groups[1]!.solution).toContain('Look at the volumes of Plex, and add the same ones to this container.')
   })
 
   it('names everyone who has something there', () => {
-    expect(explain({ services: ['Plex', 'Radarr', 'Sonarr'], libraries: ['Recordings', 'Family'], titles: 1 }).what).toBe('Plex, Radarr and Sonarr have 1 title there, in the libraries Recordings and Family.')
-    expect(explain({ services: [], titles: 0, libraries: [] }).what).toBe('No service knows what is in it.')
-    expect(explain({ folder: null, because: 'NotFound' })).toMatchObject({ title: 'The files of Plex', what: 'Plex has 12 titles.' })
+    const [group] = groupHidden([folder({ because: 'NotThere', services: ['Plex', 'Radarr', 'Sonarr'], libraries: [] })])
+    expect(group).toMatchObject({ title: "This folder isn't in the media folder", folders: [{ detail: '12 titles of Plex, Radarr and Sonarr' }] })
+    expect(groupHidden([folder({ services: [], titles: 0, libraries: [] })])[0]!.folders[0]!.detail).toBe('No service knows what is in it')
+    expect(groupHidden([folder({ folder: null, because: 'NotFound' })])[0]).toMatchObject({ title: "The files of Plex can't be found", folders: [{ name: 'All of its folders' }] })
   })
 })

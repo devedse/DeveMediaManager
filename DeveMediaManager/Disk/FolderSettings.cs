@@ -24,6 +24,7 @@ public sealed class FolderSettings(AppDbContext db)
     }
 
     public Task<IReadOnlyList<PathMap.Folder>> GetFoundAsync(int connectionId, CancellationToken ct) => ReadAsync($"{Found}{connectionId}", ct);
+    public Task<bool> WasLookedForAsync(int connectionId, CancellationToken ct) => db.Settings.AnyAsync(s => s.Key == $"{Found}{connectionId}", ct);
     public Task<IReadOnlyList<PathMap.Folder>> GetChosenAsync(int connectionId, CancellationToken ct) => ReadAsync($"Folders:{connectionId}", ct);
     public Task SetChosenAsync(int connectionId, IEnumerable<PathMap.Folder> folders) => db.SetSettingAsync($"Folders:{connectionId}", JsonSerializer.Serialize(folders));
 

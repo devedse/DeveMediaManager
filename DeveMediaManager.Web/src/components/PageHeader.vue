@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** On a phone the corner is next to the title, so the buttons that every page has don't take a row of their own. */
+/** All buttons stay together. On a phone the corner is next to the title, so what every page has doesn't take a row of its own. */
 defineProps<{ title: string; subtitle: string }>()
 </script>
 
@@ -9,8 +9,10 @@ defineProps<{ title: string; subtitle: string }>()
       <h1>{{ title }}</h1>
       <p class="soft">{{ subtitle }}</p>
     </div>
-    <div v-if="$slots.default" class="actions"><slot /></div>
-    <div v-if="$slots.corner" class="actions corner"><slot name="corner" /></div>
+    <div v-if="$slots.default || $slots.corner" class="side">
+      <div v-if="$slots.default" class="actions"><slot /></div>
+      <div v-if="$slots.corner" class="actions corner"><slot name="corner" /></div>
+    </div>
   </header>
 </template>
 
@@ -28,15 +30,12 @@ header {
   flex: 1 1 320px;
 }
 
+.side,
 .actions {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-}
-
-.actions + .corner {
-  margin-left: -12px;
 }
 
 h1 {
@@ -52,6 +51,10 @@ p {
 }
 
 @media (max-width: 700px) {
+  .side {
+    display: contents;
+  }
+
   .corner {
     gap: 8px;
     position: absolute;

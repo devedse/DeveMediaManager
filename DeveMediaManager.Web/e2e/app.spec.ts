@@ -257,7 +257,7 @@ test('the colors can be light or dark', async () => {
 })
 
 const pages = ['/', '/movies', '/movies?tab=excluded', '/series', '/downloads', '/torrents', '/leftovers', '/duplicates', '/activity', '/services', '/services/plex', '/services/radarr', '/services/qbittorrent', '/settings', '/settings/folders', '/settings/accounts', '/settings/about']
-const sizes = { desktop: { width: 1500, height: 950 }, phone: { width: 390, height: 844 } }
+const sizes = { desktop: { width: 1500, height: 950 }, foldable: { width: 751, height: 780 }, phone: { width: 390, height: 844 } }
 
 for (const [name, viewport] of Object.entries(sizes)) {
   test(`nothing moves or gets squeezed while a page loads on a ${name}`, async ({ browser }) => {
@@ -301,6 +301,14 @@ for (const [name, viewport] of Object.entries(sizes)) {
       if (overflow > 0) moved.push(`${path}: ${overflow}px too wide`)
       const squeezed = await loading.evaluate(() => [...document.querySelectorAll<HTMLElement>('.v-btn:not(.v-btn--icon)')].filter((button) => button.offsetParent && parseFloat(getComputedStyle(button).paddingLeft) < 8).map((button) => button.innerText))
       moved.push(...squeezed.map((text) => `${path}: the button "${text}" is squeezed`))
+      // The buttons at the top are together, and not half outside of the page.
+      const outside = await loading.evaluate(() => {
+        const page = document.querySelector('.page')!
+        const style = getComputedStyle(page)
+        const [left, right] = [page.getBoundingClientRect().left + parseFloat(style.paddingLeft), page.getBoundingClientRect().right - parseFloat(style.paddingRight)]
+        return [...document.querySelectorAll<HTMLElement>('.page > header .v-btn')].filter((button) => button.getBoundingClientRect().left < left - 1 || button.getBoundingClientRect().right > right + 1).map((button) => button.getAttribute('aria-label') ?? button.innerText)
+      })
+      moved.push(...outside.map((text) => `${path}: the button "${text}" is outside of the page`))
     }
     await context.close()
     expect(moved).toEqual([])

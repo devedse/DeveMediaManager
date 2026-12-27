@@ -13,7 +13,9 @@ public static class FolderEndpoints
     /// <param name="Service">What the service calls the folder.</param>
     /// <param name="Here">Where it is in the media folder.</param>
     public record FolderDto(string Service, string Here, int Matches, bool IsCertain, bool IsChosen);
-    public record ServiceFoldersDto(int Id, string Type, string Name, IReadOnlyList<FolderDto> Folders);
+
+    /// <param name="WasLookedFor">Whether the app already looked for its folders. Then having none means that nothing was found.</param>
+    public record ServiceFoldersDto(int Id, string Type, string Name, bool WasLookedFor, IReadOnlyList<FolderDto> Folders);
 
     /// <param name="WasThere">Whether it isn't there now, and was before. Rules wait for it then.</param>
     /// <param name="CanWrite">Whether this app may change files, as far as the folder itself tells.</param>
@@ -30,7 +32,7 @@ public static class FolderEndpoints
             {
                 var chosen = await folders.GetChosenAsync(connection.Id, ct);
                 var found = (await folders.GetFoundAsync(connection.Id, ct)).Where(folder => chosen.All(own => own.Service != folder.Service)).Take(4);
-                list.Add(new ServiceFoldersDto(connection.Id, connection.Type, connection.Name, [.. chosen.Select(f => new FolderDto(f.Service, f.Here, 0, true, true)), .. found.Select(f => new FolderDto(f.Service, f.Here, f.Matches, f.IsCertain, false))]));
+                list.Add(new ServiceFoldersDto(connection.Id, connection.Type, connection.Name, await folders.WasLookedForAsync(connection.Id, ct), [.. chosen.Select(f => new FolderDto(f.Service, f.Here, 0, true, true)), .. found.Select(f => new FolderDto(f.Service, f.Here, f.Matches, f.IsCertain, false))]));
             }
 
             var (free, total) = disk.IsThere ? disk.GetSpace() : (0, 0);

@@ -19,7 +19,7 @@ const names = computed(() => distinct([...counts.value.keys(), ...(model.value ?
 /** Where someone can leave out a library for good. */
 const page = computed(() => {
   const server = services.value?.definitions.find((definition) => definition.hasLibraries && services.value!.connections.some((connection) => connection.type === definition.key))
-  return server && `/services/${server.key}`
+  return server && `/services/${server.key}#libraries`
 })
 const isChosen = (name: string) => model.value?.includes(name) ?? false
 </script>

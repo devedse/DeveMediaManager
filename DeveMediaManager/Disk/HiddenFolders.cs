@@ -7,11 +7,17 @@ public enum HiddenBecause
     /// <summary>This app may not look in it.</summary>
     NotAllowed,
 
-    /// <summary>It is known where it has to be, and there is nothing in that place.</summary>
+    /// <summary>It is known where it has to be, and there is no such folder.</summary>
     NotThere,
 
     /// <summary>Nothing of it was found, so it isn't known where it has to be either.</summary>
-    NotFound
+    NotFound,
+
+    /// <summary>
+    /// The folder is there, and no file is in it. When the other container has another disk or volume in this place, then this
+    /// is what it looks like in all the others.
+    /// </summary>
+    Empty
 }
 
 /// <summary>A folder of the library that this app can't see. What is in there may still use a download.</summary>
@@ -71,7 +77,7 @@ internal sealed class HiddenFolderFinder(DiskScan scan, IReadOnlyList<HiddenFold
         if (expected.IsCertain && ((isOwnFolder && _withTitles.Contains(nearest)) || (isInPlace && place.Title.IsFile && scan.HasFilesIn(nearest)))) return null;
         if (isInPlace && nearest != scan.Root) missing = nearest;
         while (nearest != scan.Root && !scan.HasFilesIn(nearest)) (missing, nearest) = (nearest, Path.GetDirectoryName(nearest)!);
-        return new(place, missing, HiddenBecause.NotThere);
+        return new(place, missing, scan.HasFolder(missing) ? HiddenBecause.Empty : HiddenBecause.NotThere);
     }
 
     /// <summary>

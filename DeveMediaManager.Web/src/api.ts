@@ -404,7 +404,7 @@ export interface Duplicates extends CheckedList {
 export interface HiddenFolder {
   /** Null when it is everything that a service has. */
   folder: string | null
-  because: 'NotAllowed' | 'NotThere' | 'NotFound'
+  because: 'NotAllowed' | 'NotThere' | 'NotFound' | 'Empty'
   services: string[]
   titles: number
   libraries: string[]
@@ -419,7 +419,7 @@ export interface Folders {
   freeBytes: number
   totalBytes: number
   hidden: HiddenFolder[]
-  services: { id: number; type: string; name: string; folders: { service: string; here: string; matches: number; isCertain: boolean; isChosen: boolean }[] }[]
+  services: { id: number; type: string; name: string; wasLookedFor: boolean; folders: { service: string; here: string; matches: number; isCertain: boolean; isChosen: boolean }[] }[]
 }
 
 export interface Space {

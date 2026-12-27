@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { mdiArrowLeft, mdiFileDocumentOutline, mdiPlus } from '@mdi/js'
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import type { Connection } from '@/api'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import ServiceLogo from '@/components/ServiceLogo.vue'
 import { router } from '@/router'
@@ -20,6 +21,15 @@ const isConnected = (type: string) => services.value!.connections.some((connecti
 const rows = computed(() => useRowCount(`servers.${props.type}`, 1))
 
 watch(() => props.type, () => (isAdding.value = false))
+
+/** The servers of which it is known how many libraries they have. What is below another one waits, or it would move. */
+const sized = reactive(new Set<number>())
+const waitsFor = (server?: Connection) => !!server && !!definition.value?.hasLibraries && !sized.has(server.id)
+const drawn = computed(() => {
+  const first = servers.value.findIndex(waitsFor)
+  return first < 0 ? servers.value : servers.value.slice(0, first + 1)
+})
+
 watch(
   () => [services.value, props.type],
   () => {
@@ -56,12 +66,12 @@ loadServices().catch(notifyError)
 
     <div class="cards">
       <template v-if="definition">
-        <template v-for="server in servers" :key="server.id">
+        <template v-for="server in drawn" :key="server.id">
           <ServerCard :definition="definition" :connection="server" />
-          <LibrariesPanel v-if="definition.hasLibraries" :connection="server" />
+          <LibrariesPanel v-if="definition.hasLibraries" :connection="server" @sized="sized.add(server.id)" />
         </template>
         <ServerCard v-if="isAdding" :key="`new-${type}`" :definition="definition" :connection="null" @close="isAdding = false" />
-        <button v-else type="button" class="add" @click="isAdding = true"><v-icon :icon="mdiPlus" size="26" />Add {{ definition.name }} server</button>
+        <button v-else-if="drawn.length === servers.length && !waitsFor(servers.at(-1))" type="button" class="add" @click="isAdding = true"><v-icon :icon="mdiPlus" size="26" />Add {{ definition.name }} server</button>
       </template>
       <template v-else>
         <section v-for="i in rows.expected" :key="i" class="panel loading"><PlaceHolder :width="160" height="1.4em" /><PlaceHolder v-for="field in 3" :key="field" height="40px" /></section>

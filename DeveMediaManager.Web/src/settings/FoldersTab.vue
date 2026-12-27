@@ -19,7 +19,7 @@ const editing = reactive({ isOpen: false, service: null as Service | null, rows:
 /** Where someone can leave out a library that has one of the folders that can't be seen. */
 const librariesPage = computed(() => {
   const server = services.value?.connections.find((connection) => services.value?.definitions.some((definition) => definition.key === connection.type && definition.hasLibraries) && folders.value?.hidden.some((folder) => folder.services.includes(connection.name)))
-  return server ? `/services/${server.type}` : undefined
+  return server ? `/services/${server.type}#libraries` : undefined
 })
 
 /** What can't be seen has a link that depends on the services. Showing that later would move the rest, so it waits for both. */
@@ -97,7 +97,7 @@ async function save(rows: { service: string; here: string }[]) {
           <h3>{{ service.name }}</h3>
           <v-btn :prepend-icon="mdiFolderCogOutline" variant="tonal" size="small" height="34" :aria-label="`Change the folders of ${service.name}`" @click="edit(service)">Change</v-btn>
         </div>
-        <p v-if="service.folders.length === 0" class="soft small">Not found yet. That happens during a sync, when it has files that are in the media folder as well.</p>
+        <p v-if="service.folders.length === 0" class="soft small">{{ service.wasLookedFor ? `None of its files or folders are in the media folder. Are they? Then choose its folder with Change.` : `The app hasn't looked for its folder yet. That happens during a sync.` }}</p>
         <ul v-else>
           <li v-for="folder in service.folders" :key="folder.service">
             <span class="path from">{{ folder.service }}</span><span class="soft">is</span><span class="path here">{{ folder.here }}</span>

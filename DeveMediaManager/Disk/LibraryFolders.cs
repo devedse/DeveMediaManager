@@ -11,7 +11,7 @@ public sealed class LibraryFolders(AppDbContext db, FolderSettings folders)
     public async Task<LibraryMap> FindAsync(DiskScan scan, CancellationToken ct)
     {
         // Also what is in a library that someone left out: its files are in use as well.
-        var titles = await db.AllMediaItems.AsNoTracking().Where(m => m.Path != null).Select(m => new HiddenFolderFinder.Title(m.Id, m.ServiceConnectionId, m.ServiceConnection!.Name, m.ServiceConnection.Type, m.Kind, m.Title, m.Path!, m.OtherPaths, m.SizeBytes, m.LibraryIds.Count > 0 ? m.Library : null, m.IsLeftOut)).ToListAsync(ct);
+        var titles = await db.AllMediaItems.AsNoTracking().Where(m => m.Path != null).Select(m => new HiddenFolderFinder.Title(m.Id, m.ServiceConnectionId, m.ServiceConnection!.Name, m.ServiceConnection.Type, m.Kind, m.Title, m.Path!, m.OtherPaths, m.SizeBytes, m.Library, m.IsLeftOut)).ToListAsync(ct);
         var maps = new Dictionary<int, PathMap>();
         var all = new List<HiddenFolderFinder.Place>();
         foreach (var service in titles.GroupBy(title => title.ServiceConnectionId))
@@ -48,12 +48,24 @@ public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnly
     private static string Describe(IReadOnlyList<HiddenFolder> hidden)
     {
         if (hidden.All(folder => folder.Folder is null)) return $"The files of {string.Join(" and ", hidden.SelectMany(folder => folder.Services))} can't be found in the media folder.";
-        if (hidden is not [var one]) return $"This app can't see {Text.Number(hidden.Count)} folders of your library, like {string.Join(" and ", hidden.Select(folder => folder.Folder).OfType<string>().Take(2))}.";
+        if (hidden is not [var one])
+        {
+            var (count, examples) = ($"{Text.Number(hidden.Count)} folders of your library", string.Join(" and ", hidden.Select(folder => folder.Folder).OfType<string>().Take(2)));
+            return hidden.Select(folder => folder.Because).Distinct().ToList() switch
+            {
+                [HiddenBecause.NotAllowed] => $"This app may not look in {count}, like {examples}.",
+                [HiddenBecause.NotThere] => $"{count} aren't in the media folder, like {examples}.",
+                [HiddenBecause.Empty] => $"{count} are empty here, like {examples}.",
+                _ => $"This app can't see {count}, like {examples}."
+            };
+        }
+
         var titles = one.Titles == 0 ? "" : $"{string.Join(" and ", one.Services)} {(one.Services.Count == 1 ? "has" : "have")} {Text.Count(one.Titles, "title")} there";
         return one switch
         {
             { Because: HiddenBecause.NotAllowed } => $"This app may not look in {one.Folder}{(titles.Length > 0 ? $", and {titles}" : "")}.",
-            { Because: HiddenBecause.NotThere } => $"{one.Folder} isn't in the media folder, or it is empty, and {titles}.",
+            { Because: HiddenBecause.NotThere } => $"{one.Folder} isn't in the media folder, and {titles}.",
+            { Because: HiddenBecause.Empty } => $"{one.Folder} is empty here, and {titles}.",
             _ => $"The files of {string.Join(" and ", one.Services)} in {one.Folder} can't be found in the media folder."
         };
     }

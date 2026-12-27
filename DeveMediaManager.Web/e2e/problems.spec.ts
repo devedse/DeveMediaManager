@@ -343,7 +343,7 @@ test('titles that may have been watched only go by hand, and the page says why',
 test('a library that the app may not look in can be left out', async () => {
   const { root } = await (await page.request.get('/api/folders')).json()
   const closed = join(root, 'library', 'home-videos')
-  const notice = page.getByRole('status').filter({ hasText: `This app may not look in ${closed}, and Plex has ` })
+  const notice = page.getByRole('status').filter({ hasText: new RegExp(`This app may not look in\\s*${closed}\\s*, and Plex has `) })
   const hidden = page.getByRole('region', { name: "Folders that can't be seen" })
   const libraries = page.getByRole('form', { name: 'Libraries of Plex' })
   const recordings = libraries.getByRole('checkbox', { name: 'Home videos' })
@@ -359,9 +359,11 @@ test('a library that the app may not look in can be left out', async () => {
     }
     await notice.getByRole('link', { name: 'Look at the folders' }).click()
     await expect(hidden).toContainText(closed)
-    await expect(hidden).toContainText('titles there, in the library Home videos.')
+    await expect(hidden).toContainText(/\d titles of Plex, in Home videos/)
+    await expect(hidden).toContainText('These are in Home videos.')
     await hidden.getByRole('link', { name: 'Choose libraries' }).click()
-    await expect(page).toHaveURL('/services/plex')
+    await expect(page).toHaveURL('/services/plex#libraries')
+    await expect(libraries).toBeInViewport({ ratio: 0.9 })
 
     // Plex being away doesn't look like having no libraries, and nothing is changed then.
     await expect(save).toBeDisabled()
@@ -418,8 +420,10 @@ test('a problem of the app itself is shown, and goes away', async () => {
     await expecting([/^500 GET /, /^screen: Something went wrong \(500\)\. The log of the app says more\.$/], async () => {
       await page.goto(path)
       await message('Something went wrong (500). The log of the app says more.')
+      // A page can ask for the same thing twice when it opens, and the second answer is as wrong as the first.
+      await page.waitForLoadState('networkidle')
+      await page.unroute(`**/api/${request}`)
     })
-    await page.unroute(`**/api/${request}`)
     await open(path)
   }
 })

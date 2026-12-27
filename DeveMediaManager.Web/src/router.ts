@@ -20,7 +20,8 @@ export const router = createRouter({
     { path: '/:rest(.*)*', redirect: '/' },
   ],
   // Another tab of the same page keeps its place.
-  scrollBehavior: (to, from, saved) => saved ?? (to.path === from.path ? undefined : { top: 0 }),
+  // A part of a page is only there once it is loaded, so that part scrolls to itself.
+  scrollBehavior: (to, from, saved) => saved ?? (to.path === from.path || to.hash ? undefined : { top: 0 }),
 })
 
 router.beforeEach(async (to) => {

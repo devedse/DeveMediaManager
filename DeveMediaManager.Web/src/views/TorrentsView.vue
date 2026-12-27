@@ -337,7 +337,8 @@ async function turnOnAuto() {
   font-weight: 600;
 }
 
-@media (max-width: 700px) {
+/* From here on the buttons are below the title. */
+@media (max-width: 840px) {
   .checked {
     text-align: start;
   }

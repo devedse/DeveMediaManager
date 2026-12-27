@@ -41,8 +41,9 @@ public static class TorrentEndpoints
         group.MapGet("/{clientId:int}/{hash}/files", async (int clientId, string hash, AppDbContext db, CancellationToken ct) =>
             await db.Torrents.AsNoTracking().FirstOrDefaultAsync(t => t.ServiceConnectionId == clientId && t.Hash == hash, ct) is { } torrent ? Results.Ok(torrent.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).Select(f => new FileDto(f.Path, f.SizeBytes, f.UsedAt))) : Results.NotFound());
 
-        group.MapPost("/check", async (JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        group.MapPost("/check", async (JobQueue jobs, MediaDisk disk, ClaimsPrincipal user, CancellationToken ct) =>
         {
+            disk.Forget(); // Someone who asks for it may have just changed something on the disk.
             await jobs.AddAsync([JobQueue.Create(JobKind.CheckTorrents, new { }, "Check the torrents", "Started by hand", user.UserName(), "check-torrents")], ct);
             return Results.Accepted();
         });

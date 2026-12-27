@@ -55,6 +55,20 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
 
         var inputs = await lists.GetInputsAsync(FeatureCatalog.Leftovers, ct); // Before it looks: what changes in the meantime isn't in the list.
         var scan = await disk.ScanAsync(ct);
+        Clients clients;
+        try
+        {
+            // Before anything can stop this: someone wants to see where the folders are, whatever else is wrong.
+            clients = await ReadClientsAsync(sources, scan, log, ct);
+        }
+        catch (ServiceException ex)
+        {
+            db.ChangeTracker.Clear();
+            await lists.SetProblemAsync(FeatureCatalog.Leftovers, ex.Message);
+            await log.ErrorAsync($"{ex.Message} What was left behind the last time stays on the list.");
+            return;
+        }
+
         var library = await libraryFolders.FindAsync(scan, ct);
         if (library.Problem is not null)
         {
@@ -70,19 +84,7 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             return; // What was found last time stays.
         }
 
-        List<Leftover> found;
-        try
-        {
-            found = await FindAsync(sources, scan, library, imports, log, ct);
-        }
-        catch (ServiceException ex)
-        {
-            db.ChangeTracker.Clear();
-            await lists.SetProblemAsync(FeatureCatalog.Leftovers, ex.Message);
-            await log.ErrorAsync($"{ex.Message} What was left behind the last time stays on the list.");
-            return;
-        }
-
+        var found = await FindAsync(clients, scan, library, imports, ct);
         await StoreAsync(found, ct);
         await lists.SetAsync(FeatureCatalog.Leftovers, inputs);
         await lists.SetProblemAsync(FeatureCatalog.Leftovers, null);
@@ -108,7 +110,8 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         if (scan.FilesIn(known.Path).Select(file => library.FindSymbolicLink(scan, file.Path)).FirstOrDefault(link => link is not null) is { } link) throw new RemovalException($"{link} is a link to it, so it stays.");
         var imports = await importHistory.ReadAsync(log, ct);
         if (imports.Problem is not null) throw new RemovalException($"{known.Name} stays, because it isn't known what still has to be imported. {imports.Problem}");
-        return (await FindAsync(await services.GetAsync<IDownloadSource>(ct), scan, library, imports, null, ct)).FirstOrDefault(leftover => leftover.Path == known.Path)
+        var clients = await ReadClientsAsync(await services.GetAsync<IDownloadSource>(ct), scan, null, ct);
+        return (await FindAsync(clients, scan, library, imports, ct)).FirstOrDefault(leftover => leftover.Path == known.Path)
             ?? throw new RemovalException($"{known.Name} is no longer left behind, because something uses it again. So it stays.");
     }
 
@@ -127,10 +130,17 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         _ => "unknown"
     };
 
-    private async Task<List<Leftover>> FindAsync(IReadOnlyList<ConfiguredService<IDownloadSource>> sources, DiskScan scan, LibraryMap library, ImportHistory.State imports, IActivityLog? log, CancellationToken ct)
+    private sealed record Client(ServiceConnection Connection, bool IsTorrents, List<string> Roots, IReadOnlyList<DownloadEntry> Entries, PathMap Map);
+
+    /// <param name="Taken">What a client still uses. The folder of one can be inside that of another, so this is about all of them.</param>
+    /// <param name="TakenNames">The same for what has no place here, or not yet.</param>
+    private sealed record Clients(List<Client> All, HashSet<string> Taken, HashSet<string> TakenNames);
+
+    /// <summary>What the download clients have, and where their folders are here.</summary>
+    /// <exception cref="ServiceException">When one of them can't be reached. Then nobody knows what it still uses.</exception>
+    private async Task<Clients> ReadClientsAsync(IReadOnlyList<ConfiguredService<IDownloadSource>> sources, DiskScan scan, IActivityLog? log, CancellationToken ct)
     {
-        // First everything that is in use, by any client: the folder of one can be inside that of another.
-        var clients = new List<(ServiceConnection Connection, bool IsTorrents, List<string> Roots, IReadOnlyList<DownloadEntry> Entries, PathMap Map)>();
+        var clients = new List<Client>();
         var (taken, takenNames) = (new HashSet<string>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         foreach (var source in sources)
         {
@@ -166,9 +176,15 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             var roots = places.Completed.Concat(places.Categories).Concat(entries.Select(entry => entry.SavePath).OfType<string>()).Distinct().Select(place => map.ToLocal(place, mustBeCertain: true)).OfType<string>().Where(place => place != scan.Root).Distinct().ToList();
             foreach (var place in places.Working.Select(place => map.ToLocal(place)).OfType<string>()) taken.Add(place);
             if (roots.Count == 0 && log is not null) await log.InfoAsync($"The download folder of {connection.Name} can't be found in the media folder. You can choose it under Settings, Folders.");
-            clients.Add((connection, source.Integration is ITorrentSource, roots, entries, map));
+            clients.Add(new(connection, source.Integration is ITorrentSource, roots, entries, map));
         }
 
+        return new(clients, taken, takenNames);
+    }
+
+    private async Task<List<Leftover>> FindAsync(Clients read, DiskScan scan, LibraryMap library, ImportHistory.State imports, CancellationToken ct)
+    {
+        var (clients, taken, takenNames) = read;
         var allRoots = clients.SelectMany(client => client.Roots).ToHashSet();
         var downloads = clients.SelectMany(client => client.Entries).Select(entry => entry.DownloadId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var takenOrAbove = taken.Concat(allRoots).SelectMany(Parents).Concat(taken).Concat(allRoots).ToHashSet();

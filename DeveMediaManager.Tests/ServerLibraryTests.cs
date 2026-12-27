@@ -231,7 +231,8 @@ public class ServerLibraryTests
     [DataRow("a folder between the titles is closed", "library/movies/Unknown", "NotAllowed 0")]
     [DataRow("a folder in a title is closed", "library/movies/*/Extras", "NotAllowed 0")]
     [DataRow("the recordings are gone", "library/recordings", "NotThere 12")]
-    [DataRow("the recordings are an empty folder", "library/recordings", "NotThere 12")]
+    [DataRow("the recordings are an empty folder", "library/recordings", "Empty 12")]
+    [DataRow("the recordings are folders without a file", "library/recordings", "Empty 12")]
     [DataRow("a part of the recordings is gone", "library/recordings/Sorted", "NotThere 6")]
     [DataRow("the recordings are closed", "library/recordings", "NotAllowed 12")]
     public async Task What_can_not_be_seen_has_a_reason(string what, string? folder, string? expected)
@@ -255,6 +256,7 @@ public class ServerLibraryTests
             case "one recording was deleted, and its folder has others": File.Delete(app.Fakes.ToLocal(app.Fakes.Titles.Single(t => t.Title == "Recording 4").MovieFile)); break;
             case "the recordings are gone": Directory.Delete($"{library}/recordings", true); break;
             case "the recordings are an empty folder": Directory.Delete($"{library}/recordings", true); Directory.CreateDirectory($"{library}/recordings"); break;
+            case "the recordings are folders without a file": foreach (var file in Directory.EnumerateFiles($"{library}/recordings", "*", SearchOption.AllDirectories)) File.Delete(file); break;
             case "a part of the recordings is gone": Directory.Delete($"{library}/recordings/Sorted", true); break;
         }
 
@@ -288,6 +290,37 @@ public class ServerLibraryTests
         }
     }
 
+    /// <summary>
+    /// What someone sees right after an update, or when they only press Check now: it isn't known yet which library of the
+    /// server a title is in, only what that is called.
+    /// </summary>
+    [TestMethod]
+    public async Task The_library_and_the_folders_of_everyone_are_known_whatever_is_wrong()
+    {
+        var (app, client) = await StartAsync([Recording(100, "/media/movies"), .. Recordings()]);
+        await using var _ = app;
+        await app.SyncAsync();
+        var services = (await client.GetFromJsonAsync<FolderEndpoints.FoldersDto>("/api/folders", TestApp.Json))!.Services;
+        Assert.IsTrue(services.All(service => service.WasLookedFor && service.Folders.Count > 0));
+        var recordings = $"{app.MediaDirectory}/library/recordings";
+        Directory.Delete(recordings, true);
+        Directory.CreateDirectory(recordings);
+        await app.ChangeAsync(async db =>
+        {
+            await db.AllMediaItems.ExecuteUpdateAsync(set => set.SetProperty(m => m.LibraryIds, new List<string>()));
+            await db.Settings.Where(s => s.Key.StartsWith("FoundFolders:")).ExecuteDeleteAsync();
+        });
+        services = (await client.GetFromJsonAsync<FolderEndpoints.FoldersDto>("/api/folders", TestApp.Json))!.Services;
+        Assert.IsTrue(services.All(service => !service.WasLookedFor && service.Folders.Count == 0));
+
+        await client.PostAsync("/api/leftovers/check", null);
+        await app.FinishJobsAsync();
+        Assert.AreEqual($"{recordings} is empty here, and plex has 12 titles there. So it isn't known what is still used there. See Settings, Folders.", (await LeftoversAsync(client)).Problem);
+        Assert.AreEqual("Home videos", (await HiddenAsync(client)).Single().Libraries.Single());
+        services = (await client.GetFromJsonAsync<FolderEndpoints.FoldersDto>("/api/folders", TestApp.Json))!.Services;
+        Assert.AreEqual("", string.Join(", ", services.Where(service => service.Folders.Count == 0).Select(service => service.Name)), "what is wrong has nothing to do with these");
+    }
+
     [TestMethod]
     [DataRow("/data/recordings", "/media/recordings", "NotAllowed", DisplayName = "the other services have the same names for it")]
     [DataRow("/media/recordings", "/media/recordings", "NotAllowed", DisplayName = "this app has the same name for it")]
@@ -317,7 +350,7 @@ public class ServerLibraryTests
         await app.SyncAsync();
         CollectionAssert.AreEquivalent(Enumerable.Range(0, 3).Select(i => $"{app.MediaDirectory}/library/disk {i}").ToList(), (await HiddenAsync(client)).Select(hidden => hidden.Folder).ToList());
         var problem = (await LeftoversAsync(client)).Problem!;
-        StringAssert.StartsWith(problem, "This app can't see 3 folders of your library, like ");
+        StringAssert.StartsWith(problem, "3 folders of your library aren't in the media folder, like ");
         Assert.IsLessThan(400, problem.Length, problem);
     }
 }

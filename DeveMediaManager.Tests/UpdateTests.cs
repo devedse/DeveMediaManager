@@ -88,4 +88,28 @@ public class UpdateTests
             File.Delete(file);
         }
     }
+
+    [TestMethod]
+    [DataRow("[]", false, DisplayName = "not known yet")]
+    [DataRow("[\"server:1\"]", true, DisplayName = "known already")]
+    public async Task A_sync_starts_right_away_when_the_library_of_a_title_is_not_known_yet(string libraries, bool waits)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options);
+            await db.GetService<IMigrator>().MigrateAsync("20261227125013_ServerLibraries");
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO "Settings" ("Key", "Value") VALUES ('LibraryAttemptedAt', '2026-01-01T00:00:00Z');
+                INSERT INTO "ServiceConnections" ("Id", "Type", "Name", "Url", "AcceptAnyCertificate", "FollowsServer", "HasOwnSignIn") VALUES (1, 'plex', 'Plex', 'http://plex.example', 0, 0, 0);
+                INSERT INTO "MediaItems" ("ServiceConnectionId", "ExternalId", "Kind", "Title", "SortTitle", "SizeBytes", "EpisodeCount", "EpisodeFileCount", "Genres", "Languages", "OtherPaths", "ServerKeys", "Tags", "Library", "LibraryIds") VALUES (1, 7, 'Movie', 'A Title', 'a title', 5, 0, 0, '[]', '[]', '[]', '[]', '[]', 'Movies', {libraries});
+                """);
+            await db.Database.MigrateAsync();
+            Assert.AreEqual(waits, await db.Settings.AnyAsync(s => s.Key == "LibraryAttemptedAt"));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

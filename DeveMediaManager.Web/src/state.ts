@@ -108,6 +108,8 @@ export function useRowCount(key: string, fallback: number) {
   const stored = Number(localStorage.getItem(`rows.${key}`) ?? fallback)
   return {
     expected: Number.isFinite(stored) ? stored : fallback,
+    /** False the first time in this browser. */
+    isKnown: localStorage.getItem(`rows.${key}`) !== null,
     remember: (count: number) => localStorage.setItem(`rows.${key}`, String(count)),
   }
 }

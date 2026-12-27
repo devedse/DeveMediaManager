@@ -141,6 +141,13 @@ section.panel {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
 }
 
+/* Two and two, where three and one would fit. */
+@media (min-width: 540px) and (max-width: 1000px) {
+  .tiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 .tiles .panel,
 .columns .panel {
   margin-top: 0;

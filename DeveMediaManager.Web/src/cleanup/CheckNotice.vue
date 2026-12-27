@@ -5,14 +5,14 @@ import { splitProblem } from './problems'
 
 /** The last check couldn't find out everything, so something that could go may be missing from the list. */
 const props = defineProps<{ problem: string; effect?: string }>()
-const parts = computed(() => splitProblem(props.problem))
+const found = computed(() => splitProblem(props.problem))
 </script>
 
 <template>
   <section class="panel notice" role="status">
     <v-icon :icon="mdiAlert" size="26" color="warning" />
-    <p>{{ parts.text }} {{ effect }}</p>
-    <v-btn v-if="parts.isAboutFolders" color="primary" height="40" to="/settings/folders">Look at the folders</v-btn>
+    <p><template v-for="(part, i) in found.parts" :key="i"><span v-if="i % 2" class="path-part">{{ part }}</span><template v-else>{{ part }}</template></template> {{ effect }}</p>
+    <v-btn v-if="found.isAboutFolders" color="primary" height="40" to="/settings/folders">Look at the folders</v-btn>
   </section>
 </template>
 
@@ -23,6 +23,11 @@ const parts = computed(() => splitProblem(props.problem))
   flex-wrap: wrap;
   gap: 12px 16px;
   padding: 14px 18px;
+}
+
+.path-part {
+  display: inline-block;
+  max-width: 100%;
 }
 
 p {

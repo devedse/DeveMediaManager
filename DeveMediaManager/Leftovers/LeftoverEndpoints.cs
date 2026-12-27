@@ -30,8 +30,9 @@ public static class LeftoverEndpoints
                 l.Files.OrderByDescending(f => f.SizeBytes).Take(100).Select(f => new FileDto(f.Path, f.SizeBytes, f.UsedAt)).ToList())).ToList());
         });
 
-        group.MapPost("/check", async (JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>
+        group.MapPost("/check", async (JobQueue jobs, MediaDisk disk, ClaimsPrincipal user, CancellationToken ct) =>
         {
+            disk.Forget(); // Someone who asks for it may have just changed something on the disk.
             await jobs.AddAsync([JobQueue.Create(JobKind.CheckLeftovers, new { }, "Look for leftovers", "Started by hand", user.UserName(), "check-leftovers")], ct);
             return Results.Accepted();
         });

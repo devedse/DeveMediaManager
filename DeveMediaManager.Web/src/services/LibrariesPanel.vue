@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { mdiContentSaveOutline, mdiRefresh } from '@mdi/js'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, type Connection, type ServerLibrary } from '@/api'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import { formatSize, plural } from '@/format'
@@ -8,6 +9,8 @@ import { notify, sync, useRowCount, watchServer } from '@/state'
 
 /** The libraries of a media server. What someone leaves out is on no page, and nothing removes it. */
 const props = defineProps<{ connection: Connection }>()
+/** How high this panel is, is known. What comes below it can be drawn now without moving later. */
+const emit = defineEmits<{ sized: [] }>()
 const libraries = shallowRef<ServerLibrary[] | null>(null)
 const used = ref<string[]>([])
 const problem = ref('')
@@ -29,6 +32,7 @@ async function load() {
   } catch (error) {
     problem.value = (error as Error).message
   }
+  emit('sized')
 }
 
 async function save() {
@@ -46,11 +50,18 @@ async function save() {
   }
 }
 
+const route = useRoute()
+const panel = useTemplateRef('panel')
+onMounted(() => {
+  if (rows.isKnown) emit('sized')
+  if (route.hash === '#libraries') panel.value?.scrollIntoView()
+})
+
 watch(() => [sync.version, props.connection.url, props.connection.checkSucceeded], load, { immediate: true })
 </script>
 
 <template>
-  <form class="panel libraries" :aria-label="`Libraries of ${connection.name}`" @submit.prevent="save">
+  <form ref="panel" class="panel libraries" :aria-label="`Libraries of ${connection.name}`" @submit.prevent="save">
     <div>
       <h2 class="truncate">Libraries of {{ connection.name }}</h2>
       <p class="soft">Take away the check from what this app doesn't have to look at, such as recordings. It is then on no page, and no rule finds it. Its files stay in use, so no download that it needs is called unneeded.</p>
@@ -64,7 +75,7 @@ watch(() => [sync.version, props.connection.url, props.connection.checkSucceeded
     </ul>
     <ul v-else :key="'loading'"><li v-for="i in Math.max(1, rows.expected)" :key="i"><PlaceHolder v-if="!problem" height="24px" /></li></ul>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <div class="buttons">
+    <div v-if="libraries || problem || rows.isKnown" class="buttons">
       <v-btn v-if="!libraries && problem" :prepend-icon="mdiRefresh" variant="tonal" height="40" @click="load">Try again</v-btn>
       <v-btn type="submit" :prepend-icon="mdiContentSaveOutline" color="primary" height="40" :loading="isSaving" :disabled="!isChanged">Save libraries</v-btn>
     </div>
@@ -77,6 +88,7 @@ watch(() => [sync.version, props.connection.url, props.connection.checkSucceeded
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  scroll-margin-top: 80px; /* Below the bar at the top. */
 }
 
 h2 {

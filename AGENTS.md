@@ -17,9 +17,10 @@
 - API keys and passwords are encrypted in the database and never sent to the browser or written to a log. Services repeat them in their errors, so `ServiceHttp` hides them there.
 - Background work inherits from `Worker`. What is cut off because the app stops is no error.
 - Examples, tests and screenshots only use made-up names and titles. Only `lab` has a few real titles in the public domain, because the real services look them up.
+- When a new version needs something that only a sync reads, its migration removes `LibraryAttemptedAt`, so a sync starts right after the update.
 - After changing the model: `dotnet ef migrations add <Name> --project DeveMediaManager.Data`. A migration can have lines that were added by hand, so don't make an existing one again.
 - A service that answers with an error, half a list or something odd must never look like an empty library. Check the answer, keep what is stored and say so in the activity.
-- Nothing on a page may move after it is drawn. While something loads, `PlaceHolder` takes the same space as what comes in its place. The browser tests measure this on every page.
+- Nothing on a page may move after it is drawn. While something loads, `PlaceHolder` takes the same space as what comes in its place. The browser tests measure this on every page, on a desktop, a foldable and a phone.
 - Colors come from the variables in `styles.css`, so every page works in the light and the dark theme.
 - Tests: `dotnet test --project DeveMediaManager.Tests/DeveMediaManager.Tests.csproj`, and in `DeveMediaManager.Web`: `npm test`, and after a build of both sides `npm run test:e2e` (the first time also `npx playwright install chromium`). `docker/test.sh <image>` tries out an image.
 - A test fails on everything it doesn't expect: an error on the screen, a request that fails, or a warning in the log of the app. Say so with `expecting` (browser) or empty `TestApp.Problems` (backend) when it has to go wrong.
