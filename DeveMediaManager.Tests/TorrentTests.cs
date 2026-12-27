@@ -385,6 +385,53 @@ public class TorrentTests
     }
 
     [TestMethod]
+    public async Task A_better_version_of_the_same_size_is_not_a_copy()
+    {
+        var (app, _) = await StartAsync();
+        await using var disposing = app;
+        var records = await RecordsAsync(app);
+        var corrected = app.Fakes.Imports.Where(i => i.SourceTitle.EndsWith(".REPACK")).ToList();
+        Assert.IsNotEmpty(corrected, "nothing tests this");
+        foreach (var import in corrected)
+        {
+            var torrent = app.Fakes.Torrents.First(t => t.Name == import.SourceTitle[..^".REPACK".Length]); // Another tracker can have it as well.
+            Assert.AreEqual(app.Fakes.Titles.Single(t => t.IsMovie && t.Id == import.TitleId).SizeBytes, torrent.Files[0].SizeBytes, "exactly as big");
+            var record = records.Single(r => r.Hash == torrent.Hash);
+            Assert.AreEqual(TorrentUse.NoLongerNeeded, record.Use, Describe([record]));
+            StringAssert.StartsWith(record.Explanation, $"It was replaced on {import.At.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture)} by {import.SourceTitle}, and nothing in your library uses it anymore.");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("same", "It was replaced on 3 Feb 2026 by New.S01, and")]
+    [DataRow("separate", "All of it was replaced by other downloads, the last time on 4 Feb 2026 by New.S01E02, and")]
+    [DataRow("at the same moment", "It was replaced on 3 Feb 2026 by New.S01, and")]
+    [DataRow("half", "It was in your library once, and")]
+    [DataRow("back again", "It was in your library once, and")]
+    [DataRow("installed again", "It was in your library once, and")]
+    [DataRow("not known", "It was in your library once, and")]
+    public async Task It_only_says_what_replaced_a_torrent_when_that_is_all_of_it(string what, string expected)
+    {
+        var torrent = new FakeTorrent("Old.S01", "/downloads/tv", "sonarr", "tracker.old.example", 2 * Gigabyte, 1, "stalledUP", new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), 3) { Files = [new("Old.S01/Old.S01E01.mkv", Gigabyte), new("Old.S01/Old.S01E02.mkv", Gigabyte)] };
+        var (app, _) = await StartAsync(prepare: fakes =>
+        {
+            fakes.Torrents.Add(torrent);
+            void Import(long id, string source, int episode, int month, int day, string? hash = null, int title = 9_999) =>
+                fakes.Imports.Add(new FakeImport(id, false, title, hash ?? $"{source}-{episode}", source, $"/downloads/tv/{source}/{torrent.Files[episode - 1].Path.Split('/')[1]}", new DateTime(2026, month, day, 12, 0, 0, DateTimeKind.Utc)));
+            fakes.Imports.RemoveAll(i => !i.IsMovie); // Their numbers don't go with these dates.
+            foreach (var episode in new[] { 1, 2 }) Import(8_000 + episode, torrent.Name, episode, 1, 2, torrent.Hash.ToUpperInvariant());
+            if (what != "not known") Import(what == "installed again" ? 1 : 8_010, what == "separate" ? "New.S01E01" : "New.S01", 1, 2, 3);
+            if (what is not ("not known" or "half")) Import(what == "installed again" ? 2 : 8_011, what == "separate" ? "New.S01E02" : "New.S01", 2, 2, what == "separate" ? 4 : 3);
+            if (what == "at the same moment") Import(8_000, "Something.Else.S01E01", 1, 1, 3, "SOMETHING-ELSE", title: 9_998);
+            if (what == "back again") Import(8_012, torrent.Name, 2, 2, 5, torrent.Hash.ToUpperInvariant());
+        });
+        await using var disposing = app;
+        var record = (await RecordsAsync(app)).Single(r => r.Hash == torrent.Hash);
+        Assert.AreEqual(TorrentUse.NoLongerNeeded, record.Use, Describe([record]));
+        StringAssert.StartsWith(record.Explanation, expected);
+    }
+
+    [TestMethod]
     public async Task While_Radarr_is_away_it_is_not_known_what_still_has_to_be_imported()
     {
         FakeTorrent? torrent = null;

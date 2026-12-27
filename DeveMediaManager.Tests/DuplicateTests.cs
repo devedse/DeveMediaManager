@@ -93,6 +93,8 @@ public class DuplicateTests
         Create(app, "c.mkv", at: 10); // And this one is.
         var set = (await CheckAsync(app, client)).Single();
         Assert.AreEqual(2, set.Files.Count);
+        var found = await app.QueryAsync(db => db.Activities.Include(a => a.Steps).Where(a => a.Title == "Look for duplicate files").OrderByDescending(a => a.Id).FirstAsync());
+        Assert.AreEqual(1, found.Steps.Count(s => s.Message == "1 file is only as big as another one: what is in them is different"), string.Join("\n", found.Steps.Select(s => s.Message)));
         var activity = await LinkAsync(app, client, set.Id);
         Assert.AreEqual((ActivityStatus.Warning, 0L), (activity.Status, activity.BytesFreed), activity.Summary);
         Assert.AreNotEqual(IdOf(one), IdOf(other));

@@ -159,11 +159,11 @@ public class LookAgainTests
         // The versions up to 1.0.9 only kept the name of the file. The place is read once more, for what was imported back then.
         await app.ChangeAsync(async db =>
         {
-            await db.ImportRecords.ExecuteUpdateAsync(set => set.SetProperty(i => i.FilePath, (string?)null));
+            await db.ImportRecords.ExecuteUpdateAsync(set => set.SetProperty(i => i.FilePath, (string?)null).SetProperty(i => i.ItemId, (int?)null));
             await db.Settings.Where(s => s.Key.StartsWith("ImportPaths:")).ExecuteDeleteAsync();
         });
         await app.SyncAsync();
-        Assert.IsTrue(await app.QueryAsync(db => db.ImportRecords.AllAsync(i => i.FilePath != null)));
+        Assert.IsTrue(await app.QueryAsync(db => db.ImportRecords.AllAsync(i => i.FilePath != null && i.ItemId != null)));
         Assert.AreEqual((TorrentUse.NeverImported, false), ((await FindAsync()).Use, (await FindAsync()).CanGo), (await FindAsync()).Explanation);
     }
 

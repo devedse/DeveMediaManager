@@ -39,6 +39,9 @@ public abstract class ServarrIntegration(ServiceHttp http) : ILibrarySource
 
     protected abstract string Resource { get; }
 
+    /// <summary>What its history calls the number of what was imported.</summary>
+    protected abstract string ImportedItem { get; }
+
     public async Task<TitleDetails?> FindTitleAsync(ServiceEndpoint service, MediaKind kind, int externalId, CancellationToken ct)
     {
         JsonElement title;
@@ -99,7 +102,7 @@ public abstract class ServarrIntegration(ServiceHttp http) : ILibrarySource
                 var at = row.Date("date") ?? DateTime.UnixEpoch;
                 if (isKnown(id, at)) return imports.Values.ToList();
                 var data = row.Get("data") ?? default;
-                imports[id] = new ImportEntry(id, row.Text("downloadId")?.ToUpperInvariant(), row.Text("sourceTitle"), data.Text("droppedPath"), at);
+                imports[id] = new ImportEntry(id, row.Text("downloadId")?.ToUpperInvariant(), row.Text("sourceTitle"), data.Text("droppedPath"), row.Int(ImportedItem) is > 0 and var item ? item : null, at);
             }
 
             if (rows.Count < PageSize) return imports.Values.ToList();
@@ -172,6 +175,7 @@ public sealed class RadarrIntegration(ServiceHttp http) : ServarrIntegration(htt
 
     public override MediaKind Kind => MediaKind.Movie;
     protected override string Resource => "movie";
+    protected override string ImportedItem => "movieId";
 
     public override async Task<IReadOnlyList<LibraryEntry>> GetLibraryAsync(ServiceEndpoint service, CancellationToken ct)
     {
@@ -231,6 +235,7 @@ public sealed class SonarrIntegration(ServiceHttp http) : ServarrIntegration(htt
 
     public override MediaKind Kind => MediaKind.Series;
     protected override string Resource => "series";
+    protected override string ImportedItem => "episodeId";
 
     public override async Task<IReadOnlyList<LibraryEntry>> GetLibraryAsync(ServiceEndpoint service, CancellationToken ct)
     {

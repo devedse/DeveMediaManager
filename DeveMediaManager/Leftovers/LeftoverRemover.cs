@@ -57,11 +57,14 @@ public sealed class LeftoverRemover(AppDbContext db, ServiceStore services, Left
     /// <summary>The same thing can be downloaded again since the last check, in the same folder.</summary>
     private async Task CheckClientsAsync(Leftover leftover, CancellationToken ct)
     {
+        // What is in the folder of a torrent can have the same name as that folder. The check after this one tells what is whose.
+        var above = Path.GetDirectoryName(leftover.Path)!.Split(Path.DirectorySeparatorChar);
         foreach (var source in await services.GetAsync<IDownloadSource>(ct))
         {
             var busy = (await source.Integration.GetDownloadsAsync(services.ToEndpoint(source.Connection), ct)).FirstOrDefault(entry =>
                 // The place of a torrent with one file is that of the file, so its folder is somewhere in the middle.
-                (source.Integration is ITorrentSource || entry.State is DownloadState.Downloading or DownloadState.Paused) && (entry.Name == leftover.Name || entry.Folder?.Split(['/', '\\']).Contains(leftover.Name) == true));
+                (source.Integration is ITorrentSource || entry.State is DownloadState.Downloading or DownloadState.Paused) && (entry.Name == leftover.Name || entry.Folder?.Split(['/', '\\']).Contains(leftover.Name) == true)
+                && !(source.Integration is ITorrentSource && above.Contains(entry.Folder?.Split(['/', '\\']).LastOrDefault())));
             if (busy is not null) throw new RemovalException($"{source.Connection.Name} is using {leftover.Name} again, so it stays.");
         }
     }

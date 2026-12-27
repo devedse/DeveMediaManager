@@ -12,7 +12,8 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
     /// <summary>What Radarr and Sonarr know about downloads right now.</summary>
     /// <param name="Queue">The downloads they are waiting for or can't import, by the name the download client has for them.</param>
     /// <param name="Problem">Why not all of them could be read. Then "not imported" says nothing.</param>
-    public sealed record State(ILookup<string, (int ConnectionId, QueueEntry Entry)> Queue, ILookup<string, ImportRecord> Imports, IReadOnlyList<(int ConnectionId, QueueEntry Entry)> All, string? Problem)
+    /// <param name="Newest">For every import that something else came in the place of, the one that is there now.</param>
+    public sealed record State(ILookup<string, (int ConnectionId, QueueEntry Entry)> Queue, ILookup<string, ImportRecord> Imports, IReadOnlyList<(int ConnectionId, QueueEntry Entry)> All, IReadOnlyDictionary<long, ImportRecord> Newest, string? Problem)
     {
         /// <summary>The same for who doesn't know what it was asked for.</summary>
         public string? ProblemForPage => Problem is null ? null : $"{Problem} So it isn't known what still has to be imported.";
@@ -37,15 +38,41 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
             }
         }
 
-        var imports = await db.ImportRecords.AsNoTracking().Where(r => r.DownloadId != null).ToListAsync(ct);
-        return new State(queue.Where(q => q.Entry.DownloadId is not null).ToLookup(q => q.Entry.DownloadId!, StringComparer.OrdinalIgnoreCase), imports.ToLookup(r => r.DownloadId!, StringComparer.OrdinalIgnoreCase), queue, problem);
+        var all = await db.ImportRecords.AsNoTracking().ToListAsync(ct);
+        var imports = all.Where(r => r.DownloadId is not null);
+        return new State(queue.Where(q => q.Entry.DownloadId is not null).ToLookup(q => q.Entry.DownloadId!, StringComparer.OrdinalIgnoreCase), imports.ToLookup(r => r.DownloadId!, StringComparer.OrdinalIgnoreCase), queue, FindNewest(all), problem);
+    }
+
+    /// <summary>What was imported last for the same movie or episode, by the import that it replaced.</summary>
+    internal static Dictionary<long, ImportRecord> FindNewest(IEnumerable<ImportRecord> all)
+    {
+        var newest = new Dictionary<long, ImportRecord>();
+        foreach (var service in all.GroupBy(record => record.ServiceConnectionId))
+        {
+            // A service that was installed again counts from 1 again, and then the same number is another movie. A number that is
+            // only a bit lower says nothing: two imports at the same moment can be the other way around.
+            var (installation, last) = (0, 0L);
+            var records = service.OrderBy(record => record.ImportedAt).ThenBy(record => record.ExternalId).Select(record =>
+            {
+                if (record.ExternalId < last / 2) installation++;
+                last = record.ExternalId;
+                return (Record: record, Installation: installation);
+            }).ToList();
+            foreach (var item in records.Where(record => record.Record.ItemId is not null).GroupBy(record => (record.Installation, record.Record.ItemId)))
+            {
+                var now = item.Last().Record;
+                foreach (var (record, _) in item.Where(other => !string.Equals(other.Record.DownloadId, now.DownloadId, StringComparison.OrdinalIgnoreCase))) newest[record.Id] = now;
+            }
+        }
+
+        return newest;
     }
 
     /// <summary>Adds what is new. Nothing is ever removed: that a title is gone from the service is when this matters most.</summary>
     public async Task SyncAsync(ConfiguredService<ILibrarySource> source, IActivityLog log, CancellationToken ct)
     {
         var id = source.Connection.Id;
-        await FillPathsAsync(source, ct);
+        await FillAsync(source, ct);
         // With the date: a service that was installed again starts counting from 1.
         var known = (await db.ImportRecords.Where(r => r.ServiceConnectionId == id).Select(r => new { r.ExternalId, r.ImportedAt }).ToListAsync(ct)).Select(r => (r.ExternalId, r.ImportedAt)).ToHashSet();
         // The newest known one may have been removed there together with its title, so older ones count as well.
@@ -54,7 +81,7 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
         db.ImportRecords.AddRange(fresh.Select(entry => new ImportRecord
         {
             ServiceConnectionId = id, ExternalId = entry.ExternalId, DownloadId = entry.DownloadId, SourceTitle = entry.SourceTitle, ImportedAt = entry.ImportedAt,
-            FileName = entry.FilePath?.Split(['/', '\\']).LastOrDefault(), FilePath = entry.FilePath
+            FileName = entry.FilePath?.Split(['/', '\\']).LastOrDefault(), FilePath = entry.FilePath, ItemId = entry.ItemId
         }));
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
@@ -62,18 +89,20 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
     }
 
     /// <summary>
-    /// Versions up to 1.0.9 only kept the name of the file. That isn't enough for a torrent with two files of the same name,
-    /// so this once reads the rest of the path. What the service forgot by now stays the way it is.
+    /// Versions up to 1.0.9 only kept the name of the file, and those up to 1.0.13 not what it became. That isn't enough for a
+    /// torrent with two files of the same name, or to know what came in its place, so this once reads the rest. What the
+    /// service forgot by now stays the way it is.
     /// </summary>
-    private async Task FillPathsAsync(ConfiguredService<ILibrarySource> source, CancellationToken ct)
+    private async Task FillAsync(ConfiguredService<ILibrarySource> source, CancellationToken ct)
     {
         var (id, setting) = (source.Connection.Id, $"ImportPaths:{source.Connection.Id}");
         if (await db.Settings.AnyAsync(s => s.Key == setting, ct)) return;
-        var old = await db.ImportRecords.Where(r => r.ServiceConnectionId == id && r.FilePath == null && r.FileName != null).ToListAsync(ct);
+        var old = await db.ImportRecords.Where(r => r.ServiceConnectionId == id && ((r.FilePath == null && r.FileName != null) || r.ItemId == null)).ToListAsync(ct);
         if (old.Count > 0)
         {
-            var paths = (await source.Integration.GetImportsAsync(services.ToEndpoint(source.Connection), (_, _) => false, ct)).DistinctBy(entry => (entry.ExternalId, entry.ImportedAt)).ToDictionary(entry => (entry.ExternalId, entry.ImportedAt), entry => entry.FilePath);
-            foreach (var record in old) record.FilePath = paths.GetValueOrDefault((record.ExternalId, record.ImportedAt));
+            var entries = (await source.Integration.GetImportsAsync(services.ToEndpoint(source.Connection), (_, _) => false, ct)).DistinctBy(entry => (entry.ExternalId, entry.ImportedAt)).ToDictionary(entry => (entry.ExternalId, entry.ImportedAt), entry => entry);
+            foreach (var record in old)
+                if (entries.TryGetValue((record.ExternalId, record.ImportedAt), out var entry)) (record.FilePath, record.ItemId) = (record.FilePath ?? entry.FilePath, entry.ItemId);
         }
 
         await db.SetSettingAsync(setting, "read");

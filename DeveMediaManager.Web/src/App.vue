@@ -13,6 +13,7 @@ const route = useRoute()
 const router = useRouter()
 const drawer = ref(mdAndUp.value)
 const isMessageOpen = ref(false)
+const messageNumber = ref(0)
 
 const groups = [
   { title: null, pages: [{ to: '/', title: 'Overview', icon: mdiViewDashboardOutline }] },
@@ -44,7 +45,10 @@ const groups = [
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
 
 watch(mdAndUp, (isWide) => (drawer.value = isWide))
-watch(message, (value) => (isMessageOpen.value = value !== null))
+watch(message, (value) => {
+  isMessageOpen.value = value !== null
+  messageNumber.value++ // Each one starts with all of its time, also when the one before is still there.
+})
 watch(() => session.username, watchServer, { immediate: true })
 
 async function logout() {
@@ -101,7 +105,7 @@ async function logout() {
       </router-view>
     </v-main>
     <JobStatus v-if="session.username" />
-    <v-snackbar v-model="isMessageOpen" :color="message?.isError ? 'danger' : 'surface-variant'" :timeout="message?.isError ? 8000 : 3500" :location="mdAndUp ? (jobs.length > 0 ? 'bottom' : 'bottom right') : jobs.length > 0 ? 'bottom' : 'top'" :role="message?.isError ? 'alert' : undefined" rounded="lg">{{ message?.text }}</v-snackbar>
+    <v-snackbar :key="messageNumber" v-model="isMessageOpen" :color="message?.isError ? 'danger' : 'surface-variant'" :timeout="message?.isError ? 8000 : 3500" :location="mdAndUp ? (jobs.length > 0 ? 'bottom' : 'bottom right') : jobs.length > 0 ? 'bottom' : 'top'" :role="message?.isError ? 'alert' : undefined" rounded="lg">{{ message?.text }}</v-snackbar>
   </v-app>
 </template>
 

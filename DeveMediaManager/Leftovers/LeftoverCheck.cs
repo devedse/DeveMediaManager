@@ -38,7 +38,8 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
     private static readonly TimeSpan TimeToImport = TimeSpan.FromDays(1);
 
     /// <summary>A file or folder that may be left behind.</summary>
-    private sealed record Candidate(int ConnectionId, string Path, IReadOnlyList<DiskFile> Files, bool IsFolder)
+    /// <param name="Torrent">The torrent that has the folder it is in. Null when it is in no folder of a torrent.</param>
+    private sealed record Candidate(int ConnectionId, string Path, IReadOnlyList<DiskFile> Files, bool IsFolder, DownloadEntry? Torrent = null)
     {
         public string Name => System.IO.Path.GetFileName(Path);
     }
@@ -134,7 +135,8 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
 
     /// <param name="Taken">What a client still uses. The folder of one can be inside that of another, so this is about all of them.</param>
     /// <param name="TakenNames">The same for what has no place here, or not yet.</param>
-    private sealed record Clients(List<Client> All, HashSet<string> Taken, HashSet<string> TakenNames);
+    /// <param name="Own">The folders of torrents of which every file was found, so whatever else is in there isn't theirs.</param>
+    private sealed record Clients(List<Client> All, HashSet<string> Taken, HashSet<string> TakenNames, IReadOnlyList<(int ConnectionId, string Folder, DownloadEntry Torrent)> Own);
 
     /// <summary>What the download clients have, and where their folders are here.</summary>
     /// <exception cref="ServiceException">When one of them can't be reached. Then nobody knows what it still uses.</exception>
@@ -142,6 +144,9 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
     {
         var clients = new List<Client>();
         var (taken, takenNames) = (new HashSet<string>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var own = new List<(int ConnectionId, string Folder, DownloadEntry Torrent)>();
+        // For what isn't finished, or of which something wasn't found, the name is all there is.
+        var (unsure, unsureNames) = (new HashSet<string>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         foreach (var source in sources)
         {
             var (connection, service) = (source.Connection, services.ToEndpoint(source.Connection));
@@ -165,6 +170,16 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
                         takenNames.Add(file.Path.Split('/')[0]);
                         if (here is not null) taken.Add(here.Path);
                     }
+
+                    var tops = torrent.Files.Where(file => file.Here is not null && file.File.Path.Contains('/')).Select(file => Parents(file.Here!.Path).ElementAt(file.File.Path.Count(letter => letter == '/') - 1)).Distinct().ToList();
+                    if (torrent is { IsComplete: true, Files.Count: > 0, Entry: { Percent: 100, State: not DownloadState.Failed } } && torrent.Files.All(file => file.Here is not null || !file.File.IsWanted))
+                    {
+                        own.AddRange(tops.Select(top => (connection.Id, top, torrent.Entry)));
+                        continue;
+                    }
+
+                    unsure.UnionWith(tops);
+                    unsureNames.UnionWith(torrent.Files.Select(file => file.File.Path.Split('/')[0]).Append(torrent.Entry.Name).Append(LastPart(torrent.Entry.Folder) ?? torrent.Entry.Name));
                 }
             }
             else
@@ -179,12 +194,13 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             clients.Add(new(connection, source.Integration is ITorrentSource, roots, entries, map));
         }
 
-        return new(clients, taken, takenNames);
+        // Two torrents can share a folder, and then both have to be known.
+        return new(clients, taken, takenNames, own.Where(place => !unsure.Contains(place.Folder) && !unsureNames.Contains(Path.GetFileName(place.Folder))).DistinctBy(place => place.Folder).ToList());
     }
 
     private async Task<List<Leftover>> FindAsync(Clients read, DiskScan scan, LibraryMap library, ImportHistory.State imports, CancellationToken ct)
     {
-        var (clients, taken, takenNames) = read;
+        var (clients, taken, takenNames, own) = read;
         var allRoots = clients.SelectMany(client => client.Roots).ToHashSet();
         var downloads = clients.SelectMany(client => client.Entries).Select(entry => entry.DownloadId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var takenOrAbove = taken.Concat(allRoots).SelectMany(Parents).Concat(taken).Concat(allRoots).ToHashSet();
@@ -211,7 +227,29 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             }
         }
 
+        foreach (var candidate in own.Where(place => !allRoots.Contains(place.Folder)).SelectMany(place => FindExtras(place.ConnectionId, place.Folder, place.Torrent)))
+        {
+            if (candidate.Files.Count == 0 || found.ContainsKey(candidate.Path) || candidate.Files.Any(file => library.FindSymbolicLink(scan, file.Path) is not null)) continue;
+            var leftover = imports.Queue[candidate.Torrent!.DownloadId ?? ""].Any() ? Create(candidate, LeftoverReason.Busy, $"It is in the folder of the torrent {candidate.Torrent.Name}, which still has to be imported.") : JudgeWithoutTorrent(candidate, library, scan);
+            Finish(leftover, candidate, options, scan, now);
+            found.Add(candidate.Path, leftover);
+        }
+
         return found.Values.ToList();
+
+        // What is in the folder of a torrent and isn't a part of it, such as what someone unpacked there.
+        IEnumerable<Candidate> FindExtras(int connectionId, string folder, DownloadEntry torrent)
+        {
+            bool IsExtra(string path) => !takenOrAbove.Contains(path) && !library.Touches(path) && Path.GetFileName(path) is var name && !name.StartsWith('.') && !name.EndsWith(TorrentReader.UnfinishedEnding, StringComparison.OrdinalIgnoreCase);
+            foreach (var file in scan.FilesIn(folder).Where(file => Path.GetDirectoryName(file.Path) == folder && IsExtra(file.Path))) yield return new(connectionId, file.Path, [file], false, torrent);
+            foreach (var inside in scan.FoldersIn(folder))
+            {
+                if (IsExtra(inside)) yield return new(connectionId, inside, scan.FilesIn(inside), true, torrent);
+                // A folder that is taken as a whole belongs to something else.
+                else if (takenOrAbove.Contains(inside) && !taken.Contains(inside) && !allRoots.Contains(inside))
+                    foreach (var extra in FindExtras(connectionId, inside, torrent)) yield return extra;
+            }
+        }
     }
 
     private static Leftover Create(Candidate candidate, LeftoverReason reason, string explanation) =>
@@ -236,12 +274,13 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
 
     private static Leftover JudgeWithoutTorrent(Candidate candidate, LibraryMap library, DiskScan scan)
     {
+        var start = candidate.Torrent is { } torrent ? $"It is in the folder of the torrent {torrent.Name}, but that doesn't have it" : "No torrent has it";
         // Nobody knows what it was for, so a program in it doesn't have to be a fake.
-        if (FindProgram(candidate) is { } program) return Create(candidate, LeftoverReason.WithoutTorrent, $"No torrent has it, and there is a program in it: {program.Name}. Look whether you still want it.");
+        if (FindProgram(candidate) is { } program) return Create(candidate, LeftoverReason.WithoutTorrent, $"{start}, and there is a program in it: {program.Name}. Look whether you still want it.");
         var title = candidate.Files.SelectMany(scan.LinksOf).Select(file => library.TitleAt(file.Path)).FirstOrDefault(place => place is not null);
-        return Create(candidate, LeftoverReason.WithoutTorrent, title is not null ? $"No torrent has it. {title.Title} has the same files under a name of its own, so that stays."
-            : candidate.Files.Any(file => file.Links > scan.LinksOf(file).Count) ? "No torrent has it. It has another name in a place that this app can't see, so look whether you still want it."
-            : "No torrent has it. Nothing in the library uses it either, so look whether you still want it.");
+        return Create(candidate, LeftoverReason.WithoutTorrent, title is not null ? $"{start}. {title.Title} has the same files under a name of its own, so that stays."
+            : candidate.Files.Any(file => file.Links > scan.LinksOf(file).Count) ? $"{start}. It has another name in a place that this app can't see, so look whether you still want it."
+            : $"{start}. Nothing in the library uses it either, so look whether you still want it.");
     }
 
     /// <param name="downloads">What Radarr and Sonarr call everything that a client has.</param>

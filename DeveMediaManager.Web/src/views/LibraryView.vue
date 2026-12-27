@@ -242,7 +242,7 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
               <div class="share" aria-hidden="true"><span :style="{ width: library ? `${(result.sizeBytes / Math.max(1, totalSize)) * 100}%` : 0 }" /></div>
             </div>
             <v-btn v-if="!lgAndUp" :prepend-icon="mdiFilterVariant" variant="tonal" height="40" :disabled="!library" @click="areFiltersOpen = !areFiltersOpen">Filters{{ activeFilters ? ` (${activeFilters})` : '' }}</v-btn>
-            <ColumnPicker v-model="columns" :kind="kind" :disabled="view !== 'table'" />
+            <ColumnPicker v-model="columns" :kind="kind" :disabled="!library || view !== 'table'" />
             <v-btn-toggle v-model="view" mandatory variant="tonal" rounded="lg" class="view-toggle" aria-label="View">
               <v-btn value="table" :prepend-icon="mdiTable">Titles</v-btn>
               <v-btn value="viewing" :prepend-icon="mdiChartTimelineVariant">Last year</v-btn>

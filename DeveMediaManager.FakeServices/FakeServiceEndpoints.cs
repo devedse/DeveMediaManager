@@ -104,7 +104,7 @@ public static partial class FakeServiceEndpoints
         api.MapGet("/history", (int page, int pageSize, int eventType) =>
         {
             var all = library.Imports.Where(i => i.IsMovie == isMovie && eventType == 3).OrderByDescending(i => i.At).ThenByDescending(i => i.Id).ToList();
-            return new { page, pageSize, totalRecords = all.Count, records = all.Skip((page - 1) * pageSize).Take(pageSize).Select(i => new { id = i.Id, eventType = "downloadFolderImported", downloadId = i.DownloadId, sourceTitle = i.SourceTitle, date = i.At, data = new { droppedPath = i.DroppedPath } }) };
+            return new { page, pageSize, totalRecords = all.Count, records = all.Skip((page - 1) * pageSize).Take(pageSize).Select(i => new { id = i.Id, eventType = "downloadFolderImported", downloadId = i.DownloadId, sourceTitle = i.SourceTitle, date = i.At, movieId = isMovie ? i.TitleId : (int?)null, seriesId = isMovie ? (int?)null : i.TitleId, episodeId = isMovie ? (int?)null : EpisodeIdOf(i), data = new { droppedPath = i.DroppedPath } }) };
         });
         api.MapGet("/queue", (int page, int pageSize) =>
         {
@@ -149,6 +149,10 @@ public static partial class FakeServiceEndpoints
     }
 
     private static int FileId(FakeTitle title, int season, int episode) => title.Id * 10_000 + season * 100 + episode;
+
+    /// <summary>The same number for what was imported, going by the name of its file.</summary>
+    private static int EpisodeIdOf(FakeImport import) =>
+        System.Text.RegularExpressions.Regex.Match(import.DroppedPath.Split('/')[^1], @"S(\d+).*?E(\d+)") is { Success: true } name ? import.TitleId * 10_000 + int.Parse(name.Groups[1].Value) * 100 + int.Parse(name.Groups[2].Value) : import.TitleId * 10_000;
 
     private static object Quality(FakeTitle t) => new { quality = new { id = 1, name = t.Quality, source = t.Is4K || t.IsBluray ? "bluray" : "webdl", resolution = t.Is4K ? 2160 : 1080 } };
 

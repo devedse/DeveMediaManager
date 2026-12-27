@@ -15,7 +15,7 @@ See what is in your Plex library and who actually watched it, and get your disk 
 - **Excluding**: keep a title out of one rule, or out of everything. A Plex library with recordings or home videos can be left out completely.
 - **Last year**: who watched what, week by week.
 - **Torrents**: what your library still uses and what it doesn't. Give a tracker a rule, such as "after 14 days or a ratio of 1", and what is no longer needed can go after that.
-- **Leftovers**: what stays behind after Usenet downloads, failed downloads, and "movies" with a program in them.
+- **Leftovers**: what stays behind after Usenet downloads, failed downloads, files that no torrent has, and "movies" with a program in them.
 - **Duplicates**: videos, music and archives that are on your disk twice become one file that is in both places.
 - **A clear log**: everything the app does, with the reason, the files and how much space came back.
 

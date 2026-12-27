@@ -67,6 +67,9 @@ public class ImportRecord
 
     /// <summary>The whole path, because a download can have the same name in more than one folder. Null for what older versions stored.</summary>
     public string? FilePath { get; set; }
+
+    /// <summary>The movie or the episode, by its number in the service. Null when it isn't known, as for what older versions stored.</summary>
+    public int? ItemId { get; set; }
     public DateTime ImportedAt { get; set; }
 }
 

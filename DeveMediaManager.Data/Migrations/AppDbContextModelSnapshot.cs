@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227141811_ReadLibrariesAgain";
+    public override string LastMigrationId => "20261227161218_WhatReplacedIt";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -250,6 +250,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTime>("ImportedAt")
                     .HasColumnType("TEXT");
+
+                b.Property<int?>("ItemId")
+                    .HasColumnType("INTEGER");
 
                 b.Property<int>("ServiceConnectionId")
                     .HasColumnType("INTEGER");

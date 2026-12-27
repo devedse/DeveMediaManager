@@ -112,4 +112,48 @@ public class UpdateTests
             File.Delete(file);
         }
     }
+
+    [TestMethod]
+    [DataRow("Auto", "[\"Failed\",\"WithoutTorrent\"]", true)]
+    [DataRow("Auto", "[\"Failed\"]", false)]
+    [DataRow("Manual", "[\"WithoutTorrent\"]", false)]
+    public async Task Leftovers_that_are_found_in_more_places_are_seen_by_someone_first(string mode, string reasons, bool isPaused)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options);
+            await db.GetService<IMigrator>().MigrateAsync("20261227141811_ReadLibrariesAgain");
+            var options = $$"""{"minimumDays":7,"reasons":{{reasons}}}""";
+            await db.Database.ExecuteSqlAsync($"""INSERT INTO "FeatureSettings" ("Key", "Enabled", "MinimumPercent", "Mode", "OptionsJson", "Auto_Confirmed") VALUES ('leftovers', 1, 0, {mode}, {options}, 0)""");
+            await db.Database.MigrateAsync();
+            Assert.AreEqual(isPaused, (await db.FeatureSettings.SingleAsync()).Auto.PausedBecause is not null);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [TestMethod]
+    public async Task The_history_of_Radarr_is_read_once_more_to_know_what_replaced_a_download()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options);
+            await db.GetService<IMigrator>().MigrateAsync("20261227141811_ReadLibrariesAgain");
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "Settings" ("Key", "Value") VALUES ('LibraryAttemptedAt', '2026-01-01T00:00:00Z'), ('ImportPaths:1', 'read'), ('Other', 'stays');
+                INSERT INTO "ImportRecords" ("ServiceConnectionId", "ExternalId", "DownloadId", "SourceTitle", "FileName", "FilePath", "ImportedAt") VALUES (1, 7, 'ABC', 'A.Title.2001', 'a.title.mkv', '/downloads/a.title.mkv', '2026-01-01 00:00:00');
+                """);
+            await db.Database.MigrateAsync();
+            Assert.AreEqual("Other", (await db.Settings.SingleAsync()).Key);
+            Assert.AreEqual(("/downloads/a.title.mkv", null), ((await db.ImportRecords.SingleAsync()).FilePath, (await db.ImportRecords.SingleAsync()).ItemId));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

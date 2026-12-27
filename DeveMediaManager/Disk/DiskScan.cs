@@ -27,6 +27,7 @@ public sealed class DiskScan
     private readonly ILookup<string, DiskFile> _byName;
     private readonly HashSet<string> _folders;
     private readonly ILookup<string, string> _foldersByName;
+    private readonly ILookup<string?, string> _foldersByParent;
     private readonly ILookup<string, SymbolicLink> _linksByTarget;
     private readonly ILookup<string, SymbolicLink> _linksByEnd;
     private readonly HashSet<string> _links;
@@ -44,6 +45,7 @@ public sealed class DiskScan
         _byName = _files.ToLookup(file => file.Name);
         _folders = folders.ToHashSet();
         _foldersByName = _folders.ToLookup(folder => Path.GetFileName(folder));
+        _foldersByParent = _folders.ToLookup(folder => Path.GetDirectoryName(folder));
         _links = (links ?? []).Select(link => link.Path).ToHashSet();
         _linksByTarget = (links ?? []).ToLookup(link => link.Target);
         // The program that made the link can know the folder by another name, and then only the end of it is the same.
@@ -83,7 +85,7 @@ public sealed class DiskScan
 
     private static string EndOf(string path) => $"{Path.GetFileName(Path.GetDirectoryName(path))}/{Path.GetFileName(path)}";
 
-    public IEnumerable<string> FoldersIn(string folder) => _folders.Where(other => Path.GetDirectoryName(other) == folder);
+    public IEnumerable<string> FoldersIn(string folder) => _foldersByParent[folder];
 
     /// <summary>All files in a folder and in the folders below it. For a file, only that file.</summary>
     public IReadOnlyList<DiskFile> FilesIn(string path)

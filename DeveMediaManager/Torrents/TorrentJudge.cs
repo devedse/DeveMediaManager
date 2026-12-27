@@ -1,3 +1,4 @@
+using System.Globalization;
 using DeveMediaManager.Data;
 using DeveMediaManager.Disk;
 using DeveMediaManager.Infrastructure;
@@ -25,7 +26,8 @@ public sealed record SeenTorrent(int ConnectionId, DownloadEntry Entry, IReadOnl
 /// </summary>
 /// <param name="Scan">Null when the media folder isn't connected.</param>
 /// <param name="Library">Null as well then.</param>
-public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHistory.State imports, IReadOnlyCollection<SeenTorrent> all, IReadOnlyDictionary<string, TrackerRule> rules, long partlyUsedBytes, DateTime now)
+/// <param name="zone">For the dates in what it says.</param>
+public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHistory.State imports, IReadOnlyCollection<SeenTorrent> all, IReadOnlyDictionary<string, TrackerRule> rules, long partlyUsedBytes, DateTime now, TimeZoneInfo zone)
 {
     /// <summary>Radarr and Sonarr look every minute, but someone may also import by hand.</summary>
     private static readonly TimeSpan TimeToImport = TimeSpan.FromDays(1);
@@ -35,7 +37,7 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
     private static readonly HashSet<string> Extras = new(StringComparer.OrdinalIgnoreCase)
         { "extras", "extra", "featurettes", "featurette", "behind the scenes", "deleted scenes", "interviews", "scenes", "shorts", "trailers", "trailer", "other", "bonus", "bonus features", "sample", "samples", "proof" };
 
-    /// <summary>The videos in the library per size, to recognize a copy. Two different ones never have exactly the same size.</summary>
+    /// <summary>The videos in the library per size, to recognize a copy. Another version can be exactly as big, so the size alone says nothing.</summary>
     private readonly Lazy<ILookup<long, DiskFile>> _library = new(() => (library?.All ?? []).SelectMany(place => scan!.FilesIn(place.Path)).Where(file => IsVideo(file.Path)).ToLookup(file => file.SizeBytes));
 
     /// <summary>How many torrents have a file under this name. Two torrents can share one download.</summary>
@@ -126,10 +128,9 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
         if (imports.Imports[entry.DownloadId ?? ""].Any())
         {
             if (never.Count > 0) return new(TorrentUse.NeverImported, $"Only a part of it was in your library. As far as is known {Name(never)} not, so this may be the only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
-            var copies = main.Select(file => _library.Value[file.File.SizeBytes].FirstOrDefault(other => other.FileId != file.Here!.FileId)).ToList();
-            return copies.All(copy => copy is not null)
-                ? new(TorrentUse.NoLongerNeeded, $"{library.TitleAt(copies[0]!.Path)?.Title ?? "Your library"} has a copy of its own, so nothing uses these files.", unused, Freed(torrent))
-                : new(TorrentUse.NoLongerNeeded, "It was in your library once, and nothing there uses it anymore.", unused, Freed(torrent));
+            var copies = main.Select(file => FindCopy(file.Here!)).ToList();
+            return new(TorrentUse.NoLongerNeeded, copies.All(copy => copy is not null) ? $"{library.TitleAt(copies[0]!.Path)?.Title ?? "Your library"} has a copy of its own, so nothing uses these files."
+                : DescribeReplacement(entry) ?? "It was in your library once, and nothing there uses it anymore.", unused, Freed(torrent));
         }
 
         return entry.FinishedAt is { } finished && now - finished < TimeToImport
@@ -137,6 +138,37 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
             : new(TorrentUse.NeverImported, "As far as is known it was never in your library, so this may be the only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
 
         static string Name(List<string> files) => files.Count == 1 ? $"{files[0]} was" : $"{Text.Number(files.Count)} of them, like {files[0]}, were";
+    }
+
+    /// <summary>A file in the library with the same contents. Null as well when that can't be seen.</summary>
+    private DiskFile? FindCopy(DiskFile file)
+    {
+        var others = _library.Value[file.SizeBytes].Where(other => other.FileId != file.FileId).ToList();
+        return others.Count > 0 && ReadPieces(file) is { } pieces ? others.FirstOrDefault(other => ReadPieces(other) == pieces) : null;
+
+        static string? ReadPieces(DiskFile file)
+        {
+            try
+            {
+                return FilePieces.Read(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>What Radarr or Sonarr took over later in its place. Null when that isn't known for all of it.</summary>
+    private string? DescribeReplacement(DownloadEntry entry)
+    {
+        var newest = imports.Imports[entry.DownloadId ?? ""].Select(record => imports.Newest.GetValueOrDefault(record.Id)).ToList();
+        if (newest.Any(record => record?.SourceTitle is null)) return null;
+        var last = newest.MaxBy(record => record!.ImportedAt)!;
+        var on = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(last.ImportedAt, DateTimeKind.Utc), zone).ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+        return newest.All(record => record!.SourceTitle == last.SourceTitle)
+            ? $"It was replaced on {on} by {last.SourceTitle}, and nothing in your library uses it anymore."
+            : $"All of it was replaced by other downloads, the last time on {on} by {last.SourceTitle}, and nothing in your library uses it anymore.";
     }
 
     /// <summary>Whether something uses the very file of the torrent, and has no name of its own for it.</summary>

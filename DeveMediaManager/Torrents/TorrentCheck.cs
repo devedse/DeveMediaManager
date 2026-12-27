@@ -73,7 +73,7 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
         var library = scan is null ? null : await libraryFolders.FindAsync(scan, ct);
         var rules = await db.TrackerRules.AsNoTracking().ToDictionaryAsync(r => r.Tracker, ct);
         var options = await db.GetOptionsAsync<TorrentOptions>(FeatureCatalog.Torrents, ct);
-        return (new TorrentJudge(scan, library, imports, all, rules, (long)(options.PartlyUsedGigabytes * (1L << 30)), time.GetUtcNow().UtcDateTime), library, imports);
+        return (new TorrentJudge(scan, library, imports, all, rules, (long)(options.PartlyUsedGigabytes * (1L << 30)), time.GetUtcNow().UtcDateTime, time.LocalTimeZone), library, imports);
     }
 
     /// <param name="Link">A symbolic link to one of its files. Null when there is none.</param>

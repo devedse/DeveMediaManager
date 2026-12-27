@@ -247,6 +247,8 @@ public sealed partial class FakeLibrary
         library.Usenet.Add(new FakeUsenetDownload(library.Usenet.Count + 1, "Forgotten.Parade.2011.1080p.WEB", "movies", 11 * Gigabyte, "FAILURE/HEALTH", now.AddDays(-12)));
         library.Usenet.Add(new FakeUsenetDownload(library.Usenet.Count + 1, "Second.Lantern.S02E04.1080p.WEB", "tv", 2 * Gigabyte, "DELETED/COPY", now.AddDays(-3)));
         library.AddDownloads(gone, now);
+        // Radarr and Sonarr count up, so what was imported later has a higher number.
+        library.Imports = library.Imports.OrderBy(import => import.At).Select((import, i) => import with { Id = i + 1 }).ToList();
         return library;
 
         IReadOnlyList<string> Pick(string[] from, int count) => Enumerable.Range(0, count).Select(_ => from[random.Next(from.Length)]).Distinct().Order().ToList();
@@ -282,14 +284,21 @@ public sealed partial class FakeLibrary
         var name = $"{title.Title.Replace(' ', '.')}.{(title.IsMovie ? title.Year : $"S{season?.Number ?? 1:00}")}.{(title.Is4K ? "2160p" : "1080p")}";
         // Most are still in use. Of some the library has a better version by now, and of some seasons a part was removed.
         var isUpgraded = index % 5 == 3 || isBusy;
+        // A corrected version of a movie can be exactly as big as the one that it replaces.
+        var isCorrected = isUpgraded && !isBusy && title.IsMovie && index % 2 == 1;
         List<FakeTorrentFile> files = title.IsMovie
-            ? [new($"{name}/{name}.mkv", isUpgraded ? title.SizeBytes / 5 * 3 : title.SizeBytes, isUpgraded ? null : title.MovieFile)]
+            ? [new($"{name}/{name}.mkv", isUpgraded && !isCorrected ? title.SizeBytes / 5 * 3 : title.SizeBytes, isUpgraded ? null : title.MovieFile)]
             : [.. (season?.OnDisk ?? []).Select((episode, i) => new FakeTorrentFile($"{name}/{name.Replace($"S{season!.Number:00}", $"S{season.Number:00}E{episode:00}")}.mkv", season.SizeBytes / season.OnDisk.Count / 5 * (isUpgraded ? 3 : 5), isUpgraded || (index % 4 == 1 && i % 3 != 0) ? null : title.EpisodeFile(season.Number, episode)))];
         files.Add(new FakeTorrentFile($"{name}/{name}.nfo", 4_321));
         var torrent = new FakeTorrent(name, $"/downloads/{(title.IsMovie ? "movies" : "tv")}", title.IsMovie ? "radarr" : "sonarr", Trackers[random.Next(Trackers.Length)], files.Sum(f => f.SizeBytes), isBusy ? 0.43 : 1, state,
             isBusy ? now.AddHours(-2) : title.AddedAt.AddHours(-3), isBusy ? 0.02 : Math.Round(random.NextDouble() * random.NextDouble() * 12, 2)) { Files = files };
         Torrents.Add(torrent);
         if (!isBusy && title.IsManaged) AddImports(title, torrent.Hash.ToUpperInvariant(), torrent.Name, files.Where(f => f.Path.EndsWith(".mkv")).Select(f => $"{torrent.Folder}/{f.Path}"), title.AddedAt);
+        if (isUpgraded && !isBusy && title.IsManaged)
+        {
+            var better = $"{name}.{(isCorrected ? "REPACK" : "BluRay")}";
+            AddImports(title, Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(better))), better, files.Where(f => f.Path.EndsWith(".mkv")).Select(f => $"{torrent.Folder}/{f.Path.Replace(name, better)}"), title.AddedAt.AddDays((now - title.AddedAt).TotalDays / 2));
+        }
     }
 
     private void AddUsenet(FakeTitle title, Random random)

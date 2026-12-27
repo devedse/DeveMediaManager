@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
 using DeveMediaManager.Disk;
@@ -19,7 +18,6 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
 {
     public const string CheckedAtSetting = "DuplicatesCheckedAt";
     public const string Group = "duplicates";
-    private const int PieceSize = 256 * 1024;
 
     /// <summary>Something that changed this recently may still be written to.</summary>
     private static readonly TimeSpan StillBusy = TimeSpan.FromHours(1);
@@ -65,15 +63,22 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
 
         var different = (await db.DuplicateSets.AsNoTracking().ToListAsync(ct)).Where(set => set.State == DuplicateState.Different).ToDictionary(FilesOf);
         var sets = new List<DuplicateSet>();
+        var apart = 0;
         foreach (var group in candidates)
         {
-            ct.ThrowIfCancellationRequested();
             var pieces = new Dictionary<string, string?>();
-            foreach (var file in group.DistinctBy(file => file.FileId)) pieces[file.FileId] = await ReadPiecesAsync(file, log, ct);
+            foreach (var file in group.DistinctBy(file => file.FileId))
+            {
+                ct.ThrowIfCancellationRequested();
+                pieces[file.FileId] = await ReadPiecesAsync(file, log);
+            }
+
+            apart += pieces.Values.OfType<string>().GroupBy(piece => piece).Count(same => same.Count() == 1);
             foreach (var same in group.Where(file => pieces[file.FileId] is not null).GroupBy(file => pieces[file.FileId]))
                 if (same.Select(file => file.FileId).Distinct().Count() > 1) sets.AddRange(Describe(same.ToList()));
         }
 
+        if (apart > 0) await log.InfoAsync($"{Text.Count(apart, "file is", "files are")} only as big as another one: what is in them is different");
         foreach (var set in sets.Where(set => different.ContainsKey(FilesOf(set)))) (set.State, set.FreesBytes, set.Explanation) = (DuplicateState.Different, 0, different[FilesOf(set)].Explanation);
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
@@ -126,21 +131,12 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState l
     private static DuplicateSet Create(IEnumerable<DiskFile> files, DuplicateState state, long frees, string? explanation) =>
         new() { SizeBytes = files.First().SizeBytes, FreesBytes = frees, State = state, Explanation = explanation, Files = files.Select(file => file.ToFound()).ToList() };
 
-    /// <summary>The start, the middle and the end. Returns null when it can't be read.</summary>
-    private static async Task<string?> ReadPiecesAsync(DiskFile file, IActivityLog log, CancellationToken ct)
+    /// <summary>Returns null when it can't be read.</summary>
+    private static async Task<string?> ReadPiecesAsync(DiskFile file, IActivityLog log)
     {
         try
         {
-            await using var stream = new FileStream(file.Path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Share = FileShare.ReadWrite | FileShare.Delete, Options = FileOptions.Asynchronous | FileOptions.RandomAccess });
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[PieceSize];
-            foreach (var start in new[] { 0, file.SizeBytes / 2, Math.Max(0, file.SizeBytes - PieceSize) })
-            {
-                stream.Position = start;
-                hash.AppendData(buffer, 0, await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, ct));
-            }
-
-            return Convert.ToHexString(hash.GetHashAndReset());
+            return FilePieces.Read(file);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

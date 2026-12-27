@@ -158,7 +158,8 @@ public interface ITorrentSource : IDownloadSource
 
 /// <param name="DownloadId">What the download client calls the download. For a torrent its hash.</param>
 /// <param name="FilePath">The file in the download, before it was imported.</param>
-public record ImportEntry(long ExternalId, string? DownloadId, string? SourceTitle, string? FilePath, DateTime ImportedAt);
+/// <param name="ItemId">The movie or the episode that it became.</param>
+public record ImportEntry(long ExternalId, string? DownloadId, string? SourceTitle, string? FilePath, int? ItemId, DateTime ImportedAt);
 
 /// <param name="Path">Where the download is.</param>
 /// <param name="Problem">Why it can't be imported. Null when it only has to wait.</param>

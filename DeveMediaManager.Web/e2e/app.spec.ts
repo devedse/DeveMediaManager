@@ -245,6 +245,20 @@ test('settings are saved, and there can be more accounts', async ({ browser }) =
   await message('The account second was removed')
 })
 
+test('a message stays as long as it should when there was one just before it', async () => {
+  await page.goto('/settings')
+  const save = async (interval: string) => {
+    await choose(page.getByLabel('Sync with your services'), interval)
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    await message('Settings saved')
+  }
+  await save('Every 6 hours')
+  await page.waitForTimeout(2000)
+  await save('Every 12 hours')
+  await page.waitForTimeout(2200)
+  await expect(page.locator('.v-snackbar__content')).toHaveText('Settings saved', { timeout: 1 })
+})
+
 test('the colors can be light or dark', async () => {
   await page.goto('/settings')
   const background = () => page.evaluate(() => getComputedStyle(document.querySelector('.panel') ?? document.body).backgroundColor)

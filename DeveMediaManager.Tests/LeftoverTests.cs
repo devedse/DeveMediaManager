@@ -238,6 +238,73 @@ public class LeftoverTests
         StringAssert.Contains(elsewhere.Explanation, "came from a torrent");
     }
 
+    /// <summary>A torrent that is still uploaded, with files in its folder that it doesn't have.</summary>
+    [TestMethod]
+    public async Task What_a_torrent_does_not_have_is_found_in_its_folder_as_well()
+    {
+        FakeTorrent Make(string name, double progress = 1) => new(name, "/downloads/movies", "radarr", "tracker.extras.example", 3 * Gigabyte, progress, progress < 1 ? "downloading" : "stalledUP", DateTime.UtcNow.AddDays(-30), 1)
+            { Files = [new($"{name}/{name}.rar", Gigabyte), new($"{name}/Subs/english.srt", 1000), new($"{name}/Subs/Deep/dutch.srt", 1000)] };
+        var (app, client) = await StartAsync(fakes =>
+        {
+            fakes.Torrents.AddRange([Make("Seeding"), Make("Not.Finished", 0.5), Make("Not.Complete"), Make("Waiting"), Make("Together"), Make("Together") with { Hash = "00000000000000000000000000000000000000cc", Progress = 0.2, State = "downloading" }]);
+            fakes.Queue.Add(new FakeQueued(88, true, fakes.Torrents.Single(t => t.Name == "Waiting").Hash.ToUpperInvariant(), "Waiting", "/downloads/movies/Waiting", null));
+        });
+        await using var disposing = app;
+        string Place(string path) => $"{app.MediaDirectory}/torrents/movies/{path}";
+        void Create(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Place(path))!);
+            File.WriteAllText(Place(path), path);
+            File.SetLastWriteTimeUtc(Place(path), DateTime.UtcNow.AddDays(-20));
+            for (var folder = Path.GetDirectoryName(Place(path))!; folder.Length > Place("").Length; folder = Path.GetDirectoryName(folder)!) Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-20));
+        }
+
+        var extras = new[] { "Seeding.mkv", "Subs/extra.srt", "Subs/Deep/setup.exe", "Seeding/again.mkv", "Seeding/and again/again.mkv", ".hidden.parts", "Seeding.r05.!qB" };
+        foreach (var torrent in new[] { "Seeding", "Not.Finished", "Not.Complete", "Waiting", "Together" })
+            foreach (var extra in extras) Create($"{torrent}/{extra}");
+        File.Delete(Place("Not.Complete/Not.Complete.rar"));
+        await app.SyncAsync();
+
+        async Task<List<Leftover>> InFoldersAsync() => (await FoundAsync(app)).Where(l => l.Path.StartsWith(Place("")) && l.Path[Place("").Length..].Contains('/')).ToList();
+        var found = await InFoldersAsync();
+        string[] expected = ["Seeding", "Seeding.mkv", "Subs/Deep/setup.exe", "Subs/extra.srt"];
+        CollectionAssert.AreEquivalent(expected.SelectMany(path => new[] { Place($"Seeding/{path}"), Place($"Waiting/{path}") }).ToList(), found.Select(l => l.Path).ToList(), Describe(found));
+        foreach (var leftover in found)
+        {
+            var isWaiting = leftover.Path.StartsWith(Place("Waiting/"));
+            Assert.AreEqual((isWaiting ? LeftoverReason.Busy : LeftoverReason.WithoutTorrent, false), (leftover.Reason, leftover.CanGo), Describe([leftover]));
+            StringAssert.StartsWith(leftover.Explanation, isWaiting ? "It is in the folder of the torrent Waiting, which still has to be imported." : "It is in the folder of the torrent Seeding, but that doesn't have it");
+        }
+
+        // Only those go, also the folder that is called the same as the one it is in. The torrent keeps everything it has.
+        (await client.PostAsJsonAsync("/api/leftovers/remove", found.Where(l => l.Reason == LeftoverReason.WithoutTorrent).Select(TestApp.Chosen))).EnsureSuccessStatusCode();
+        var activities = (await app.FinishJobsAsync()).Where(a => a.Title.StartsWith("Remove the leftover")).ToList();
+        Assert.AreEqual(4, activities.Count(a => a.Status == ActivityStatus.Succeeded), string.Join("\n", activities.Select(a => $"{a.Status} {a.Title}: {a.Summary}")));
+        CollectionAssert.AreEquivalent(new[] { ".hidden.parts", "Seeding.r05.!qB", "Seeding.rar", "Subs/Deep/dutch.srt", "Subs/english.srt" }, Directory.EnumerateFiles(Place("Seeding"), "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Select(path => Path.GetRelativePath(Place("Seeding"), path)).ToList());
+        Assert.IsFalse((await InFoldersAsync()).Any(l => l.Path.StartsWith(Place("Seeding/"))));
+    }
+
+    [TestMethod]
+    public async Task What_another_torrent_has_since_the_check_stays()
+    {
+        var torrent = new FakeTorrent("Seeding", "/downloads/movies", "radarr", "tracker.extras.example", 2 * Gigabyte, 1, "stalledUP", DateTime.UtcNow.AddDays(-30), 1) { Files = [new("Seeding/one.mkv", Gigabyte)] };
+        var (app, client) = await StartAsync(fakes => fakes.Torrents.Add(torrent));
+        await using var disposing = app;
+        var path = $"{app.MediaDirectory}/torrents/movies/Seeding/two.mkv";
+        await File.WriteAllTextAsync(path, "two");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-20));
+        await app.SyncAsync();
+        var two = (await FoundAsync(app)).Single(l => l.Name == "two.mkv");
+
+        // Another torrent with the same folder came in, and it has that file.
+        app.Fakes.Torrents.Add(torrent with { Hash = "00000000000000000000000000000000000000dd", Files = [new("Seeding/two.mkv", 3)] });
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(two) })).EnsureSuccessStatusCode();
+        var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
+        Assert.AreEqual(ActivityStatus.Failed, activity.Status);
+        StringAssert.Contains(activity.Summary, "something uses it again");
+        Assert.IsTrue(File.Exists(two.Path));
+    }
+
     [TestMethod]
     public async Task What_the_library_points_to_is_not_left_behind()
     {
