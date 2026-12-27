@@ -23,13 +23,14 @@ public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRu
 
     public async Task RunAsync(Payload job, IActivityLog log, CancellationToken ct)
     {
-        var item = await db.MediaItems.AsSplitQuery().Include(m => m.Seasons).Include(m => m.Requests).Include(m => m.ServiceConnection).FirstOrDefaultAsync(m => m.Id == job.ItemId, ct);
+        var item = await db.AllMediaItems.AsSplitQuery().Include(m => m.Seasons).Include(m => m.Requests).Include(m => m.ServiceConnection).FirstOrDefaultAsync(m => m.Id == job.ItemId, ct);
         if (item is null)
         {
             log.Summarize("It was gone already.");
             return;
         }
 
+        if (item.IsLeftOut) throw new RemovalException($"{job.Title} is in a library that this app doesn't have to look at anymore, so it stays.");
         if (TitleKey.SeenOf(item) != job.Seen) throw new RemovalException($"What is known about {job.Title} changed since it was {(job.RuleId is null ? "chosen" : "found")}, so it stays. Look at it again first.");
         if (!await MayGoAsync(item, job.RuleId, log, ct)) return;
 
@@ -162,7 +163,7 @@ public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRu
 
         foreach (var other in library.All.Where(place => place.ItemId != item.Id && DiskScan.IsIn(place.Path, here)))
         {
-            var service = await db.MediaItems.Where(m => m.Id == other.ItemId).Select(m => m.ServiceConnection!).AsNoTracking().FirstAsync(ct);
+            var service = await db.AllMediaItems.Where(m => m.Id == other.ItemId).Select(m => m.ServiceConnection!).AsNoTracking().FirstAsync(ct);
             // The media server can know the same file as something else.
             if (services.FindIntegration(service.Type) is not ILibrarySource && (other.Path == here || found.Any(file => file.Path == other.Path))) continue;
             throw new RemovalException($"{other.Title} of {service.Name} is in the same folder, and {name} removes that whole folder. So it stays. Give each of them a folder of its own first.");
@@ -207,7 +208,7 @@ public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRu
 
     /// <summary>With a second copy, e.g. in a Radarr for 4K, the title is still there and the request was still fulfilled.</summary>
     private async Task<bool> IsLastCopyAsync(MediaItem item, CancellationToken ct) =>
-        !await db.MediaItems.AnyAsync(m => m.Id != item.Id && m.Kind == item.Kind && ((item.TmdbId != null && m.TmdbId == item.TmdbId) || (item.TvdbId != null && m.TvdbId == item.TvdbId)), ct);
+        !await db.AllMediaItems.AnyAsync(m => m.Id != item.Id && m.Kind == item.Kind && ((item.TmdbId != null && m.TmdbId == item.TmdbId) || (item.TvdbId != null && m.TvdbId == item.TvdbId)), ct);
 
     private sealed record Request(ConfiguredService<IRequestSource> Source, int MediaId);
 
@@ -328,7 +329,7 @@ public sealed class TitleRemover(AppDbContext db, ServiceStore services, TitleRu
             item.EpisodesVersion = null;
         }
 
-        if (seasons is null || item.SizeBytes == 0) db.MediaItems.Remove(item);
+        if (seasons is null || item.SizeBytes == 0) db.AllMediaItems.Remove(item);
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
     }

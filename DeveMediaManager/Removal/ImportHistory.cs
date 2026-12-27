@@ -12,7 +12,11 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
     /// <summary>What Radarr and Sonarr know about downloads right now.</summary>
     /// <param name="Queue">The downloads they are waiting for or can't import, by the name the download client has for them.</param>
     /// <param name="Problem">Why not all of them could be read. Then "not imported" says nothing.</param>
-    public sealed record State(ILookup<string, (int ConnectionId, QueueEntry Entry)> Queue, ILookup<string, ImportRecord> Imports, IReadOnlyList<(int ConnectionId, QueueEntry Entry)> All, string? Problem);
+    public sealed record State(ILookup<string, (int ConnectionId, QueueEntry Entry)> Queue, ILookup<string, ImportRecord> Imports, IReadOnlyList<(int ConnectionId, QueueEntry Entry)> All, string? Problem)
+    {
+        /// <summary>The same for who doesn't know what it was asked for.</summary>
+        public string? ProblemForPage => Problem is null ? null : $"{Problem} So it isn't known what still has to be imported.";
+    }
 
     public async Task<State> ReadAsync(IActivityLog log, CancellationToken ct)
     {

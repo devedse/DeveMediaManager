@@ -57,13 +57,15 @@ public sealed class LibraryQuery(AppDbContext db, TimeProvider time)
     public async Task<LibraryDto> GetAsync(MediaKind kind, string? timeZone, CancellationToken ct)
     {
         var minimum = await db.GetMinimumPercentAsync(FeatureCatalog.For(kind), ct);
-        var items = await db.MediaItems.AsNoTracking().AsSplitQuery().Include(m => m.Seasons).Include(m => m.Requests).Include(m => m.ServiceConnection).Where(m => m.Kind == kind).ToListAsync(ct);
+        var all = await db.AllMediaItems.AsNoTracking().AsSplitQuery().Include(m => m.Seasons).Include(m => m.Requests).Include(m => m.ServiceConnection).Where(m => m.Kind == kind).ToListAsync(ct);
+        var items = all.Where(m => !m.IsLeftOut).ToList();
         var plays = await db.MediaPlays.AsNoTracking().Where(p => p.Kind == kind && p.MediaItemId != null && !p.IsDuplicate && (p.Completed || p.PercentComplete >= minimum))
             .Select(p => new Play(p.MediaItemId!.Value, p.ServiceConnectionId, p.GroupId ?? -p.Id, p.Person, p.SeasonNumber, p.EpisodeNumber, p.WatchedAt, p.DurationSeconds, p.PercentComplete, p.Completed, p.IsMarked)).ToListAsync(ct);
 
         // The same title can be in the library twice, e.g. in a second Radarr for 4K. Which copy someone watched is not
         // always known, so both show all plays: a copy must never look unwatched when it may not be.
-        var groupOf = items.ToDictionary(i => i.Id, i => i.TmdbId is { } tmdb ? $"tmdb{tmdb}" : i.TvdbId is { } tvdb ? $"tvdb{tvdb}" : $"item{i.Id}");
+        // Also when the other one is in a library that was left out.
+        var groupOf = all.ToDictionary(i => i.Id, i => i.TmdbId is { } tmdb ? $"tmdb{tmdb}" : i.TvdbId is { } tvdb ? $"tvdb{tvdb}" : $"item{i.Id}");
         var playsOf = plays.Where(p => groupOf.ContainsKey(p.ItemId)).ToLookup(p => groupOf[p.ItemId]);
 
         var (historyStartsAt, withoutHistory) = await FindHistoryStartAsync(items, ct);
@@ -97,7 +99,7 @@ public sealed class LibraryQuery(AppDbContext db, TimeProvider time)
     {
         var minimum = await db.GetMinimumPercentAsync(FeatureCatalog.For(kind), ct);
         var from = time.GetUtcNow().UtcDateTime.Date.AddDays(-372); // 53 weeks, so a calendar can start on any day, and a day for the time zone.
-        var plays = await db.MediaPlays.AsNoTracking().Where(p => p.Kind == kind && p.WatchedAt >= from && !p.IsDuplicate && !p.IsMarked && (p.Completed || p.PercentComplete >= minimum)).OrderBy(p => p.WatchedAt).ToListAsync(ct);
+        var plays = await db.MediaPlays.AsNoTracking().Where(p => p.Kind == kind && p.WatchedAt >= from && !p.IsDuplicate && !p.IsMarked && (p.Completed || p.PercentComplete >= minimum) && !db.AllMediaItems.Any(m => m.Id == p.MediaItemId && m.IsLeftOut)).OrderBy(p => p.WatchedAt).ToListAsync(ct);
         return plays.Select(p => ToDto(p, minimum)).ToList();
     }
 
@@ -106,7 +108,7 @@ public sealed class LibraryQuery(AppDbContext db, TimeProvider time)
         var item = await db.MediaItems.AsNoTracking().FirstOrDefaultAsync(m => m.Id == itemId, ct);
         if (item is null) return [];
         var minimum = await db.GetMinimumPercentAsync(FeatureCatalog.For(item.Kind), ct);
-        var copies = await db.MediaItems.Where(m => m.Id == itemId || (m.Kind == item.Kind && ((m.TmdbId != null && m.TmdbId == item.TmdbId) || (m.TmdbId == null && item.TmdbId == null && m.TvdbId != null && m.TvdbId == item.TvdbId))))
+        var copies = await db.AllMediaItems.Where(m => m.Id == itemId || (m.Kind == item.Kind && ((m.TmdbId != null && m.TmdbId == item.TmdbId) || (m.TmdbId == null && item.TmdbId == null && m.TvdbId != null && m.TvdbId == item.TvdbId))))
             .Select(m => (int?)m.Id).ToListAsync(ct);
         return (await db.MediaPlays.AsNoTracking().Where(p => copies.Contains(p.MediaItemId) && !p.IsDuplicate).OrderBy(p => p.WatchedAt).ToListAsync(ct)).Select(p => ToDto(p, minimum)).ToList();
     }

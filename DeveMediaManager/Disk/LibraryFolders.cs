@@ -1,4 +1,5 @@
 using DeveMediaManager.Data;
+using DeveMediaManager.Infrastructure;
 using DeveMediaManager.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,33 +10,28 @@ public sealed class LibraryFolders(AppDbContext db, FolderSettings folders)
 {
     public async Task<LibraryMap> FindAsync(DiskScan scan, CancellationToken ct)
     {
-        var titles = await db.MediaItems.AsNoTracking().Where(m => m.Path != null).Select(m => new { m.Id, m.ServiceConnectionId, Service = m.ServiceConnection!.Name, m.ServiceConnection.Type, m.Kind, m.Title, m.Path, m.OtherPaths, m.SizeBytes }).ToListAsync(ct);
+        // Also what is in a library that someone left out: its files are in use as well.
+        var titles = await db.AllMediaItems.AsNoTracking().Where(m => m.Path != null).Select(m => new HiddenFolderFinder.Title(m.Id, m.ServiceConnectionId, m.ServiceConnection!.Name, m.ServiceConnection.Type, m.Kind, m.Title, m.Path!, m.OtherPaths, m.SizeBytes, m.LibraryIds.Count > 0 ? m.Library : null, m.IsLeftOut)).ToListAsync(ct);
         var maps = new Dictionary<int, PathMap>();
-        var places = new List<LibraryMap.Place>();
-        var missing = new List<string>();
-        foreach (var service in titles.GroupBy(t => (t.ServiceConnectionId, t.Service)))
+        var all = new List<HiddenFolderFinder.Place>();
+        foreach (var service in titles.GroupBy(title => title.ServiceConnectionId))
         {
-            // Of a movie that only the media server knows, the path is that of the file.
-            var map = await folders.FindAsync(service.Key.ServiceConnectionId, scan, service.Select(t => new PathMap.Sample(t.Path!, t.Type == "plex" && t.Kind == MediaKind.Movie && t.OtherPaths.Count == 0 ? t.SizeBytes : null)), ct);
-            maps[service.Key.ServiceConnectionId] = map;
-            var paths = service.SelectMany(t => t.OtherPaths.Prepend(t.Path!).Select(path => (Title: t, Above: FolderAbove(t.Type == "plex" && t.Kind == MediaKind.Movie ? FolderAbove(path) : path), Here: (map.ToLocal(path) ?? map.ToSymbolicLink(path)) is { } local && local != scan.Root ? local : null))).ToList();
-            places.AddRange(paths.Where(path => path.Here is not null).Select(path => new LibraryMap.Place(path.Title.Id, path.Title.Title, path.Here!)));
-            // A service can have its titles in more than one folder, for example on two disks, and one of those may not be here.
-            var lost = paths.GroupBy(path => path.Above).Where(folder => folder.All(path => path.Here is null)).Select(folder => folder.Key).Order().ToList();
-            if (paths.All(path => path.Here is null)) missing.Add(service.Key.Service);
-            else missing.AddRange(lost.Select(folder => $"{service.Key.Service} in {folder}"));
+            var map = await folders.FindAsync(service.Key, scan, service.Select(title => new PathMap.Sample(title.Path, title.IsFile && title.OtherPaths.Count == 0 ? title.SizeBytes : null)), ct);
+            maps[service.Key] = map;
+            all.AddRange(service.SelectMany(title => title.OtherPaths.Prepend(title.Path).Select(path =>
+                new HiddenFolderFinder.Place(title, path, HiddenFolderFinder.FolderAbove(title.IsFile ? HiddenFolderFinder.FolderAbove(path) : path), map, (map.ToLocal(path) ?? map.ToSymbolicLink(path)) is { } local && local != scan.Root ? local : null))));
         }
 
-        return new LibraryMap(maps, places, missing, scan);
+        var found = all.Where(place => place.Here is not null).Select(place => new LibraryMap.Place(place.Title.Id, place.Title.Name, place.Here!)).ToList();
+        var hidden = new HiddenFolderFinder(scan, all, maps.Values).Find();
+        await folders.SetHiddenAsync(hidden);
+        return new LibraryMap(maps, found, hidden);
     }
-
-    private static string FolderAbove(string path) => path[..Math.Max(0, path.TrimEnd('/', '\\').LastIndexOfAny(['/', '\\']))];
 }
 
 /// <param name="All">Every place where a title is. Two services can have a title in the same folder.</param>
-/// <param name="Missing">The services, or folders of them, of which not a single title was found. What isn't seen to be in use, may be used there.</param>
-/// <param name="scan">For the folders that this app may not look in. Without it there are none.</param>
-public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnlyList<LibraryMap.Place> all, IReadOnlyList<string> missing, DiskScan? scan = null)
+/// <param name="Hidden">The folders of the library that can't be seen. What isn't seen to be in use, may be used there.</param>
+public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnlyList<LibraryMap.Place> all, IReadOnlyList<HiddenFolder> hidden)
 {
     /// <param name="Path">The folder of the title, or its only file.</param>
     public sealed record Place(int ItemId, string Title, string Path);
@@ -46,17 +42,21 @@ public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnly
     public IReadOnlyDictionary<int, PathMap> Maps => maps;
     public IReadOnlyList<Place> All => all;
 
-    /// <summary>
-    /// Why it isn't certain what the library uses. Null when all of it could be seen. In a folder that this app may not look
-    /// in, there can be a symbolic link to anything.
-    /// </summary>
-    public string? Problem =>
-        missing.Count > 0 ? $"The files of {string.Join(" and ", missing)} can't be found in the media folder, so it isn't known whether those use it. See Settings, Folders."
-        : scan?.Unreadable.FirstOrDefault(IsPartOfLibrary) is { } hidden ? $"This app may not look in {hidden}, so it isn't known whether something in there uses it. Check that the user of the container may read that folder."
-        : null;
+    /// <summary>Why it isn't certain what the library uses. Null when all of it could be seen.</summary>
+    public string? Problem { get; } = hidden.Count == 0 ? null : $"{Describe(hidden)} So it isn't known what is still used there. See Settings, Folders.";
 
-    /// <summary>Also a folder next to the titles, because that is a title that no service knows.</summary>
-    private bool IsPartOfLibrary(string folder) => Touches(folder) || (Path.GetDirectoryName(folder) is { } above && above != scan?.Root && _above.Contains(above));
+    private static string Describe(IReadOnlyList<HiddenFolder> hidden)
+    {
+        if (hidden.All(folder => folder.Folder is null)) return $"The files of {string.Join(" and ", hidden.SelectMany(folder => folder.Services))} can't be found in the media folder.";
+        if (hidden is not [var one]) return $"This app can't see {Text.Number(hidden.Count)} folders of your library, like {string.Join(" and ", hidden.Select(folder => folder.Folder).OfType<string>().Take(2))}.";
+        var titles = one.Titles == 0 ? "" : $"{string.Join(" and ", one.Services)} {(one.Services.Count == 1 ? "has" : "have")} {Text.Count(one.Titles, "title")} there";
+        return one switch
+        {
+            { Because: HiddenBecause.NotAllowed } => $"This app may not look in {one.Folder}{(titles.Length > 0 ? $", and {titles}" : "")}.",
+            { Because: HiddenBecause.NotThere } => $"{one.Folder} isn't in the media folder, or it is empty, and {titles}.",
+            _ => $"The files of {string.Join(" and ", one.Services)} in {one.Folder} can't be found in the media folder."
+        };
+    }
 
     /// <summary>The title that a file belongs to. Null when it is not in the folder of any.</summary>
     public Place? TitleAt(string path) => Parents(path).Prepend(path).Select(folder => _places.GetValueOrDefault(folder)).FirstOrDefault(place => place is not null);

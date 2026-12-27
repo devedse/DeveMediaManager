@@ -24,7 +24,8 @@ public static class TorrentEndpoints
 
     /// <param name="HasMedia">Whether the media folder is connected.</param>
     /// <param name="IsCurrent">False when something changed since the last check, so the list can be different now.</param>
-    public record TorrentsDto(bool HasMedia, bool IsCurrent, DateTime? CheckedAt, IReadOnlyList<TorrentDto> Torrents, IReadOnlyList<RuleDto> Rules);
+    /// <param name="Problem">Why the last check couldn't find out everything. Null when it could.</param>
+    public record TorrentsDto(bool HasMedia, bool IsCurrent, string? Problem, DateTime? CheckedAt, IReadOnlyList<TorrentDto> Torrents, IReadOnlyList<RuleDto> Rules);
     public record ChosenTorrent(int ClientId, string Hash, string Seen);
 
     public static void MapTorrentEndpoints(this RouteGroupBuilder api)
@@ -33,7 +34,7 @@ public static class TorrentEndpoints
         group.MapGet("", async (AppDbContext db, MediaDisk disk, ListState lists, CancellationToken ct) =>
         {
             var torrents = await db.Torrents.AsNoTracking().OrderByDescending(t => t.SizeBytes).ToListAsync(ct);
-            return new TorrentsDto(disk.IsThere, await lists.IsCurrentAsync(FeatureCatalog.Torrents, ct), torrents.Count == 0 ? null : torrents.Max(t => t.CheckedAt), torrents.Select(t => new TorrentDto(t.ServiceConnectionId, t.Hash, TorrentJudge.SeenOf(t), t.Name, t.Tracker, t.Category, t.SizeBytes, t.Use, t.UnusedBytes, t.FreesBytes, t.CanGo, t.CanGoAt,
+            return new TorrentsDto(disk.IsThere, await lists.IsCurrentAsync(FeatureCatalog.Torrents, ct), await lists.GetProblemAsync(FeatureCatalog.Torrents, ct), torrents.Count == 0 ? null : torrents.Max(t => t.CheckedAt), torrents.Select(t => new TorrentDto(t.ServiceConnectionId, t.Hash, TorrentJudge.SeenOf(t), t.Name, t.Tracker, t.Category, t.SizeBytes, t.Use, t.UnusedBytes, t.FreesBytes, t.CanGo, t.CanGoAt,
                 t.Explanation, t.SharesFiles, t.MayBeOnlyCopy, t.AddedAt, t.FinishedAt, t.IsStopped, t.SeedingSeconds, t.Ratio, t.MediaItemId, t.Files.Count)).ToList(),
                 (await db.TrackerRules.AsNoTracking().OrderBy(r => r.Tracker).ToListAsync(ct)).Select(r => new RuleDto(r.Tracker, r.Mode, r.MinimumDays, r.MinimumRatio, r.Auto.PausedBecause)).ToList());
         });

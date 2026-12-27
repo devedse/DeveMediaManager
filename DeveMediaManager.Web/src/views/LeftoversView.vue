@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { mdiCheckCircleOutline, mdiMagnify, mdiRefresh, mdiServerNetworkOutline, mdiTrashCanOutline } from '@mdi/js'
+import { mdiCheckCircleOutline, mdiHelpCircleOutline, mdiMagnify, mdiRefresh, mdiServerNetworkOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type Leftover, type LeftoverOptions, type RemovalMode } from '@/api'
 import '@/cleanup/table.css'
 import BarList from '@/charts/BarList.vue'
 import { column, selectColumn } from '@/cleanup/columns'
+import CheckNotice from '@/cleanup/CheckNotice.vue'
 import DetailDrawer from '@/cleanup/DetailDrawer.vue'
 import FileList from '@/cleanup/FileList.vue'
 import { reasonOf, reasons } from '@/cleanup/leftovers'
@@ -121,7 +122,9 @@ const removable = reasons.filter((entry) => entry.key !== 'Busy')
 
     <template v-else>
       <PausedNotice v-if="feature.pausedBecause" :reason="feature.pausedBecause" class="mb-5" @look="chooseMode('Auto')" />
-      <EmptyState v-if="data && all.length === 0" :icon="mdiCheckCircleOutline" title="Nothing stayed behind" text="Your download folders only have what is still used. After every sync the app looks again." />
+      <CheckNotice v-if="data?.problem" :problem="data.problem" :effect="all.length ? 'This is still the list of the time before.' : undefined" class="mb-5" />
+      <EmptyState v-if="data && all.length === 0 && (data.problem || !data.isCurrent)" :icon="mdiHelpCircleOutline" title="Not known yet" :text="data.problem ? 'The app looks for leftovers again after every sync, or when you press Check now.' : 'The app has to look in your download folders first. It does that after every sync.'" />
+      <EmptyState v-else-if="data && all.length === 0" :icon="mdiCheckCircleOutline" title="Nothing stayed behind" text="Your download folders only have what is still used. After every sync the app looks again." />
       <div v-else :key="`layout-${data !== null}`" class="cleanup-layout">
         <section class="panel">
           <h2 class="panel-title">Why it is still there</h2>

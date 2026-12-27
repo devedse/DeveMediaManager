@@ -39,7 +39,7 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
         if (await db.ServiceConnections.FindAsync(id) is not { } connection) return false;
         using var pause = await sync.PauseAsync();
 
-        var titles = await db.MediaItems.CountAsync(m => m.ServiceConnectionId == id);
+        var titles = await db.AllMediaItems.CountAsync(m => m.ServiceConnectionId == id);
         var plays = await db.MediaPlays.CountAsync(p => p.ServiceConnectionId == id);
         var requests = await db.MediaRequests.CountAsync(r => r.ServiceConnectionId == id);
         await pauser.PauseForAsync(connection, ServiceChange.Disconnected, user);

@@ -321,7 +321,7 @@ public class RemovalTests
             var stored = await db.MediaItems.SingleAsync(m => m.Id == item.Id);
             var other = await db.MediaItems.FirstAsync(m => m.Id != item.Id && m.ServiceConnectionId == stored.ServiceConnectionId);
             var number = other.ExternalId;
-            db.MediaItems.Remove(other);
+            db.AllMediaItems.Remove(other);
             await db.SaveChangesAsync();
             stored.ExternalId = number;
         });
@@ -841,7 +841,7 @@ public class RemovalTests
             var second = new ServiceConnection { Type = first.Kind == MediaKind.Movie ? "radarr" : "sonarr", Name = "4K", Url = "http://127.0.0.1:1" };
             db.ServiceConnections.Add(second);
             await db.SaveChangesAsync();
-            db.MediaItems.Add(new MediaItem { ServiceConnectionId = second.Id, ExternalId = 900, Kind = kind, Title = first.Title, SortTitle = first.SortTitle, TmdbId = first.TmdbId, TvdbId = first.TvdbId });
+            db.AllMediaItems.Add(new MediaItem { ServiceConnectionId = second.Id, ExternalId = 900, Kind = kind, Title = first.Title, SortTitle = first.SortTitle, TmdbId = first.TmdbId, TvdbId = first.TvdbId });
         });
         await RemoveAsync(client, (item.Id, null));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == $"Remove {item.Title}");

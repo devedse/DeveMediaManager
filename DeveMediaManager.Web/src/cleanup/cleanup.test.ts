@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
 import type { CheckedList } from '@/api'
+import { explainHidden, splitProblem } from './problems'
 import { useAutoQuestion } from './useAutoQuestion'
 
 describe('the question whether something may go by itself', () => {
@@ -44,5 +45,28 @@ describe('the question whether something may go by itself', () => {
     expect(question.isOld.value).toBe(false)
     expect(question.warning.value).toBe(false)
     expect(question.items.value.map((item) => item.seen)).toEqual(['d', 'e'])
+  })
+})
+
+describe('what the app can not see of the library', () => {
+  const recordings = { folder: '/media/recordings', because: 'NotAllowed', services: ['Plex'], titles: 12, libraries: ['Recordings'] } as const
+  const explain = (change: Partial<Parameters<typeof explainHidden>[0]> = {}) => explainHidden({ ...recordings, services: ['Plex'], libraries: ['Recordings'], ...change })
+
+  it('has a button instead of saying where to look', () => {
+    expect(splitProblem("This app can't see 3 folders. See Settings, Folders.")).toEqual({ text: "This app can't see 3 folders.", isAboutFolders: true })
+    expect(splitProblem('Radarr could not be reached.')).toEqual({ text: 'Radarr could not be reached.', isAboutFolders: false })
+  })
+
+  it('says for every reason what someone can do', () => {
+    expect(explain()).toMatchObject({ title: '/media/recordings', what: 'Plex has 12 titles there, in the library Recordings.', reason: 'This app may not look in it.' })
+    expect(explain().solution).toContain('permission to read')
+    expect(explain({ because: 'NotThere' }).solution).toContain('When Plex gets it from another disk or volume')
+    expect(explain({ because: 'NotFound' }).solution).toBe('When they are there, choose the folder of Plex below.')
+  })
+
+  it('names everyone who has something there', () => {
+    expect(explain({ services: ['Plex', 'Radarr', 'Sonarr'], libraries: ['Recordings', 'Family'], titles: 1 }).what).toBe('Plex, Radarr and Sonarr have 1 title there, in the libraries Recordings and Family.')
+    expect(explain({ services: [], titles: 0, libraries: [] }).what).toBe('No service knows what is in it.')
+    expect(explain({ folder: null, because: 'NotFound' })).toMatchObject({ title: 'The files of Plex', what: 'Plex has 12 titles.' })
   })
 })

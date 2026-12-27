@@ -13,7 +13,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ServiceConnection> ServiceConnections => Set<ServiceConnection>();
     public DbSet<FeatureSetting> FeatureSettings => Set<FeatureSetting>();
     public DbSet<AppSetting> Settings => Set<AppSetting>();
-    public DbSet<MediaItem> MediaItems => Set<MediaItem>();
+
+    /// <summary>The titles that the pages show and the rules look at. Not those in a library that someone left out.</summary>
+    public IQueryable<MediaItem> MediaItems => AllMediaItems.Where(m => !m.IsLeftOut);
+
+    /// <summary>With the titles that were left out. Their files are in use as well, so what looks for that needs these.</summary>
+    public DbSet<MediaItem> AllMediaItems => Set<MediaItem>();
     public DbSet<MediaSeason> MediaSeasons => Set<MediaSeason>();
     public DbSet<MediaPlay> MediaPlays => Set<MediaPlay>();
     public DbSet<MediaRequest> MediaRequests => Set<MediaRequest>();
@@ -51,6 +56,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<AppSetting>().HasKey(s => s.Key);
         modelBuilder.Entity<MediaItem>(item =>
         {
+            item.ToTable("MediaItems");
             item.HasIndex(m => new { m.ServiceConnectionId, m.ExternalId }).IsUnique();
             item.HasOne(m => m.ServiceConnection).WithMany().HasForeignKey(m => m.ServiceConnectionId).OnDelete(DeleteBehavior.Cascade);
             item.HasMany(m => m.Seasons).WithOne().HasForeignKey(s => s.MediaItemId).OnDelete(DeleteBehavior.Cascade);

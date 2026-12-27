@@ -43,6 +43,12 @@ public class MediaItem
     /// <summary>The name of the library in the media server, e.g. "Kids".</summary>
     public string? Library { get; set; }
 
+    /// <summary>The libraries of the media servers that it is in, see <see cref="ServiceConnection.LeftOutLibraries"/>.</summary>
+    public List<string> LibraryIds { get; set; } = [];
+
+    /// <summary>Whether it is only in libraries that this app doesn't have to look at. No page shows it then, and no rule finds it.</summary>
+    public bool IsLeftOut { get; set; }
+
     /// <summary>For a movie the last folder and the name of the file, which are the same in every service, whatever they call the rest of the path.</summary>
     public string? FileKey { get; set; }
 

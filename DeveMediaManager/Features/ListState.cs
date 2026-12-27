@@ -18,7 +18,7 @@ public sealed class ListState(AppDbContext db, ServiceStore services)
         var options = (await db.GetSettingAsync(feature, ct)).OptionsJson;
         if (feature == FeatureCatalog.Duplicates) return Fingerprint.Of(((DuplicateOptions)FeatureOptionsReader.Read(typeof(DuplicateOptions), options)).MinimumMegabytes);
 
-        var used = (await db.ServiceConnections.AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct)).Where(c => IsAbout(c, feature)).Select(c => new { c.Id, c.Type, Server = c.ServerId ?? c.Url }).ToList();
+        var used = (await db.ServiceConnections.AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct)).Where(c => IsAbout(c, feature)).Select(c => new { c.Id, c.Type, Server = (c.ServerId ?? c.Url) + string.Concat(c.LeftOutLibraries.Order().Select(id => $" without {id}")) }).ToList();
         if (feature == FeatureCatalog.Movies || feature == FeatureCatalog.Series) return Fingerprint.Of(used);
 
         var folders = await db.Settings.AsNoTracking().Where(s => s.Key.StartsWith("Folders:")).OrderBy(s => s.Key).Select(s => new { s.Key, s.Value }).ToListAsync(ct);
@@ -42,5 +42,10 @@ public sealed class ListState(AppDbContext db, ServiceStore services)
     public async Task<bool> IsCurrentAsync(FeatureDefinition feature, CancellationToken ct) =>
         (await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == KeyOf(feature), ct))?.Value is { Length: > 0 } inputs && inputs == await GetInputsAsync(feature, ct);
 
+    /// <summary>Why the last check couldn't find out everything, so the page can say so. Null when it could.</summary>
+    public async Task<string?> GetProblemAsync(FeatureDefinition feature, CancellationToken ct) => (await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == ProblemOf(feature), ct))?.Value is { Length: > 0 } problem ? problem : null;
+    public Task SetProblemAsync(FeatureDefinition feature, string? problem) => db.SetSettingAsync(ProblemOf(feature), problem ?? "");
+
+    private static string ProblemOf(FeatureDefinition feature) => $"CheckProblem:{feature.Key}";
     private static string KeyOf(FeatureDefinition feature) => $"FoundWith:{feature.Key}";
 }

@@ -10,6 +10,18 @@ export interface ServiceDefinition {
   docsUrl: string
   keyPath: string | null
   keyHelp: string | null
+  /** Someone can choose which of its libraries this app looks at. */
+  hasLibraries: boolean
+}
+
+export interface ServerLibrary {
+  id: string
+  name: string
+  kind: Kind
+  isLeftOut: boolean
+  /** Null when it isn't known yet. */
+  titles: number | null
+  sizeBytes: number
 }
 
 export interface Connection {
@@ -330,7 +342,12 @@ export interface CheckedList {
   isCurrent: boolean
 }
 
-export interface Torrents extends CheckedList {
+/** What needs the services and the media folder, and so can't always find out everything. */
+export interface CarefulList extends CheckedList {
+  problem: string | null
+}
+
+export interface Torrents extends CarefulList {
   hasMedia: boolean
   checkedAt: string | null
   torrents: Torrent[]
@@ -360,7 +377,7 @@ export interface Leftover {
   files: FileUse[]
 }
 
-export interface Leftovers extends CheckedList {
+export interface Leftovers extends CarefulList {
   hasMedia: boolean
   items: Leftover[]
 }
@@ -383,6 +400,16 @@ export interface Duplicates extends CheckedList {
   sets: DuplicateSet[]
 }
 
+/** A folder of the library that the app can't see. */
+export interface HiddenFolder {
+  /** Null when it is everything that a service has. */
+  folder: string | null
+  because: 'NotAllowed' | 'NotThere' | 'NotFound'
+  services: string[]
+  titles: number
+  libraries: string[]
+}
+
 export interface Folders {
   root: string
   isThere: boolean
@@ -391,6 +418,7 @@ export interface Folders {
   canWrite: boolean
   freeBytes: number
   totalBytes: number
+  hidden: HiddenFolder[]
   services: { id: number; type: string; name: string; folders: { service: string; here: string; matches: number; isCertain: boolean; isChosen: boolean }[] }[]
 }
 
@@ -521,6 +549,8 @@ export const api = {
   testService: (input: ConnectionInput, id?: number) => post<TestResult>(`/services/test${id ? `?id=${id}` : ''}`, input),
   saveService: (input: ConnectionInput, id?: number) => (id ? put<Connection>(`/services/${id}`, input) : post<Connection>('/services', input)),
   removeService: (id: number) => remove(`/services/${id}`),
+  libraries: (id: number) => get<ServerLibrary[]>(`/services/${id}/libraries`),
+  leaveOut: (id: number, libraries: string[]) => put(`/services/${id}/libraries`, libraries),
 
   startPlexSignIn: () => post<{ id: string; url: string }>('/plex/sign-in'),
   plexSignIn: (id: string) => get<{ signedIn: boolean }>(`/plex/sign-in/${id}`),

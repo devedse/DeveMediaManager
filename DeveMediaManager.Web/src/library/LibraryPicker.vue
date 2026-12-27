@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { mdiCogOutline } from '@mdi/js'
 import { computed } from 'vue'
 import type { LibraryItem } from '@/api'
 import { formatNumber } from '@/format'
+import { services } from '@/state'
 import { distinct, libraryOf, libraryText } from './filters'
 
 /** Switches between the libraries of Plex with one press. A combination of several can be made under "More filters". */
@@ -14,6 +16,11 @@ const counts = computed(() => {
   return map
 })
 const names = computed(() => distinct([...counts.value.keys(), ...(model.value ?? [])]).sort((a, b) => Number(a.startsWith('(')) - Number(b.startsWith('('))))
+/** Where someone can leave out a library for good. */
+const page = computed(() => {
+  const server = services.value?.definitions.find((definition) => definition.hasLibraries && services.value!.connections.some((connection) => connection.type === definition.key))
+  return server && `/services/${server.key}`
+})
 const isChosen = (name: string) => model.value?.includes(name) ?? false
 </script>
 
@@ -21,6 +28,7 @@ const isChosen = (name: string) => model.value?.includes(name) ?? false
   <div v-if="names.length > 1" class="libraries" role="group" aria-label="Plex library">
     <button type="button" :aria-pressed="!model?.length" @click="model = undefined">All libraries</button>
     <button v-for="name in names" :key="name" type="button" :aria-pressed="isChosen(name)" @click="model = model?.length === 1 && isChosen(name) ? undefined : [name]">{{ libraryText(name) }} <span class="num">{{ formatNumber(counts.get(name) ?? 0) }}</span></button>
+    <router-link v-if="page" :to="page" aria-label="Choose which libraries this app looks at" title="Choose which libraries this app looks at"><v-icon :icon="mdiCogOutline" size="18" /></router-link>
   </div>
 </template>
 
@@ -32,7 +40,8 @@ const isChosen = (name: string) => model.value?.includes(name) ?? false
   scrollbar-width: none;
 }
 
-button {
+button,
+a {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 20px;
@@ -44,14 +53,25 @@ button {
   white-space: nowrap;
 }
 
+a {
+  color: var(--ink-soft);
+  display: grid;
+  padding: 0;
+  place-items: center;
+  width: 36px;
+}
+
 button:hover,
-button:focus-visible {
+a:hover,
+button:focus-visible,
+a:focus-visible {
   background: var(--raised);
   border-color: var(--line-strong);
   outline: none;
 }
 
-button:focus-visible {
+button:focus-visible,
+a:focus-visible {
   box-shadow: 0 0 0 2px var(--accent) inset;
 }
 

@@ -17,7 +17,8 @@ public static class FolderEndpoints
 
     /// <param name="WasThere">Whether it isn't there now, and was before. Rules wait for it then.</param>
     /// <param name="CanWrite">Whether this app may change files, as far as the folder itself tells.</param>
-    public record FoldersDto(string Root, bool IsThere, bool WasThere, bool CanWrite, long FreeBytes, long TotalBytes, IReadOnlyList<ServiceFoldersDto> Services);
+    /// <param name="Hidden">The folders of the library that this app can't see. As long as there are any, no leftover or torrent goes.</param>
+    public record FoldersDto(string Root, bool IsThere, bool WasThere, bool CanWrite, long FreeBytes, long TotalBytes, IReadOnlyList<HiddenFolder> Hidden, IReadOnlyList<ServiceFoldersDto> Services);
     public record FolderChoice(string Service, string Here);
 
     public static void MapFolderEndpoints(this RouteGroupBuilder api)
@@ -33,7 +34,7 @@ public static class FolderEndpoints
             }
 
             var (free, total) = disk.IsThere ? disk.GetSpace() : (0, 0);
-            return new FoldersDto(disk.Root, disk.IsThere, !disk.IsThere && await folders.WasThereAsync(ct), disk.IsThere && disk.CanWrite, free, total, list);
+            return new FoldersDto(disk.Root, disk.IsThere, !disk.IsThere && await folders.WasThereAsync(ct), disk.IsThere && disk.CanWrite, free, total, disk.IsThere ? await folders.GetHiddenAsync(ct) : [], list);
         });
 
         api.MapDelete("/folders", async (FolderSettings folders, MediaDisk disk, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>

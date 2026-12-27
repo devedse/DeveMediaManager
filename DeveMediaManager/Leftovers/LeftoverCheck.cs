@@ -58,12 +58,17 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         var library = await libraryFolders.FindAsync(scan, ct);
         if (library.Problem is not null)
         {
+            await lists.SetProblemAsync(FeatureCatalog.Leftovers, library.Problem);
             await log.WarnAsync($"What was left behind the last time stays on the list. {library.Problem}");
             return;
         }
 
         var imports = await importHistory.ReadAsync(log, ct);
-        if (imports.Problem is not null) return; // What was found last time stays.
+        if (imports.Problem is not null)
+        {
+            await lists.SetProblemAsync(FeatureCatalog.Leftovers, imports.ProblemForPage);
+            return; // What was found last time stays.
+        }
 
         List<Leftover> found;
         try
@@ -73,12 +78,14 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         catch (ServiceException ex)
         {
             db.ChangeTracker.Clear();
+            await lists.SetProblemAsync(FeatureCatalog.Leftovers, ex.Message);
             await log.ErrorAsync($"{ex.Message} What was left behind the last time stays on the list.");
             return;
         }
 
         await StoreAsync(found, ct);
         await lists.SetAsync(FeatureCatalog.Leftovers, inputs);
+        await lists.SetProblemAsync(FeatureCatalog.Leftovers, null);
         var ready = found.Where(leftover => leftover.CanGo).ToList();
         await log.InfoAsync(found.GroupBy(leftover => leftover.Reason).OrderBy(group => group.Key).Select(group => new ActivityLine($"Left behind, {Describe(group.Key)}: {Text.Number(group.Count())}", null, group.Sum(leftover => leftover.SizeBytes))));
         if (isOwnActivity) log.Summarize($"{Text.Count(found.Count, "item")} left behind, {Text.Size(found.Sum(leftover => leftover.SizeBytes))}. {Text.Count(ready.Count, "can go", "can go")}, which gives back {Text.Size(ready.Sum(leftover => leftover.FreesBytes))}.");

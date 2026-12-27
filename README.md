@@ -12,7 +12,7 @@ See what is in your Plex library and who actually watched it, and get your disk 
 - **Instant filters**: drag a slider or type an exact value, and the list and the total size follow right away.
 - **Rules**: save your filters as a rule. Every rule is a tab that shows what it finds right now.
 - **Removing**: movies, whole series or single seasons. They also go from Radarr or Sonarr, import lists don't add them again, and people can request them again in Seerr.
-- **Excluding**: keep a title out of one rule, or out of everything.
+- **Excluding**: keep a title out of one rule, or out of everything. A Plex library with recordings or home videos can be left out completely.
 - **Last year**: who watched what, week by week.
 - **Torrents**: what your library still uses and what it doesn't. Give a tracker a rule, such as "after 14 days or a ratio of 1", and what is no longer needed can go after that.
 - **Leftovers**: what stays behind after Usenet downloads, failed downloads, and "movies" with a program in them.
@@ -87,6 +87,7 @@ Movies and series can be removed without it, because Radarr, Sonarr or Plex does
   ```
 
   It isn't needed, but then a path in the log is the same everywhere, and links in your library that have a full path in them always work here too.
+- The user that the container runs as has to be able to read all of it. When it can't look in a folder of your library, no torrent or leftover is called unneeded, and **Settings → Folders** says which folder that is and what to do. Is it a Plex library that this app doesn't have to look at? Then leave it out under **Services → Plex**.
 - Don't make it read-only (`:ro`), or the app can only look and not clean up. Everything stays on Manual until you say otherwise.
 - `PUID` and `PGID` have to be a user that may change those files, usually the same as for Radarr and Sonarr.
 - Does Radarr, Sonarr or qBittorrent use a recycle bin? Then the space comes back when that is emptied.

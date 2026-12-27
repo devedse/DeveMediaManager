@@ -56,6 +56,9 @@ public sealed class AutoPauser(AppDbContext db, ServiceStore services, JobQueue 
 
     public Task PauseForPartlyUsedAsync(string user, CancellationToken ct) => PauseAsync("Torrents that are used for a part can go sooner", "so it can be different", user, _ => null, true, false, ct);
 
+    public Task PauseForLibrariesAsync(ServiceConnection connection, string user, CancellationToken ct) =>
+        PauseAsync($"The libraries of {connection.Name} that count changed", "so it can be different", user, _ => "which titles this rule finds", true, true, ct);
+
     public Task PauseForFoldersAsync(ServiceConnection connection, string user, CancellationToken ct) =>
         PauseAsync($"The folders of {connection.Name} changed", "so the app can look in other places for", user, _ => null, true, true, ct);
 

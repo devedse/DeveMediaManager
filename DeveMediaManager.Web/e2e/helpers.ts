@@ -134,9 +134,12 @@ export async function waitForJobs(page: Page) {
   await expect(page.locator('.job-status')).toHaveCount(0)
 }
 
-export async function sync(page: Page) {
+export const sync = (page: Page) => waitForSyncOf(page, () => page.request.post('/api/library/sync'))
+
+/** Does something that starts a sync, on a page that doesn't show when that is done. */
+export async function waitForSyncOf(page: Page, action: () => Promise<unknown>) {
   const before = (await (await page.request.get('/api/library/sync')).json()).attemptedAt
-  await page.request.post('/api/library/sync')
+  await action()
   await expect.poll(async () => {
     const status = await (await page.request.get('/api/library/sync')).json()
     return !status.busy && status.attemptedAt !== before

@@ -1,19 +1,29 @@
 <script setup lang="ts">
 import { mdiAlert, mdiCheckCircle, mdiClose, mdiFolderCogOutline, mdiFolderRemoveOutline, mdiPlus } from '@mdi/js'
-import { reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
 import { api, type Folders } from '@/api'
 import MediaMissing from '@/cleanup/MediaMissing.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import ServiceLogo from '@/components/ServiceLogo.vue'
 import { formatSize, plural } from '@/format'
-import { notify, notifyError } from '@/state'
+import { notify, notifyError, services } from '@/state'
+import HiddenFolders from './HiddenFolders.vue'
 
 /** Every service has its own name for the same folder. Here you see which folder is which, and you can correct it. */
 type Service = Folders['services'][number]
 const folders = shallowRef<Folders | null>(null)
 const isSaving = ref(false)
 const editing = reactive({ isOpen: false, service: null as Service | null, rows: [] as { service: string; here: string }[], problem: '' })
+
+/** Where someone can leave out a library that has one of the folders that can't be seen. */
+const librariesPage = computed(() => {
+  const server = services.value?.connections.find((connection) => services.value?.definitions.some((definition) => definition.key === connection.type && definition.hasLibraries) && folders.value?.hidden.some((folder) => folder.services.includes(connection.name)))
+  return server ? `/services/${server.type}` : undefined
+})
+
+/** What can't be seen has a link that depends on the services. Showing that later would move the rest, so it waits for both. */
+const complete = computed(() => (services.value || !folders.value?.hidden.length ? folders.value : null))
 
 const load = () => api.folders().then((value) => (folders.value = value), notifyError)
 load()
@@ -66,21 +76,22 @@ async function save(rows: { service: string; here: string }[]) {
   </template>
   <template v-else>
     <section class="panel status mb-6">
-      <template v-if="folders">
-        <v-icon :icon="folders.canWrite ? mdiCheckCircle : mdiAlert" :color="folders.canWrite ? 'success' : 'warning'" size="26" />
+      <template v-if="complete">
+        <v-icon :icon="complete.canWrite ? mdiCheckCircle : mdiAlert" :color="complete.canWrite ? 'success' : 'warning'" size="26" />
         <div>
-          <strong>{{ folders.canWrite ? 'Your media folder is connected' : 'The app can only read your media folder' }}</strong>
-          <p class="small soft">{{ folders.canWrite ? `${folders.root}, with ${formatSize(folders.freeBytes)} free of ${formatSize(folders.totalBytes)}.` : `It can't remove leftovers or link duplicates in ${folders.root}. Remove :ro from the volume, or set PUID and PGID to the owner of the files.` }}</p>
+          <strong>{{ complete.canWrite ? 'Your media folder is connected' : 'The app can only read your media folder' }}</strong>
+          <p class="small soft">{{ complete.canWrite ? `${complete.root}, with ${formatSize(complete.freeBytes)} free of ${formatSize(complete.totalBytes)}.` : `It can't remove leftovers or link duplicates in ${complete.root}. Remove :ro from the volume, or set PUID and PGID to the owner of the files.` }}</p>
         </div>
       </template>
       <PlaceHolder v-else height="46px" />
     </section>
 
-    <div :key="String(folders !== null)">
+    <div :key="String(complete !== null)">
+    <HiddenFolders v-if="complete?.hidden.length" :folders="complete.hidden" :libraries-page="librariesPage" class="mb-6" />
     <h2 class="panel-title mb-1">What your services call their folders</h2>
     <p class="soft mb-4">The same folder can have another name in every container. The app compares the files to find out which is which. Only change this when it is wrong.</p>
-    <template v-if="folders">
-      <section v-for="service in folders.services" :key="service.id" class="panel service">
+    <template v-if="complete">
+      <section v-for="service in complete.services" :key="service.id" class="panel service">
         <div class="head">
           <ServiceLogo :type="service.type" :size="28" />
           <h3>{{ service.name }}</h3>
@@ -94,7 +105,7 @@ async function save(rows: { service: string; here: string }[]) {
           </li>
         </ul>
       </section>
-      <p v-if="folders.services.length === 0" class="soft">No service with folders is connected yet.</p>
+      <p v-if="complete.services.length === 0" class="soft">No service with folders is connected yet.</p>
     </template>
     <template v-else><section v-for="i in 4" :key="i" class="panel service"><PlaceHolder height="58px" /></section></template>
     </div>

@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import ServiceLogo from '@/components/ServiceLogo.vue'
 import { router } from '@/router'
+import LibrariesPanel from '@/services/LibrariesPanel.vue'
 import ServerCard from '@/services/ServerCard.vue'
 import { problemOf } from '@/services/status'
 import { loadServices, notifyError, services, useRowCount } from '@/state'
@@ -55,7 +56,10 @@ loadServices().catch(notifyError)
 
     <div class="cards">
       <template v-if="definition">
-        <ServerCard v-for="server in servers" :key="server.id" :definition="definition" :connection="server" />
+        <template v-for="server in servers" :key="server.id">
+          <ServerCard :definition="definition" :connection="server" />
+          <LibrariesPanel v-if="definition.hasLibraries" :connection="server" />
+        </template>
         <ServerCard v-if="isAdding" :key="`new-${type}`" :definition="definition" :connection="null" @close="isAdding = false" />
         <button v-else type="button" class="add" @click="isAdding = true"><v-icon :icon="mdiPlus" size="26" />Add {{ definition.name }} server</button>
       </template>

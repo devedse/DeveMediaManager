@@ -52,6 +52,12 @@ public sealed class PathMap
     /// <summary>The same for what someone replaced by a symbolic link, or put in a folder that is one.</summary>
     public string? ToSymbolicLink(string? path) => FindPlaces(path, false).FirstOrDefault(_scan.IsBehindSymbolicLink);
 
+    /// <summary>Where it has to be, going by what is known about the other files. Also when there is nothing in that place.</summary>
+    /// <returns>Null when nothing is known about that folder.</returns>
+    public (string Path, bool IsCertain)? Expect(string path) =>
+        FindPlaces(path, true).FirstOrDefault() is { } certain ? (certain, true)
+        : FindPlaces(path, false).FirstOrDefault() is { } other ? (other, false) : null;
+
     private IEnumerable<string> FindPlaces(string? path, bool mustBeCertain)
     {
         if (path is null) yield break;

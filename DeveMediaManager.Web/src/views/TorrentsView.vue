@@ -4,6 +4,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api, type FileUse, type RemovalMode, type Torrent, type TorrentOptions } from '@/api'
 import '@/cleanup/table.css'
 import { column, selectColumn } from '@/cleanup/columns'
+import CheckNotice from '@/cleanup/CheckNotice.vue'
 import DetailDrawer from '@/cleanup/DetailDrawer.vue'
 import FileList from '@/cleanup/FileList.vue'
 import MediaMissing from '@/cleanup/MediaMissing.vue'
@@ -154,6 +155,7 @@ async function turnOnAuto() {
         <UsageBar v-model="use" :parts="parts" what="torrent" :is-loading="!data" />
       </section>
 
+      <CheckNotice v-if="data?.hasMedia && data.problem" :problem="data.problem" effect="Until it is, no torrent is called unneeded." class="mb-5" />
       <div :key="`layout-${data !== null}`" class="cleanup-layout">
         <section class="panel trackers">
           <h2 class="panel-title">Rules per tracker</h2>

@@ -13,7 +13,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
     private const long OwnerId = 1;
 
     public ServiceDefinition Definition { get; } = new("plex", "Plex", ServiceGroups.MediaServer,
-        "Your media server: what is in your libraries, and what everyone watched on it.", CredentialKind.PlexSignIn, 32400, "https://support.plex.tv/articles/");
+        "Your media server: what is in your libraries, and what everyone watched on it.", CredentialKind.PlexSignIn, 32400, "https://support.plex.tv/articles/", HasLibraries: true);
 
     public bool IsDetailed => false;
 
@@ -46,6 +46,14 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         return new ServiceInfo($"{name} (Plex {version.Split('-')[0]})", id);
     }
 
+    public async Task<IReadOnlyList<ServerLibrary>> GetLibrariesAsync(ServiceEndpoint service, CancellationToken ct)
+    {
+        var serverId = await GetServerIdAsync(service, ct);
+        return (await GetSectionsAsync(service, new HashSet<MediaKind> { MediaKind.Movie, MediaKind.Series }, ct)).Select(library => new ServerLibrary(LibraryId(serverId, library.Section), library.Section.Text("title") ?? "Unknown", library.Kind)).ToList();
+    }
+
+    private static string LibraryId(string serverId, JsonElement section) => $"{serverId}:{section.Text("key")}";
+
     public async Task<IReadOnlyList<MediaServerEntry>> GetItemsAsync(ServiceEndpoint service, IReadOnlySet<MediaKind> kinds, CancellationToken ct)
     {
         var serverId = await GetServerIdAsync(service, ct);
@@ -54,7 +62,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         {
             var rows = await GetPagesAsync(service, $"/library/sections/{section.Text("key")}/all?includeGuids=1", $"titles in {section.Text("title")}", "ratingKey", ct);
             // What is in its trash has no files anymore. Plex keeps it there until it is sure that the disk wasn't just gone for a moment.
-            items.AddRange(rows.Where(row => row.Get("deletedAt") is null).Select(row => Parse(row, kind, serverId, section.Text("title"))));
+            items.AddRange(rows.Where(row => row.Get("deletedAt") is null).Select(row => Parse(row, kind, serverId, section.Text("title"), LibraryId(serverId, section))));
         }
 
         return items;
@@ -169,7 +177,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         return http.SendAsync(service, request, ct);
     }
 
-    internal static MediaServerEntry Parse(JsonElement item, MediaKind kind, string serverId, string? library)
+    internal static MediaServerEntry Parse(JsonElement item, MediaKind kind, string serverId, string? library, string? libraryId = null)
     {
         var ids = item.Get("Guid").Items().Select(guid => guid.Text("id")?.Split("://")).Where(parts => parts is { Length: 2 })
             .GroupBy(parts => parts![0]).ToDictionary(group => group.Key, group => group.First()![1]);
@@ -188,6 +196,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
             OtherPaths = parts.Skip(1).Select(part => part.Text("file")).OfType<string>().ToList(),
             FileKey = MediaNames.FileKey(parts.Select(part => part.Text("file")).FirstOrDefault()),
             Library = library,
+            LibraryId = libraryId,
             SizeBytes = parts.Sum(part => part.Long("size")),
             AddedAt = item.UnixDate("addedAt"),
             Genres = item.Get("Genre").Items().Select(genre => genre.Text("tag")).OfType<string>().ToList(),

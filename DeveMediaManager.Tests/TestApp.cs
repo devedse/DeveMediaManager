@@ -142,7 +142,7 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     /// <summary>A job for a title as it is known right now.</summary>
     public Task AddJobAsync(int itemId, int? ruleId, string title = "Remove it") => ChangeAsync(async db =>
     {
-        var item = await db.MediaItems.AsNoTracking().SingleAsync(m => m.Id == itemId);
+        var item = await db.AllMediaItems.AsNoTracking().SingleAsync(m => m.Id == itemId);
         db.Jobs.Add(JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.SeenOf(item), item.Kind, item.Title, null, ruleId), title, "Test", "Schedule", ruleId is { } id ? TitleRules.GroupOf(id) : "test"));
     });
 
@@ -177,7 +177,6 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
 
     public override async ValueTask DisposeAsync()
     {
-        _logger.IsStopping = true;
         await base.DisposeAsync();
         foreach (var services in _others.Append(_fakeServices).OfType<WebApplication>()) await services.DisposeAsync();
         SqliteConnection.ClearAllPools();

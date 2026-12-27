@@ -20,7 +20,8 @@ public enum CredentialKind
 /// <param name="KeyPath">The page of the service that shows the API key, below its own address.</param>
 /// <param name="KeyHelp">How to get to that page.</param>
 /// <param name="DocsUrl">The documentation of the service itself.</param>
-public record ServiceDefinition(string Key, string Name, string Group, string Purpose, CredentialKind Credentials, int DefaultPort, string DocsUrl, string? KeyPath = null, string? KeyHelp = null);
+/// <param name="HasLibraries">Whether someone can choose which of its libraries this app looks at.</param>
+public record ServiceDefinition(string Key, string Name, string Group, string Purpose, CredentialKind Credentials, int DefaultPort, string DocsUrl, string? KeyPath = null, string? KeyHelp = null, bool HasLibraries = false);
 
 /// <summary>A configured service with its credentials decrypted. Never send this to the browser.</summary>
 public record ServiceEndpoint(int Id, string Type, string Name, string Url, string? ApiKey, string? Username, string? Password, bool AcceptAnyCertificate = false, string? ServerId = null)
@@ -103,6 +104,7 @@ public interface ILibrarySource : IPosterSource, ITitleRemover
 /// </summary>
 public interface IMediaServer : IPosterSource, ITitleRemover
 {
+    Task<IReadOnlyList<ServerLibrary>> GetLibrariesAsync(ServiceEndpoint service, CancellationToken ct);
     Task<IReadOnlyList<MediaServerEntry>> GetItemsAsync(ServiceEndpoint service, IReadOnlySet<MediaKind> kinds, CancellationToken ct);
     Task<IReadOnlyList<EpisodeFile>> GetEpisodesAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct);
 
@@ -185,6 +187,9 @@ public record LibraryEntry(int ExternalId, string Title, string SortTitle)
     public string? Quality { get; init; }
     public string? Status { get; init; }
     public string? Library { get; init; }
+
+    /// <summary>See <see cref="ServerLibrary"/>.</summary>
+    public string? LibraryId { get; init; }
     public long SizeBytes { get; init; }
     public DateTime? AddedAt { get; init; }
     public bool? Monitored { get; init; }
@@ -215,6 +220,10 @@ public record EpisodeFile(int SeasonNumber, int EpisodeNumber, long SizeBytes, s
     /// <summary>The other versions of the same episode.</summary>
     public IReadOnlyList<string> OtherPaths { get; init; } = [];
 }
+
+/// <summary>A library of a media server with movies or series.</summary>
+/// <param name="Id">As "id of the server:id of the library", so it can't be mixed up with one of another server.</param>
+public record ServerLibrary(string Id, string Name, MediaKind Kind);
 
 public record MediaServerEntry(MediaKind Kind, string ServerId, string RatingKey, LibraryEntry Details);
 

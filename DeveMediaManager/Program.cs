@@ -21,6 +21,7 @@ using DeveMediaManager.Torrents;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Scalar.AspNetCore;
 
 // The app is in English, so numbers in the activity are too, whatever the language of the server is.
@@ -45,7 +46,9 @@ catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
     return 1;
 }
 
-builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseSqlite($"Data Source={Path.Combine(configDirectory, "devemediamanager.db")}"));
+builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseSqlite($"Data Source={Path.Combine(configDirectory, "devemediamanager.db")}")
+    // Whoever uses the transaction gets the error itself. This one also comes when a sync is cut off, and that is no error.
+    .ConfigureWarnings(warnings => warnings.Log((RelationalEventId.TransactionError, LogLevel.Debug))));
 builder.Services.AddDataProtection().SetApplicationName("DeveMediaManager").PersistKeysToFileSystem(new DirectoryInfo(keysDirectory));
 builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -59,6 +62,7 @@ builder.Services.AddSingleton<MediaDisk>();
 builder.Services.AddSingleton<FileRemover>();
 builder.Services.AddScoped<FolderSettings>();
 builder.Services.AddScoped<LibraryFolders>();
+builder.Services.AddScoped<ServerLibraries>();
 builder.Services.AddScoped<ImportHistory>();
 builder.Services.AddScoped<ListState>();
 builder.Services.AddScoped<TitleRules>();

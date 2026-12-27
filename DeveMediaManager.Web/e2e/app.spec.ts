@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { choose, enterUsername, expecting, fakes, message as messageOn, openPage, useApp, user, waitForSync as waitForSyncOn, watchProblems } from './helpers'
+import { choose, enterUsername, expecting, fakes, message as messageOn, openPage, useApp, user, waitForSync as waitForSyncOn, watchProblems, waitForJobs } from './helpers'
 
 const app = useApp()
 let page: Page
@@ -277,12 +277,17 @@ for (const [name, viewport] of Object.entries(sizes)) {
         }
       }).observe({ type: 'layout-shift', buffered: true })
     })
+    // A sync that ends, "a minute ago" and the free space can change while a page loads. That is no page that moves.
+    await waitForJobs(page)
+    await expect.poll(async () => (await (await page.request.get('/api/library/sync')).json()).busy, { timeout: 40_000 }).toBe(false)
+    await loading.clock.setFixedTime(new Date())
+    const space = await (await page.request.get('/api/space')).json()
     // Answers come one by one and slowly, so everything that waits for one is visible for a while.
     let request = 0
     await loading.route('**/api/**', async (route) => {
       const isImage = route.request().url().includes('/poster')
       await new Promise((resolve) => setTimeout(resolve, isImage ? 30 : 80 + (request++ % 4) * 80))
-      await route.continue().catch(() => {})
+      await (route.request().url().endsWith('/api/space') ? route.fulfill({ json: space }) : route.continue()).catch(() => {})
     })
     for (const path of pages) {
       await loading.goto(path)

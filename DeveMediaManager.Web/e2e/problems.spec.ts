@@ -1,5 +1,7 @@
+import { chmodSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { enterUsername, expecting, fakes, message as messageOn, numberIn, setFault, sync, useApp, waitForJobs, waitForSync } from './helpers'
+import { enterUsername, expecting, fakes, message as messageOn, numberIn, setFault, sync, useApp, waitForJobs, waitForSync, waitForSyncOf } from './helpers'
 
 // Everything that can go wrong at home, and what someone sees then. Runs after the other two, on an app that is in use.
 const app = useApp()
@@ -336,6 +338,78 @@ test('titles that may have been watched only go by hand, and the page says why',
   await details.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(dialog()).toContainText("This movie can't be found in Plex, so it isn't known whether someone watched it.")
   await dialog().getByRole('button', { name: 'Cancel' }).click()
+})
+
+test('a library that the app may not look in can be left out', async () => {
+  const { root } = await (await page.request.get('/api/folders')).json()
+  const closed = join(root, 'library', 'home-videos')
+  const notice = page.getByRole('status').filter({ hasText: `This app may not look in ${closed}, and Plex has ` })
+  const hidden = page.getByRole('region', { name: "Folders that can't be seen" })
+  const libraries = page.getByRole('form', { name: 'Libraries of Plex' })
+  const recordings = libraries.getByRole('checkbox', { name: 'Home videos' })
+  const save = libraries.getByRole('button', { name: 'Save libraries' })
+  await open('/movies')
+  const before = await count()
+  chmodSync(closed, 0)
+  try {
+    await sync(page)
+    for (const path of ['/leftovers', '/torrents']) {
+      await open(path)
+      await expect(notice).toBeVisible()
+    }
+    await notice.getByRole('link', { name: 'Look at the folders' }).click()
+    await expect(hidden).toContainText(closed)
+    await expect(hidden).toContainText('titles there, in the library Home videos.')
+    await hidden.getByRole('link', { name: 'Choose libraries' }).click()
+    await expect(page).toHaveURL('/services/plex')
+
+    // Plex being away doesn't look like having no libraries, and nothing is changed then.
+    await expect(save).toBeDisabled()
+    await recordings.uncheck()
+    await setFault(page, 'plex', 'Down')
+    await expecting([/^502 PUT \/api\/services\/\d+\/libraries/, /^screen: /], async () => {
+      await save.click()
+      await expect(libraries.getByRole('alert')).toBeVisible()
+    })
+    await setFault(page, 'plex')
+    await waitForSyncOf(page, async () => {
+      await save.click()
+      await message('The libraries are saved. The app looks at everything again now')
+      await expect(libraries.getByRole('alert')).toHaveCount(0)
+    })
+    await waitForJobs(page)
+    await expect(save).toBeDisabled()
+    await expect(recordings).not.toBeChecked()
+
+    for (const path of ['/leftovers', '/torrents', '/settings/folders']) {
+      await open(path)
+      await expect(notice.or(hidden)).toHaveCount(0)
+    }
+    await open('/movies')
+    const group = page.getByRole('group', { name: 'Plex library' })
+    await expect(group.getByRole('button')).toHaveText([/^All libraries$/, /^Kids \d+$/, /^Movies \d+$/])
+    expect(await count()).toBeLessThan(before)
+    await group.getByRole('link', { name: 'Choose which libraries this app looks at' }).click()
+  } finally {
+    chmodSync(closed, 0o755)
+  }
+  await recordings.check()
+  await waitForSyncOf(page, () => save.click())
+  await waitForJobs(page)
+  await open('/movies')
+  await expect.poll(count).toBe(before)
+})
+
+test('a list that is not known yet is not the same as an empty one', async () => {
+  let problem: string | null = null
+  await answer('leftovers', (leftovers) => ({ ...leftovers, isCurrent: false, problem, items: [] }))
+  await open('/leftovers')
+  await expect(page.getByRole('heading', { name: 'Not known yet' })).toBeVisible()
+  problem = "Plex can't be reached."
+  await open('/leftovers')
+  await expect(page.getByRole('status').filter({ hasText: problem })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Not known yet' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Nothing stayed behind' })).toHaveCount(0)
 })
 
 test('a problem of the app itself is shown, and goes away', async () => {

@@ -15,7 +15,8 @@ public static class LeftoverEndpoints
     public record LeftoverDto(string Path, string Seen, string Name, string Client, LeftoverReason Reason, string Explanation, bool IsFolder, long SizeBytes, long FreesBytes, DateTime ChangedAt, bool CanGo, IReadOnlyList<FileDto> Files);
 
     /// <param name="IsCurrent">False when something changed since the last check, so the list can be different now.</param>
-    public record LeftoversDto(bool HasMedia, bool IsCurrent, IReadOnlyList<LeftoverDto> Items);
+    /// <param name="Problem">Why the last check couldn't find out what stayed behind. Null when it could.</param>
+    public record LeftoversDto(bool HasMedia, bool IsCurrent, string? Problem, IReadOnlyList<LeftoverDto> Items);
     public record ChosenLeftover(string Path, string Seen);
 
     public static void MapLeftoverEndpoints(this RouteGroupBuilder api)
@@ -25,7 +26,7 @@ public static class LeftoverEndpoints
         {
             var names = await db.ServiceConnections.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.Name, ct);
             var items = await db.Leftovers.AsNoTracking().OrderByDescending(l => l.SizeBytes).ToListAsync(ct);
-            return new LeftoversDto(disk.IsThere, await lists.IsCurrentAsync(FeatureCatalog.Leftovers, ct), items.Where(l => names.ContainsKey(l.ServiceConnectionId)).Select(l => new LeftoverDto(l.Path, LeftoverCheck.SeenOf(l), l.Name, names[l.ServiceConnectionId], l.Reason, l.Explanation, l.IsFolder, l.SizeBytes, l.FreesBytes, l.ChangedAt, l.CanGo,
+            return new LeftoversDto(disk.IsThere, await lists.IsCurrentAsync(FeatureCatalog.Leftovers, ct), await lists.GetProblemAsync(FeatureCatalog.Leftovers, ct), items.Where(l => names.ContainsKey(l.ServiceConnectionId)).Select(l => new LeftoverDto(l.Path, LeftoverCheck.SeenOf(l), l.Name, names[l.ServiceConnectionId], l.Reason, l.Explanation, l.IsFolder, l.SizeBytes, l.FreesBytes, l.ChangedAt, l.CanGo,
                 l.Files.OrderByDescending(f => f.SizeBytes).Take(100).Select(f => new FileDto(f.Path, f.SizeBytes, f.UsedAt)).ToList())).ToList());
         });
 

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DeveMediaManager.Accounts;
 using DeveMediaManager.Data;
+using DeveMediaManager.Library;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeveMediaManager.Services;
@@ -35,6 +36,30 @@ public static class ServiceEndpoints
             ToResult(await manager.AddAsync(input, "Saved on the Services page", user.UserName(), ct)));
 
         group.MapPut("/{id:int}", async (int id, ConnectionInput input, ServiceManager manager, ClaimsPrincipal user, CancellationToken ct) => ToResult(await manager.ChangeAsync(id, input, user.UserName(), ct)));
+
+        group.MapGet("/{id:int}/libraries", async (int id, ServerLibraries libraries, CancellationToken ct) =>
+        {
+            try
+            {
+                return await libraries.GetAsync(id, ct) is { } found ? Results.Ok(found) : Results.NotFound();
+            }
+            catch (ServiceException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        group.MapPut("/{id:int}/libraries", async (int id, IReadOnlyList<string> leftOut, ServerLibraries libraries, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            try
+            {
+                return await libraries.LeaveOutAsync(id, leftOut, user.UserName(), ct) is { } problem ? Results.Problem(problem, statusCode: StatusCodes.Status400BadRequest) : Results.NoContent();
+            }
+            catch (ServiceException ex)
+            {
+                return Results.Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
 
         group.MapDelete("/{id:int}", async (int id, ServiceManager manager, ClaimsPrincipal user) => await manager.RemoveAsync(id, user.UserName()) ? Results.NoContent() : Results.NotFound());
     }

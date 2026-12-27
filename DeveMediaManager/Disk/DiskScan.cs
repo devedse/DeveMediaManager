@@ -90,15 +90,23 @@ public sealed class DiskScan
     {
         if (Find(path) is { } file) return [file];
         var prefix = path + Path.DirectorySeparatorChar;
+        return _files.Skip(FirstFrom(prefix)).TakeWhile(found => found.Path.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+    }
+
+    public bool HasFilesIn(string folder) => FirstFrom(folder + Path.DirectorySeparatorChar) is var first && first < _files.Count && IsIn(_files[first].Path, folder);
+
+    /// <summary>Where the first file is with a path that doesn't come before this.</summary>
+    private int FirstFrom(string start)
+    {
         var (from, to) = (0, _files.Count);
         while (from < to)
         {
             var middle = (from + to) / 2;
-            if (string.CompareOrdinal(_files[middle].Path, prefix) < 0) from = middle + 1;
+            if (string.CompareOrdinal(_files[middle].Path, start) < 0) from = middle + 1;
             else to = middle;
         }
 
-        return _files.Skip(from).TakeWhile(found => found.Path.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+        return from;
     }
 
     /// <summary>

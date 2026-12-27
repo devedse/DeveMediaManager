@@ -55,6 +55,12 @@ public class ServiceConnection
 
     /// <summary>The token belongs to this app's own sign-in, so it can be ended when the service is disconnected.</summary>
     public bool HasOwnSignIn { get; set; }
+
+    /// <summary>
+    /// For a media server: the libraries that this app doesn't have to look at, such as one with recordings of games. As
+    /// "id of the server:id of the library", because another server has other libraries with the same numbers.
+    /// </summary>
+    public List<string> LeftOutLibraries { get; set; } = [];
 }
 
 /// <summary>Whether a feature is on. Features without a row use the default from their definition.</summary>

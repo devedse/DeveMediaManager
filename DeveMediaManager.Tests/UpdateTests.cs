@@ -62,4 +62,30 @@ public class UpdateTests
             File.Delete(file);
         }
     }
+
+    /// <summary>An update never leaves out something by itself, and what was read before is there right away.</summary>
+    [TestMethod]
+    public async Task Every_library_still_counts_after_an_update()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options);
+            await db.GetService<IMigrator>().MigrateAsync("20261227105356_WhatWasImported");
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "ServiceConnections" ("Id", "Type", "Name", "Url", "AcceptAnyCertificate", "FollowsServer", "HasOwnSignIn") VALUES (1, 'plex', 'Plex', 'http://plex.example', 0, 0, 0);
+                INSERT INTO "MediaItems" ("ServiceConnectionId", "ExternalId", "Kind", "Title", "SortTitle", "SizeBytes", "EpisodeCount", "EpisodeFileCount", "Genres", "Languages", "OtherPaths", "ServerKeys", "Tags", "Library") VALUES (1, 7, 'Movie', 'A Title', 'a title', 5, 0, 0, '[]', '[]', '[]', '[]', '[]', 'Movies');
+                """);
+            await db.Database.MigrateAsync();
+            Assert.IsEmpty((await db.ServiceConnections.SingleAsync()).LeftOutLibraries);
+            var item = await db.MediaItems.SingleAsync();
+            Assert.AreEqual(("A Title", "Movies", false, 0), (item.Title, item.Library, item.IsLeftOut, item.LibraryIds.Count));
+            await DeveMediaManager.Library.ServerLibraries.MarkAsync(db, CancellationToken.None);
+            Assert.AreEqual(1, await db.MediaItems.CountAsync(), "also before the next sync says in which library it is");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }
