@@ -46,8 +46,8 @@ curl -fsS -c "$cookies" -H 'Content-Type: application/json' -d "{\"username\":\"
 expect "works without a media folder" "$(folders)" '"isThere":false,"canWrite":false'
 start -e PUID=1234 -e PGID=2345 -v "$media:/media"
 # A folder that is mounted and empty is most likely a disk that wasn't there yet when the container started.
-preview() { curl -fsS -b "$cookies" -H 'Content-Type: application/json' -d '{"filters":{"search":"","requester":"any","ranges":{"age":[30,null]},"choices":{}}}' "http://$(docker port "$name" 8080 | head -1)/api/title-rules/Movie/preview" | grep -o "The folder with your media isn't there right now" || true; }
-expect "rules wait while the media folder is empty" "$(preview)" "The folder with your media isn't there right now"
+preview() { curl -fsS -b "$cookies" -H 'Content-Type: application/json' -d '{"filters":{"search":"","requester":"any","ranges":{"age":[30,null]},"choices":{}}}' "http://$(docker port "$name" 8080 | head -1)/api/title-rules/Movie/preview" | grep -o "The media folder is missing or empty" || true; }
+expect "rules wait while the media folder is empty" "$(preview)" "The media folder is missing or empty"
 docker exec -u 0 "$name" sh -c 'mkdir /media/movies && echo demo > /media/movies/demo.mkv && chown -R 1700:1700 /media'
 start -e PUID=1234 -e PGID=2345 -v "$media:/media"
 expect "sees the media folder of someone else" "$(folders)" '"isThere":true,"canWrite":false'
