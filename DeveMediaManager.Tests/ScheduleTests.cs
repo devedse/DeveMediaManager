@@ -11,6 +11,33 @@ namespace DeveMediaManager.Tests;
 [TestClass]
 public class ScheduleTests
 {
+    private sealed class CutOff(Microsoft.Extensions.Logging.ILogger logger) : Infrastructure.Worker(logger)
+    {
+        public TaskCompletionSource Started { get; } = new();
+        public TaskCompletionSource Breaks { get; } = new();
+
+        protected override async Task WorkAsync(CancellationToken stoppingToken)
+        {
+            Started.SetResult();
+            await Task.WhenAny(Breaks.Task, Task.Delay(Timeout.Infinite, stoppingToken));
+            throw new InvalidOperationException("The database was busy with a query.");
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task What_is_cut_off_because_the_app_stops_is_no_error(bool isStopping)
+    {
+        using var worker = new CutOff(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        await worker.StartAsync(CancellationToken.None);
+        await worker.Started.Task;
+        if (isStopping) await worker.StopAsync(CancellationToken.None);
+        else worker.Breaks.SetResult();
+        await Task.WhenAny(worker.ExecuteTask!);
+        Assert.AreEqual(isStopping ? TaskStatus.RanToCompletion : TaskStatus.Faulted, worker.ExecuteTask!.Status, "a real problem is never hidden");
+    }
+
     [TestMethod]
     public async Task A_sync_runs_when_the_last_one_is_long_enough_ago()
     {

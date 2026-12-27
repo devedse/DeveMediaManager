@@ -64,6 +64,9 @@ public class ImportRecord
 
     /// <summary>The name of the file in the download.</summary>
     public string? FileName { get; set; }
+
+    /// <summary>The whole path, because a download can have the same name in more than one folder. Null for what older versions stored.</summary>
+    public string? FilePath { get; set; }
     public DateTime ImportedAt { get; set; }
 }
 
@@ -191,6 +194,9 @@ public class Leftover
     /// <summary>The Radarr or Sonarr that waits for it, with the number in its queue. Then it has to be removed there as well.</summary>
     public int? QueueConnectionId { get; set; }
     public int? QueueId { get; set; }
+
+    /// <summary>What Radarr or Sonarr calls the download that it waits for. The numbers in its queue are given out again when it restarts.</summary>
+    public string? QueueDownloadId { get; set; }
     public List<FoundFile> Files { get; set; } = [];
 }
 

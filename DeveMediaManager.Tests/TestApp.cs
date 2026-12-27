@@ -5,7 +5,10 @@ using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
 using DeveMediaManager.FakeServices;
 using DeveMediaManager.Jobs;
+using DeveMediaManager.Leftovers;
 using DeveMediaManager.Library;
+using DeveMediaManager.Removal;
+using DeveMediaManager.Torrents;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -27,6 +30,7 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     private readonly string _configDirectory = Directory.CreateTempSubdirectory("DeveMediaManager").FullName;
     private readonly string _mediaDirectory = Directory.CreateTempSubdirectory("DeveMediaManagerMedia").FullName;
     private readonly ProblemLogger _logger;
+    private readonly List<WebApplication> _others = [];
     private WebApplication? _fakeServices;
 
     private TestApp() => _logger = new ProblemLogger(Problems);
@@ -52,9 +56,23 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     {
         var app = new TestApp { Fakes = fakes ?? FakeLibrary.Create(DateTime.UtcNow, movies: 40, series: 15) };
         if (withFiles) app.Fakes.CreateFiles(app._mediaDirectory);
-        app._fakeServices = FakeServiceEndpoints.CreateApp(["--urls", "http://127.0.0.1:0", "--Logging:LogLevel:Default", "Warning"], app.Fakes);
-        await app._fakeServices.StartAsync();
+        app._fakeServices = await StartServicesAsync(app.Fakes);
         return app;
+    }
+
+    private static async Task<WebApplication> StartServicesAsync(FakeLibrary library)
+    {
+        var services = FakeServiceEndpoints.CreateApp(["--urls", "http://127.0.0.1:0", "--Logging:LogLevel:Default", "Warning"], library);
+        await services.StartAsync();
+        return services;
+    }
+
+    /// <summary>Connects a second server of the same kind, with a library of its own.</summary>
+    public async Task AddOtherAsync(FakeLibrary library, string type)
+    {
+        library.MediaRoot = Fakes.MediaRoot;
+        _others.Add(await StartServicesAsync(library));
+        await AddServicesAsync([type], _others[^1].Urls.Single(), " 2");
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder
@@ -116,8 +134,25 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
 
     public Task<List<string>> ActivityTitlesAsync() => QueryAsync(db => db.Activities.OrderBy(a => a.Id).Select(a => a.Title).ToListAsync());
 
+    /// <summary>What a page sends of something that was chosen on it. Whoever chose it saw it like this.</summary>
+    public static object Chosen(TorrentRecord record) => new { clientId = record.ServiceConnectionId, hash = record.Hash, seen = TorrentJudge.SeenOf(record) };
+    public static object Chosen(Leftover leftover) => new { path = leftover.Path, seen = LeftoverCheck.SeenOf(leftover) };
+    public static object Chosen(LibraryItemDto item, params int[] seasons) => new { id = item.Id, seasons = seasons.Length == 0 ? null : seasons, seen = item.Seen };
+
+    /// <summary>A job for a title as it is known right now.</summary>
+    public Task AddJobAsync(int itemId, int? ruleId, string title = "Remove it") => ChangeAsync(async db =>
+    {
+        var item = await db.MediaItems.AsNoTracking().SingleAsync(m => m.Id == itemId);
+        db.Jobs.Add(JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.SeenOf(item), item.Kind, item.Title, null, ruleId), title, "Test", "Schedule", ruleId is { } id ? TitleRules.GroupOf(id) : "test"));
+    });
+
+    /// <summary>What a page sends along to make a rule automatic: everything that was in the list.</summary>
+    public async Task<List<string>> ConfirmAsync(HttpClient client, MediaKind kind, IEnumerable<int> ids) => (await GetLibraryAsync(client, kind)).Items.Where(item => ids.Contains(item.Id)).Select(item => item.Seen).ToList();
+
     /// <summary>Adds a service straight to the database, so the background sync does not start by itself.</summary>
-    public async Task AddServicesAsync(params string[] types)
+    public Task AddServicesAsync(params string[] types) => AddServicesAsync(types, FakeUrl, "");
+
+    private async Task AddServicesAsync(string[] types, string url, string ending)
     {
         var secrets = Services.GetRequiredService<Infrastructure.SecretProtector>();
         await using var db = await Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
@@ -125,7 +160,7 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
         var secret = secrets.Protect(FakeServiceEndpoints.Secret);
         db.ServiceConnections.AddRange(types.Select(type => new ServiceConnection
         {
-            Type = type, Name = type, Url = $"{FakeUrl}/{type}", EncryptedApiKey = type is "qbittorrent" or "nzbget" ? null : secret, Username = FakeServiceEndpoints.Secret, EncryptedPassword = secret
+            Type = type, Name = type + ending, Url = $"{url}/{type}", EncryptedApiKey = type is "qbittorrent" or "nzbget" ? null : secret, Username = FakeServiceEndpoints.Secret, EncryptedPassword = secret
         }));
         await db.SaveChangesAsync();
     }
@@ -144,7 +179,7 @@ public sealed class TestApp : WebApplicationFactory<LibrarySync>
     {
         _logger.IsStopping = true;
         await base.DisposeAsync();
-        if (_fakeServices is not null) await _fakeServices.DisposeAsync();
+        foreach (var services in _others.Append(_fakeServices).OfType<WebApplication>()) await services.DisposeAsync();
         SqliteConnection.ClearAllPools();
         Directory.Delete(_configDirectory, true);
         Directory.Delete(_mediaDirectory, true);

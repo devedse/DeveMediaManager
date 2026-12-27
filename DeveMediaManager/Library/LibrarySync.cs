@@ -14,11 +14,11 @@ namespace DeveMediaManager.Library;
 /// an answer that can't be right, what it provided last time stays: a problem elsewhere must never make it look as if
 /// titles are gone or as if nobody watched them.
 /// </summary>
-public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceChecker checker, PosterStore posters, ImportHistory imports, TimeProvider time)
+public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceChecker checker, PosterStore posters, ImportHistory imports, ListState lists, TimeProvider time)
 {
     public const string SyncedAtSetting = "LibrarySyncedAt";
     public const string AttemptedAtSetting = "LibraryAttemptedAt";
-    private const int EpisodeRequestsAtOnce = 6;
+    private const int RequestsAtOnce = 6;
 
     /// <summary>From this number of plays on, losing a big part of them at once is seen as a mistake.</summary>
     private const int ManyPlays = 20;
@@ -44,6 +44,8 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
 
         if (kinds.Count == 1) await log.InfoAsync($"Only {(kinds.Contains(MediaKind.Movie) ? "movies" : "series")}, because the other page is turned off");
         await checker.CheckAllAsync(ct);
+        var inputs = new Dictionary<MediaKind, string>(); // What someone changes from here on isn't part of what this finds.
+        foreach (var kind in kinds) inputs[kind] = await lists.GetInputsAsync(FeatureCatalog.For(kind), ct);
 
         var (added, removed) = await SyncLibrariesAsync(kinds, log, ct);
         var servers = await SyncMediaServersAsync(kinds, log, ct);
@@ -59,6 +61,9 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         await People.UnifyAsync(db, detailedSources, ct);
         await MarkDuplicatesAsync(detailedSources, log, ct);
         await FinishAsync(ct);
+        var failing = (await db.ServiceConnections.AsNoTracking().ToListAsync(ct)).Where(c => _problems.ContainsKey(c.Id)).ToList();
+        foreach (var (kind, value) in inputs)
+            if (!failing.Any(c => lists.IsAbout(c, FeatureCatalog.For(kind)))) await lists.SetAsync(FeatureCatalog.For(kind), value);
 
         var total = await db.MediaItems.Where(m => kinds.Contains(m.Kind)).SumAsync(m => m.SizeBytes, ct);
         var count = await db.MediaItems.CountAsync(m => kinds.Contains(m.Kind), ct);
@@ -81,6 +86,8 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
                 var all = (await source.Integration.GetLibraryAsync(service, ct)).DistinctBy(e => e.ExternalId).ToList();
                 var onDisk = all.Where(e => e.SizeBytes > 0).ToDictionary(e => e.ExternalId);
                 if (onDisk.Count == 0 && existing.Count > 0) throw SuddenlyEmpty(name, Titles(existing.Count, kind));
+                var ids = all.Select(e => e.ExternalId).ToHashSet();
+                await CheckMissingAsync(source, service, existing.Values.Where(m => !ids.Contains(m.ExternalId)), ct);
                 foreach (var entry in all.Where(e => e.SizeBytes <= 0))
                 {
                     var item = new MediaItem { Id = _withoutFiles.Count + 1, Kind = kind, Title = entry.Title, SortTitle = entry.SortTitle };
@@ -112,6 +119,19 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
         }
 
         return (added, removed);
+    }
+
+    /// <summary>
+    /// What isn't in the list anymore was removed there, or the list isn't complete. Radarr and Sonarr don't tell how long it
+    /// has to be, so this asks about each title. One that only seems to be gone would lose its tags, which can protect it.
+    /// </summary>
+    private static async Task CheckMissingAsync(ConfiguredService<ILibrarySource> source, ServiceEndpoint service, IEnumerable<MediaItem> missing, CancellationToken ct)
+    {
+        foreach (var chunk in missing.Chunk(RequestsAtOnce))
+        {
+            var found = await Task.WhenAll(chunk.Select(async item => (item.Title, IsThere: await source.Integration.FindTitleAsync(service, item.Kind, item.ExternalId, ct) is not null)));
+            if (found.FirstOrDefault(item => item.IsThere).Title is { } title) throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} left {title} out of its list, although it still has it. So that list isn't complete.");
+        }
     }
 
     /// <param name="isManager">
@@ -211,19 +231,23 @@ public sealed class LibrarySync(AppDbContext db, ServiceStore services, ServiceC
     private async Task SyncEpisodesAsync(ConfiguredService<ILibrarySource> source, IActivityLog log, CancellationToken ct)
     {
         // The start changes when a new version of this app keeps something else of the episodes.
-        static string Version(MediaItem item) => "2 " + string.Join(' ', item.Seasons.Where(s => s.EpisodeFileCount > 0).OrderBy(s => s.SeasonNumber).Select(s => $"{s.SeasonNumber}:{s.EpisodeFileCount}:{s.SizeBytes}"));
+        static string Version(MediaItem item) => "3 " + string.Join(' ', item.Seasons.Where(s => s.EpisodeFileCount > 0).OrderBy(s => s.SeasonNumber).Select(s => $"{s.SeasonNumber}:{s.EpisodeFileCount}:{s.SizeBytes}"));
 
         var changed = (await db.MediaItems.Include(m => m.Seasons).Where(m => m.ServiceConnectionId == source.Connection.Id).ToListAsync(ct)).Where(m => m.EpisodesVersion != Version(m)).ToList();
         await ReadAsync(source, log, "Which episodes are on disk may be a bit behind for some series.", async service =>
         {
-            foreach (var chunk in changed.Chunk(EpisodeRequestsAtOnce))
+            foreach (var chunk in changed.Chunk(RequestsAtOnce))
             {
                 var results = await Task.WhenAll(chunk.Select(async item => (item, Episodes: await source.Integration.GetEpisodesAsync(service, item.ExternalId, ct))));
                 foreach (var (item, episodes) in results)
                 {
                     foreach (var season in item.Seasons) season.EpisodesOnDisk = EpisodesOf(episodes, season.SeasonNumber);
                     ApplyVideoDetails(item, episodes);
-                    item.EpisodesVersion = Version(item);
+                    // One that just came in, or that has no episode yet, isn't in here. Then nobody knows how new the newest one
+                    // is, and no rule may find the series because it seems old.
+                    var isComplete = episodes.Sum(e => e.SizeBytes) == item.SizeBytes;
+                    if (!isComplete) item.NewestEpisodeAt = null;
+                    item.EpisodesVersion = isComplete ? Version(item) : null;
                 }
 
                 await db.SaveChangesAsync(ct);

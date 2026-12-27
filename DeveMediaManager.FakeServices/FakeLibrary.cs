@@ -11,6 +11,9 @@ public record FakeSeason(int Number, int Episodes, IReadOnlyList<int> OnDisk, lo
 {
     /// <summary>When it came in. Null when that was together with the series.</summary>
     public DateTime? AddedAt { get; init; }
+
+    /// <summary>The size of each file. Together they are exactly the size of the season, because that is how Sonarr counts.</summary>
+    public long FileBytes => OnDisk.Count == 0 ? 0 : SizeBytes / OnDisk.Count;
 }
 
 /// <param name="IsManaged">False when it was copied to the media server by hand, so Radarr or Sonarr doesn't know it.</param>
@@ -40,7 +43,10 @@ public record FakeTitle(int Id, bool IsMovie, bool IsManaged, string Title, int 
 
     /// <summary>Where its folder is. A service can have its titles in more than one place.</summary>
     public string Root { get; init; } = !IsMovie ? "/media/tv" : IsManaged ? "/media/movies" : "/media/home-videos";
-    public string Folder => IsMovie ? $"{Root}/{Title} ({Year})" : $"{Root}/{Title}";
+    public string Folder => $"{Root}/{FolderName ?? (IsMovie ? $"{Title} ({Year})" : Title)}";
+
+    /// <summary>When that isn't just its title. A title that gets another name stays in the same folder.</summary>
+    public string? FolderName { get; init; }
     public string Quality => Is4K ? "Bluray-2160p" : IsBluray ? "Bluray-1080p" : "WEBDL-1080p";
     public string MovieFile => $"{Folder}/{Title} ({Year}) {Quality}.mkv";
     public string EpisodeFile(int season, int episode) => $"{Folder}/Season {season:00}/{Title} - S{season:00}E{episode:00}.mkv";
@@ -120,6 +126,9 @@ public enum FakeFault
     /// <summary>It takes its time for every answer.</summary>
     Slow,
 
+    /// <summary>Its error repeats what it was asked, with the key in it.</summary>
+    Talkative,
+
     /// <summary>The disk with its files isn't there. It still says that removing something went well, and forgets it.</summary>
     NoDisk
 }
@@ -159,6 +168,12 @@ public sealed partial class FakeLibrary
     /// <summary>Makes a service misbehave, by its path, e.g. "radarr".</summary>
     public ConcurrentDictionary<string, FakeFault> Faults { get; } = [];
 
+    /// <summary>For what happens exactly while a service is asked for something, such as "GET /radarr/api/v3/queue".</summary>
+    public Action<string>? OnRequest { get; set; }
+
+    /// <summary>How the media server is recognized, also when it is at another address.</summary>
+    public string PlexServerId { get; init; } = "0123456789abcdef0123456789abcdef01234567";
+
     internal ConcurrentDictionary<string, bool> Waiting { get; } = [];
 
     /// <summary>Whether someone waits for an answer of a slow service.</summary>
@@ -187,7 +202,7 @@ public sealed partial class FakeLibrary
                 if (i % 6 == 1 && season.Number == 1 && made.Count > 1) onDisk = [];
                 if (i % 5 == 2 && season.Number == made.Count) onDisk = onDisk.SkipLast(3);
                 var episodes = onDisk.ToList();
-                return new FakeSeason(season.Number, season.Episodes, episodes, (long)(episodes.Count * (is4K ? 5.5 : 1.7) * (0.7 + random.NextDouble() * 0.6) * Gigabyte));
+                return new FakeSeason(season.Number, season.Episodes, episodes, episodes.Count * (long)((is4K ? 5.5 : 1.7) * (0.7 + random.NextDouble() * 0.6) * Gigabyte));
             }).ToList();
             // Of a few, the newest season came in long after the rest.
             if (i % 7 == 3 && seasons.Count > 2) seasons[^1] = seasons[^1] with { AddedAt = addedAt.AddDays((now - addedAt).TotalDays * 0.8) };

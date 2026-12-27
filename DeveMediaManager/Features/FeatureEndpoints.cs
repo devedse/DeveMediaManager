@@ -9,6 +9,7 @@ using DeveMediaManager.Jobs;
 using DeveMediaManager.Leftovers;
 using DeveMediaManager.Library;
 using DeveMediaManager.Removal;
+using DeveMediaManager.Torrents;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeveMediaManager.Features;
@@ -39,8 +40,8 @@ public static class FeatureEndpoints
     public record FeatureDto(string Key, string Name, bool Enabled, int? MinimumPercent, RemovalMode? Mode, object? Options, string? PausedBecause);
 
     /// <summary>What is null stays as it is.</summary>
-    /// <param name="Confirmed">With Auto: how much was in the list that someone agreed to.</param>
-    public record FeatureUpdate(bool Enabled, int? MinimumPercent = null, RemovalMode? Mode = null, JsonElement? Options = null, int? Confirmed = null);
+    /// <param name="Confirmed">With Auto: what was in the list that someone agreed to.</param>
+    public record FeatureUpdate(bool Enabled, int? MinimumPercent = null, RemovalMode? Mode = null, JsonElement? Options = null, IReadOnlyList<string>? Confirmed = null);
 
     public static async Task<bool> IsEnabledAsync(this AppDbContext db, FeatureDefinition feature, CancellationToken ct) => (await db.GetSettingAsync(feature, ct)).Enabled;
 
@@ -61,7 +62,7 @@ public static class FeatureEndpoints
         api.MapPut("/features/{key}", SaveAsync);
     }
 
-    private static async Task<IResult> SaveAsync(string key, FeatureUpdate update, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities, SyncWorker sync, JobQueue jobs, LeftoverCheck leftovers, DuplicateFinder duplicates, AutoPauser pauser, CancellationToken ct)
+    private static async Task<IResult> SaveAsync(string key, FeatureUpdate update, AppDbContext db, ClaimsPrincipal user, IActivityRunner activities, SyncWorker sync, JobQueue jobs, LeftoverCheck leftovers, DuplicateFinder duplicates, ListState lists, AutoPauser pauser, CancellationToken ct)
     {
         IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
         if (FeatureCatalog.All.FirstOrDefault(f => f.Key == key) is not { } feature) return Results.NotFound();
@@ -90,10 +91,12 @@ public static class FeatureEndpoints
         {
             // Other settings can find other things, and that has to be seen first.
             if (hasNewOptions) return Problem("Save the other settings first, and look at what it would do before you make it automatic.");
-            var ready = feature == FeatureCatalog.Leftovers ? await db.Leftovers.CountAsync(leftover => leftover.CanGo, ct) : await db.DuplicateSets.CountAsync(set => set.State == DuplicateState.Found, ct);
             if (update.Confirmed is not { } confirmed) return Problem("Look at what it would do before you make it automatic.");
-            if (ready > confirmed) return Problem($"By now {Text.Count(ready, "item")} can go, instead of {Text.Number(confirmed)}. Look at the list again.");
-            setting.Auto.Confirm(ready);
+            if (!await lists.IsCurrentAsync(feature, ct)) return Problem("Something changed since the last check, so this list can be different now. Check again first, and then look at it.");
+            var ready = feature == FeatureCatalog.Leftovers ? (await db.Leftovers.AsNoTracking().Where(leftover => leftover.CanGo).ToListAsync(ct)).Select(LeftoverCheck.SeenOf).ToList()
+                : (await db.DuplicateSets.AsNoTracking().Where(set => set.State == DuplicateState.Found).ToListAsync(ct)).Select(DuplicateFinder.SeenOf).ToList();
+            if (ready.Except(confirmed).Count() is > 0 and var unseen) return Problem($"The list changed since you looked at it: {Text.Count(unseen, "item")} in it {(unseen == 1 ? "is" : "are")} new or different. Look at it again.");
+            setting.Auto.Confirm(ready.Count);
         }
 
         (setting.Enabled, setting.Mode) = (update.Enabled, mode);
@@ -104,7 +107,9 @@ public static class FeatureEndpoints
         if (setting.MinimumPercent != oldPercent) await pauser.PauseForPlaysAsync(feature == FeatureCatalog.Movies ? MediaKind.Movie : MediaKind.Series, user.UserName(), ct);
         if (options is TorrentOptions torrents && torrents.PartlyUsedGigabytes < ((TorrentOptions)oldOptions!).PartlyUsedGigabytes) await pauser.PauseForPartlyUsedAsync(user.UserName(), ct);
         await db.SaveChangesAsync(ct);
-        if (mode == RemovalMode.Manual || !setting.Enabled) await jobs.CancelAsync(feature == FeatureCatalog.Leftovers ? LeftoverCheck.Group : feature == FeatureCatalog.Duplicates ? DuplicateFinder.Group : "", ct);
+        if (mode == RemovalMode.Manual || !setting.Enabled) await CancelAsync(feature, setting.Enabled, db, jobs, ct);
+        // Nothing looks for changes while it is off, so by the time it is turned on again the list says nothing anymore.
+        if (!setting.Enabled) await lists.SetAsync(feature, null);
 
         var reason = $"Changed on the {feature.Name} page";
         Task RecordAsync(string title, string summary) => activities.RecordAsync(new(ActivityKind.Settings, title, reason, user.UserName()), summary);
@@ -127,6 +132,17 @@ public static class FeatureEndpoints
 
         if (mode == RemovalMode.Auto && oldMode != RemovalMode.Auto) await (feature == FeatureCatalog.Leftovers ? leftovers.RunAutoAsync(null, ct) : duplicates.RunAutoAsync(ct));
         return Results.NoContent();
+    }
+
+    /// <summary>Forgets what still waits to be removed by itself. Turning off the page also stops the rules on it.</summary>
+    private static async Task CancelAsync(FeatureDefinition feature, bool isOn, AppDbContext db, JobQueue jobs, CancellationToken ct)
+    {
+        List<string> groups = feature == FeatureCatalog.Leftovers ? [LeftoverCheck.Group] : feature == FeatureCatalog.Duplicates ? [DuplicateFinder.Group]
+            : isOn ? []
+            : feature == FeatureCatalog.Torrents ? (await db.TrackerRules.Select(rule => rule.Tracker).ToListAsync(ct)).Select(TorrentCheck.GroupOf).ToList()
+            : feature == FeatureCatalog.Downloads ? []
+            : (await db.TitleRules.Where(rule => rule.Kind == (feature == FeatureCatalog.Movies ? MediaKind.Movie : MediaKind.Series)).Select(rule => rule.Id).ToListAsync(ct)).Select(TitleRules.GroupOf).ToList();
+        foreach (var group in groups) await jobs.CancelAsync(group, ct);
     }
 
     private static string Describe(FeatureOptions options) => options switch

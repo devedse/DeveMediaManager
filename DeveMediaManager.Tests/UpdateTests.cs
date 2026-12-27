@@ -33,4 +33,33 @@ public class UpdateTests
             File.Delete(file);
         }
     }
+
+    /// <summary>What was imported before doesn't have the whole path yet. The next sync fills it in; until then it isn't known.</summary>
+    [TestMethod]
+    public async Task Rules_and_imports_of_the_version_before_stay()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options);
+            await db.GetService<IMigrator>().MigrateAsync("20261226165434_Cleanup");
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "ImportRecords" ("ServiceConnectionId", "ExternalId", "DownloadId", "SourceTitle", "FileName", "ImportedAt") VALUES (1, 7, 'ABC', 'A.Title.2001', 'a.title.mkv', '2026-01-01 00:00:00');
+                INSERT INTO "TitleRules" ("Name", "Kind", "FiltersJson", "Mode", "CreatedAt", "Auto_Confirmed", "Auto_PausedBecause") VALUES ('Old movies', 'Movie', '{{}}', 'Auto', '2026-01-01 00:00:00', 3, 'Something'), ('By hand', 'Series', '{{}}', 'Manual', '2026-01-01 00:00:00', 0, NULL);
+                INSERT INTO "Jobs" ("Kind", "PayloadJson", "Title", "Reason", "TriggeredBy", "GroupKey", "CreatedAt") VALUES ('RemoveTitle', '{{"itemId":1}}', 'Remove A Title', 'Chosen by hand', 'demo', 'by-hand:1', '2026-01-01 00:00:00');
+                """);
+            await db.Database.MigrateAsync();
+            Assert.IsFalse(db.Database.HasPendingModelChanges(), "the last migration has everything that the code has");
+            var record = await db.ImportRecords.SingleAsync();
+            Assert.AreEqual(("ABC", "a.title.mkv", null), (record.DownloadId, record.FileName, record.FilePath));
+            var rules = await db.TitleRules.OrderBy(r => r.Id).ToListAsync();
+            Assert.AreEqual((RemovalMode.Auto, 3, "Something"), (rules[0].Mode, rules[0].Auto.Confirmed, rules[0].Auto.PausedBecause));
+            Assert.AreEqual(RemovalMode.Manual, rules[1].Mode);
+            Assert.AreEqual("Remove A Title", (await db.Jobs.SingleAsync()).Title);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using DeveMediaManager.Accounts;
 using DeveMediaManager.Activities;
 using DeveMediaManager.Data;
+using DeveMediaManager.Features;
 using DeveMediaManager.Infrastructure;
 using DeveMediaManager.Jobs;
 using DeveMediaManager.Library;
@@ -15,8 +16,8 @@ public static class RemovalEndpoints
 {
     public record RuleDto(int Id, string Name, JsonElement Filters, RemovalMode Mode, string? PausedBecause, DateTime? LastRunAt, string? LastResult);
 
-    /// <param name="Confirmed">With Auto: how many titles were in the list that someone agreed to.</param>
-    public record RuleUpdate(string Name, JsonElement Filters, RemovalMode Mode, int? Confirmed);
+    /// <param name="Confirmed">With Auto: what was in the list that someone agreed to.</param>
+    public record RuleUpdate(string Name, JsonElement Filters, RemovalMode Mode, IReadOnlyList<string>? Confirmed);
     public record PreviewRequest(JsonElement Filters, int? RuleId);
 
     /// <param name="Mistake">Why these filters can't be automatic.</param>
@@ -28,7 +29,8 @@ public static class RemovalEndpoints
     public record KeptDto(int Id, int RuleId, string Title, string KeptBy, DateTime KeptAt, IReadOnlyList<int> ItemIds);
 
     /// <param name="Seasons">Null or empty for the whole title.</param>
-    public record RemoveItem(int Id, int[]? Seasons);
+    /// <param name="Seen">What was known about it when someone chose it, as the library gave it.</param>
+    public record RemoveItem(int Id, int[]? Seasons, string? Seen);
     public record RemoveRequest(IReadOnlyList<RemoveItem> Items);
 
     public static void MapRemovalEndpoints(this RouteGroupBuilder api)
@@ -36,10 +38,10 @@ public static class RemovalEndpoints
         var rules = api.MapGroup("/title-rules");
         rules.MapGet("/{kind}", async (MediaKind kind, AppDbContext db, CancellationToken ct) => (await db.TitleRules.AsNoTracking().Where(r => r.Kind == kind).OrderBy(r => r.Id).ToListAsync(ct)).Select(ToDto));
         rules.MapPost("/{kind}/preview", PreviewAsync);
-        rules.MapPost("/{kind}", (MediaKind kind, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules titleRules, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, TimeProvider time, CancellationToken ct) =>
-            SaveAsync(new TitleRule { Kind = kind, Name = "", FiltersJson = "", CreatedAt = time.GetUtcNow().UtcDateTime }, update, db, jobs, titleRules, sync, activities, user, ct));
-        rules.MapPut("/{id:int}", async (int id, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules titleRules, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
-            await db.TitleRules.FirstOrDefaultAsync(r => r.Id == id, ct) is { } rule ? await SaveAsync(rule, update, db, jobs, titleRules, sync, activities, user, ct) : Results.NotFound());
+        rules.MapPost("/{kind}", (MediaKind kind, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules titleRules, ListState lists, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, TimeProvider time, CancellationToken ct) =>
+            SaveAsync(new TitleRule { Kind = kind, Name = "", FiltersJson = "", CreatedAt = time.GetUtcNow().UtcDateTime }, update, db, jobs, titleRules, lists, sync, activities, user, ct));
+        rules.MapPut("/{id:int}", async (int id, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules titleRules, ListState lists, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
+            await db.TitleRules.FirstOrDefaultAsync(r => r.Id == id, ct) is { } rule ? await SaveAsync(rule, update, db, jobs, titleRules, lists, sync, activities, user, ct) : Results.NotFound());
         rules.MapDelete("/{id:int}", async (int id, AppDbContext db, JobQueue jobs, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct) =>
         {
             if (await db.TitleRules.FirstOrDefaultAsync(r => r.Id == id, ct) is not { } rule) return Results.NotFound();
@@ -77,14 +79,16 @@ public static class RemovalEndpoints
 
     private static IResult Problem(string message) => Results.Problem(message, statusCode: StatusCodes.Status400BadRequest);
 
-    private static async Task<IResult> PreviewAsync(MediaKind kind, PreviewRequest request, TitleRules rules, CancellationToken ct)
+    private const string NotCurrent = "A service or this page was changed after the last sync, so this list can be different soon. Sync first, and then look at it again.";
+
+    private static async Task<IResult> PreviewAsync(MediaKind kind, PreviewRequest request, ListState lists, TitleRules rules, CancellationToken ct)
     {
         try
         {
             var filter = TitleFilter.Parse(request.Filters, kind);
             var match = await rules.FindAsync(kind, filter, request.RuleId, ct);
             return Results.Ok(new PreviewDto(match.Items.Select(i => i.Id).ToList(), match.Items.Sum(i => i.SizeBytes), match.Uncertain.Select(i => i.Id).ToList(), match.Kept,
-                TitleRules.FindMistake(filter) ?? filter.FindMissingExclusion(match.All), await rules.FindProblemAsync(kind, filter, ct)));
+                TitleRules.FindMistake(filter) ?? filter.FindMissingExclusion(match.All) ?? (await lists.IsCurrentAsync(FeatureCatalog.For(kind), ct) ? null : NotCurrent), await rules.FindProblemAsync(kind, filter, ct)));
         }
         catch (FormatException ex)
         {
@@ -92,7 +96,7 @@ public static class RemovalEndpoints
         }
     }
 
-    private static async Task<IResult> SaveAsync(TitleRule rule, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules rules, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct)
+    private static async Task<IResult> SaveAsync(TitleRule rule, RuleUpdate update, AppDbContext db, JobQueue jobs, TitleRules rules, ListState lists, SyncWorker sync, IActivityRunner activities, ClaimsPrincipal user, CancellationToken ct)
     {
         var name = update.Name?.Trim() ?? "";
         if (name.Length is 0 or > 60) return Problem("Give the rule a name of at most 60 characters.");
@@ -118,8 +122,9 @@ public static class RemovalEndpoints
             if (before != RemovalMode.Auto || hasChanged || (rule.Auto.PausedBecause is not null && update.Confirmed is not null))
             {
                 if (update.Confirmed is not { } confirmed) return Problem("Look at what it would remove before you make it automatic.");
+                if (!await lists.IsCurrentAsync(FeatureCatalog.For(rule.Kind), ct)) return Problem(NotCurrent);
                 var match = await rules.FindAsync(rule.Kind, filter, rule.Id, ct);
-                if (match.Items.Count > confirmed) return Problem($"It finds {Text.Count(match.Items.Count, "title")} by now, instead of {Text.Number(confirmed)}. Look at the list again.");
+                if (match.Items.Select(item => item.Seen).Except(confirmed).Count() is > 0 and var unseen) return Problem($"The list changed since you looked at it: {Text.Count(unseen, "title")} in it {(unseen == 1 ? "is" : "are")} new or different. Look at it again.");
                 rule.Auto.Confirm(match.Items.Count);
             }
         }
@@ -177,6 +182,7 @@ public static class RemovalEndpoints
         var items = kinds.Count == 0 ? [] : (await library.GetAsync(kinds[0], null, ct)).Items.Where(i => ids.Contains(i.Id)).ToDictionary(i => i.Id);
         if (items.Count != ids.Count) return Problem("Some of these titles are gone already. Look at the list again.");
         if (items.Values.FirstOrDefault(i => i.KeptFrom.Contains(KeptTitle.EveryRule)) is { } kept) return Problem($"{kept.Title} is excluded. Take it off that list first.");
+        if (request.Items.FirstOrDefault(i => items[i.Id].Seen != i.Seen) is { } changed) return Problem($"What is known about {items[changed.Id].Title} changed since you looked at it. Look at the list again.");
 
         var group = $"by-hand:{Guid.NewGuid():N}";
         var added = await jobs.AddAsync(request.Items.Select(chosen =>

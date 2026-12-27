@@ -15,9 +15,6 @@ public sealed class MediaDisk(IConfiguration configuration, TimeProvider time)
     /// <summary>For who only wants to know which folders there are.</summary>
     public static readonly TimeSpan OldestForFolders = TimeSpan.FromHours(6);
 
-    /// <summary>For who wants to know whether something points to a file.</summary>
-    public static readonly TimeSpan OldestForLinks = TimeSpan.FromMinutes(30);
-
     /// <summary>What the storage itself or a recycle bin puts in between. Nothing in there belongs to a title or a download.</summary>
     private static readonly HashSet<string> Ignored = new(StringComparer.OrdinalIgnoreCase) { "@eaDir", "#recycle", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "System Volume Information", "lost+found", ".snapshots", ".zfs" };
 
@@ -96,6 +93,94 @@ public sealed class MediaDisk(IConfiguration configuration, TimeProvider time)
         }
     }
 
+    /// <summary>
+    /// The disk as it is right now, for who is about to remove something. It looks in every folder, but only asks about the
+    /// files that are new and the ones it is about, so it takes seconds where a scan can take minutes.
+    /// </summary>
+    /// <param name="closely">The files and folders it is about. These are looked at again completely, with every other name they have.</param>
+    /// <exception cref="DiskException">When there is no media folder.</exception>
+    public async Task<DiskScan> RefreshAsync(IEnumerable<string> closely, CancellationToken ct)
+    {
+        await _scanning.WaitAsync(ct);
+        try
+        {
+            if (!IsThere) throw new DiskException("The folder with your media isn't connected to this app, or it is empty.");
+            var now = time.GetUtcNow().UtcDateTime;
+            var last = _last is { } scan && now >= scan.At && now - scan.At < OldestForFolders ? scan : null;
+            if (last is null) _isOutdated = false;
+            return _last = await Task.Run(() => last is not null && OperatingSystem.IsLinux() ? Refresh(last, closely.ToList(), ct) : Scan(now, ct), ct);
+        }
+        finally
+        {
+            _scanning.Release();
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    private DiskScan Refresh(DiskScan last, List<string> closely, CancellationToken ct)
+    {
+        var (files, folders, unreadable, links, fresh) = (new Dictionary<string, DiskFile>(), new List<string>(), new List<string>(), new List<SymbolicLink>(), new HashSet<string>());
+        var mounts = ReadMounts();
+        void Look(string path)
+        {
+            if (!fresh.Add(path)) return;
+            files.Remove(path);
+            if (FileFacts.Read(path) is { } facts) files[path] = ToFile(path, facts, mounts);
+        }
+
+        var waiting = new Stack<string>([Root]);
+        while (waiting.TryPop(out var folder))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                foreach (var (name, kind) in FileFacts.ReadNames(folder))
+                {
+                    if (IsIgnored(name)) continue;
+                    var path = Path.Combine(folder, name);
+                    if (kind == EntryKind.Folder)
+                    {
+                        waiting.Push(path);
+                        folders.Add(path);
+                    }
+                    else if (kind == EntryKind.Link && new FileInfo(path).LinkTarget is { } target) links.Add(ToLink(path, target));
+                    else if (kind == EntryKind.File && last.Find(path) is { } known) files[path] = known;
+                    else if (kind == EntryKind.File) Look(path);
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                if (Directory.Exists(folder)) unreadable.Add(folder);
+            }
+        }
+
+        void LookAgain(IEnumerable<string> paths)
+        {
+            foreach (var path in paths)
+            {
+                try
+                {
+                    Look(path);
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+                {
+                    unreadable.Add(Path.GetDirectoryName(path)!);
+                }
+            }
+        }
+
+        LookAgain(closely.SelectMany(last.FilesIn).Select(file => file.Path).Concat(closely));
+        // A name that came or went also changes how many names the others have.
+        var touched = fresh.Select(files.GetValueOrDefault).OfType<DiskFile>().Concat(last.Files.Where(file => !files.ContainsKey(file.Path) || fresh.Contains(file.Path))).Select(file => file.FileId).ToHashSet();
+        LookAgain(files.Values.Where(file => touched.Contains(file.FileId)).Select(file => file.Path).ToList());
+        return new DiskScan(last.At, Root, files.Values, folders, unreadable, links);
+    }
+
+    private static DiskFile ToFile(string path, FileFacts facts, List<string> mounts) => new(path, $"{facts.Disk} {mounts.FirstOrDefault(mount => DiskScan.IsIn(path, mount))}", facts);
+
+    /// <summary>What it points to is found where it is. That something points to it is a reason to keep it.</summary>
+    private static SymbolicLink ToLink(string path, string target) => new(path, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target, Path.GetDirectoryName(path)!)));
+
     private DiskScan Scan(DateTime now, CancellationToken ct)
     {
         var files = new List<DiskFile>();
@@ -114,8 +199,7 @@ public sealed class MediaDisk(IConfiguration configuration, TimeProvider time)
                     if (IsIgnored(entry.Name)) continue;
                     if (entry.LinkTarget is { } target)
                     {
-                        // What it points to is found where it is. That something points to it is a reason to keep it.
-                        links.Add(new SymbolicLink(entry.FullName, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target, folder))));
+                        links.Add(ToLink(entry.FullName, target));
                         continue;
                     }
 
@@ -126,7 +210,7 @@ public sealed class MediaDisk(IConfiguration configuration, TimeProvider time)
                     }
                     else if (FileFacts.Read(entry.FullName) is { } facts)
                     {
-                        files.Add(new DiskFile(entry.FullName, $"{facts.Disk} {mounts.FirstOrDefault(mount => DiskScan.IsIn(entry.FullName, mount))}", facts));
+                        files.Add(ToFile(entry.FullName, facts, mounts));
                     }
                 }
             }

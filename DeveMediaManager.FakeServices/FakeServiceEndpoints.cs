@@ -10,7 +10,7 @@ namespace DeveMediaManager.FakeServices;
 public static partial class FakeServiceEndpoints
 {
     public const string Secret = "demo";
-    private const string PlexServerId = "0123456789abcdef0123456789abcdef01234567";
+    private const long PieceBytes = 4 << 20;
 
     public static WebApplication CreateApp(string[] args, FakeLibrary library)
     {
@@ -20,6 +20,7 @@ public static partial class FakeServiceEndpoints
         var app = builder.Build();
         app.Use(async (http, next) =>
         {
+            library.OnRequest?.Invoke($"{http.Request.Method} {http.Request.Path}");
             var service = http.Request.Path.Value!.Split('/').ElementAtOrDefault(1) ?? "";
             if (library.Faults.TryGetValue(service, out var fault) && fault is FakeFault.Down or FakeFault.Moved)
             {
@@ -67,7 +68,7 @@ public static partial class FakeServiceEndpoints
         MapServarr(app, library, isMovie: true);
         MapServarr(app, library, isMovie: false);
         MapPlex(app, library);
-        MapPlexTv(app);
+        MapPlexTv(app, library);
         MapTautulli(app, library);
         MapSeerr(app, library);
         MapQBittorrent(app, library);
@@ -88,7 +89,7 @@ public static partial class FakeServiceEndpoints
         api.MapGet("/tag", () => FakeLibrary.TagNames.Select((label, index) => new { id = index + 1, label }));
         api.MapGet($"/{resource}", () => library.Has(path, FakeFault.Empty) ? Results.Json(Array.Empty<object>())
             : library.Has(path, FakeFault.Odd) ? Results.Json(new { message = "Loading" })
-            : Results.Json(Titles().Select(t => isMovie ? ToMovie(t) : ToSeries(t, library)).Append(ToWanted(isMovie))));
+            : Results.Json(Titles().Skip(library.Has(path, FakeFault.Incomplete) ? Titles().Count() / 2 : 0).Select(t => isMovie ? ToMovie(t) : ToSeries(t, library)).Append(ToWanted(isMovie))));
         api.MapGet("/mediacover/{id:int}/{file}", (int id) => Titles().FirstOrDefault(t => t.Id == id) is { } title ? Results.Text(DrawPoster(title), "image/svg+xml") : Results.NotFound());
         api.MapGet($"/{resource}/{{id:int}}", (int id) => Titles().FirstOrDefault(t => t.Id == id) is { } title ? Results.Json(isMovie ? ToMovie(title) : ToSeries(title, library)) : Results.Json(new { message = "NotFound" }, statusCode: 404));
         api.MapDelete($"/{resource}/{{id:int}}", (int id, bool deleteFiles, bool? addImportExclusion, bool? addImportListExclusion) =>
@@ -119,7 +120,7 @@ public static partial class FakeServiceEndpoints
         });
         if (isMovie)
         {
-            api.MapGet("/moviefile", (int movieId) => Titles().Where(t => t.Id == movieId).Select(t => new { id = t.Id, movieId, path = t.MovieFile, size = t.SizeBytes }));
+            api.MapGet("/moviefile", (int movieId) => Titles().Where(t => t.Id == movieId).Select(t => new { id = t.Id, movieId, path = t.MovieFile, size = t.SizeBytes, dateAdded = t.AddedAt }));
             return;
         }
 
@@ -142,7 +143,7 @@ public static partial class FakeServiceEndpoints
         }))));
         api.MapGet("/episodefile", (int seriesId) => Titles().Where(t => t.Id == seriesId).SelectMany(t => t.Seasons.SelectMany(s => s.OnDisk.Select(e => new
         {
-            id = FileId(t, s.Number, e), seriesId, seasonNumber = s.Number, path = t.EpisodeFile(s.Number, e), size = s.SizeBytes / s.OnDisk.Count,
+            id = FileId(t, s.Number, e), seriesId, seasonNumber = s.Number, path = t.EpisodeFile(s.Number, e), size = s.FileBytes,
             dateAdded = s.AddedAt ?? t.AddedAt, quality = Quality(t), mediaInfo = MediaInfo(t), languages = new[] { new { id = 1, name = t.Language } }
         }))));
     }
@@ -179,10 +180,10 @@ public static partial class FakeServiceEndpoints
 
     private static void MapPlex(WebApplication app, FakeLibrary library)
     {
-        app.MapGet("/plex/identity", () => new { MediaContainer = new { size = 0, claimed = true, machineIdentifier = PlexServerId, version = "1.43.0.10162-b67a664ef" } });
+        app.MapGet("/plex/identity", () => new { MediaContainer = new { size = 0, claimed = true, machineIdentifier = library.PlexServerId, version = "1.43.0.10162-b67a664ef" } });
 
         var api = app.MapGroup("/plex").RequireHeader("X-Plex-Token", 401);
-        api.MapGet("/", () => new { MediaContainer = new { friendlyName = "Demo", machineIdentifier = PlexServerId, version = "1.43.0.10162-b67a664ef" } });
+        api.MapGet("/", () => new { MediaContainer = new { friendlyName = "Demo", machineIdentifier = library.PlexServerId, version = "1.43.0.10162-b67a664ef" } });
         // The owner is number 1 in here, whatever the number of the account is.
         api.MapGet("/accounts", () => new { MediaContainer = new { size = FakeLibrary.People.Length + 1, Account = FakeLibrary.People.Select(p => new { id = AccountId(p), name = p.Account }).Prepend(new { id = 0L, name = "" }) } });
         api.MapGet("/library/sections", () => new { MediaContainer = new { size = FakeSection.All.Length, Directory = FakeSection.All.Select(s => new { key = s.Key.ToString(), type = s.Type, title = s.Title }) } });
@@ -192,7 +193,7 @@ public static partial class FakeServiceEndpoints
             library.RefreshPlex();
             return Results.Ok();
         });
-        api.MapGet("/status/sessions", () => new { MediaContainer = new { size = library.Playing.Count, Metadata = library.Playing.Select(p => p.Title.IsMovie
+        api.MapGet("/status/sessions", () => new { MediaContainer = new { size = library.Playing.Count, Metadata = library.Has("plex", FakeFault.Incomplete) ? null : library.Playing.Select(p => p.Title.IsMovie
             ? (object)new { ratingKey = p.Title.RatingKey.ToString(), type = "movie", User = new { id = AccountId(p.Person).ToString(), title = p.Person.Account } }
             : new { ratingKey = EpisodeKey(p.Title, 1, 1).ToString(), grandparentRatingKey = p.Title.RatingKey.ToString(), type = "episode", User = new { id = AccountId(p.Person).ToString(), title = p.Person.Account } }) } });
         api.MapGet("/library/metadata/{key:int}", (int key) =>
@@ -218,7 +219,7 @@ public static partial class FakeServiceEndpoints
         api.MapGet("/library/metadata/{key:int}/allLeaves", (int key, HttpContext http) => Page(http, library, library.Titles.Where(t => t.RatingKey == key).SelectMany(t => t.Seasons.SelectMany(s => s.OnDisk.Select(e => (t, s, e)))), episode => new
         {
             ratingKey = EpisodeKey(episode.t, episode.s.Number, episode.e).ToString(), type = "episode", title = $"Part {episode.e}", parentIndex = episode.s.Number, index = episode.e, addedAt = Unix(episode.s.AddedAt ?? episode.t.AddedAt),
-            Media = PlexMedia(episode.t, episode.t.EpisodeFile(episode.s.Number, episode.e), episode.s.SizeBytes / episode.s.OnDisk.Count)
+            Media = PlexMedia(episode.t, episode.t.EpisodeFile(episode.s.Number, episode.e), episode.s.FileBytes)
         }));
         // Only what was watched to the end gets in here.
         api.MapGet("/status/sessions/history/all", (HttpContext http) =>
@@ -282,8 +283,9 @@ public static partial class FakeServiceEndpoints
     {
         IResult Answer(int status, string? message, object data) => Results.Json(new { response = new { result = status == 200 ? "success" : "error", message, data } }, statusCode: status);
         if (apikey != Secret) return Answer(401, "Invalid apikey", new { });
+        if (library.Has("tautulli", FakeFault.Talkative)) return Results.Json(new { response = new { result = "error", message = $"No answer for /api/v2?apikey={Uri.EscapeDataString(apikey)}&cmd={cmd}", data = new { } } });
         if (cmd == "get_tautulli_info") return Answer(200, null, new { tautulli_version = "v2.17.0" });
-        if (cmd == "get_server_info") return Answer(200, null, new { pms_name = "Demo", pms_identifier = PlexServerId });
+        if (cmd == "get_server_info") return Answer(200, null, new { pms_name = "Demo", pms_identifier = library.PlexServerId });
         if (cmd != "get_history") return Answer(400, $"Unknown command: {cmd}", new { });
         if (library.Has("tautulli", FakeFault.Odd)) return Answer(200, null, new { });
 
@@ -351,8 +353,21 @@ public static partial class FakeServiceEndpoints
         api.MapGet("/app/version", () => Results.Text("v5.2.0"));
         api.MapGet("/app/preferences", () => new { save_path = "/downloads", temp_path_enabled = false, temp_path = "/downloads/incomplete", export_dir = "", export_dir_fin = "", scan_dirs = new { }, torrent_content_remove_option = library.MovesToTrash ? "MoveToTrash" : "Delete" });
         api.MapGet("/torrents/categories", () => new Dictionary<string, object> { ["radarr"] = new { name = "radarr", savePath = "/downloads/movies" }, ["sonarr"] = new { name = "sonarr", savePath = "/downloads/tv" } });
-        api.MapGet("/torrents/files", (string hash) => library.Torrents.FirstOrDefault(t => t.Hash == hash) is { } torrent
-            ? Results.Json(torrent.Files.Select((f, index) => new { index, name = f.Path, size = f.SizeBytes, progress = torrent.Progress, priority = 1 })) : Results.Text("Not Found", statusCode: 404));
+        api.MapGet("/torrents/files", (string hash) =>
+        {
+            if (library.Torrents.FirstOrDefault(t => t.Hash == hash) is not { } torrent) return Results.Text("Not Found", statusCode: 404);
+            // The files are put behind each other, and that is cut in pieces.
+            long start = 0;
+            var files = torrent.Files.Select((f, index) =>
+            {
+                var first = start;
+                start += f.SizeBytes;
+                return new { index, name = f.Path, size = f.SizeBytes, progress = torrent.Progress, priority = 1, piece_range = new[] { first / PieceBytes, (start + PieceBytes - 1) / PieceBytes - 1 } };
+            }).ToList();
+            return Results.Json(library.Has("qbittorrent", FakeFault.Incomplete) ? files.Take(files.Count / 2) : files);
+        });
+        api.MapGet("/torrents/properties", (string hash) => library.Torrents.FirstOrDefault(t => t.Hash == hash) is { } torrent
+            ? Results.Json(new { hash, name = torrent.Name, piece_size = PieceBytes, pieces_num = (torrent.Files.Sum(f => f.SizeBytes) + PieceBytes - 1) / PieceBytes }) : Results.Text("Not Found", statusCode: 404));
         api.MapPost("/torrents/delete", async (HttpContext http) =>
         {
             var form = await http.Request.ReadFormAsync();
@@ -361,7 +376,7 @@ public static partial class FakeServiceEndpoints
         });
         api.MapGet("/torrents/info", (string? hashes) => (library.Has("qbittorrent", FakeFault.Empty) ? [] : library.Torrents).Where(t => hashes is null || hashes.Split('|').Contains(t.Hash)).Select(t => new
         {
-            hash = t.Hash, name = t.Name, size = t.SizeBytes, progress = t.Progress, state = t.State, category = t.Category, save_path = t.Folder, content_path = t.ContentPath,
+            hash = t.Hash, name = t.Name, size = t.SizeBytes, total_size = t.SizeBytes, progress = t.Progress, state = t.State, category = t.Category, save_path = t.Folder, content_path = t.ContentPath,
             // The address of a tracker often has the personal key of the user in it.
             tracker = $"https://{t.Tracker}/personal-key-of-the-user/announce", added_on = Unix(t.AddedAt), completion_on = t.Progress >= 1 ? Unix(t.AddedAt.AddHours(2)) : -1, ratio = t.Ratio, uploaded = (long)(t.SizeBytes * t.Ratio),
             seeding_time = t.State == "stalledUP" ? (long)Math.Max(0, (DateTime.UtcNow - t.AddedAt.AddHours(2)).TotalSeconds) : t.Progress >= 1 ? 14 * 86400 : 0

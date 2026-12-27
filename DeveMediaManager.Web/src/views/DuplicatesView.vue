@@ -5,6 +5,7 @@ import { api, type DuplicateOptions, type DuplicateSet, type RemovalMode } from 
 import '@/cleanup/table.css'
 import MediaMissing from '@/cleanup/MediaMissing.vue'
 import OptionsForm from '@/cleanup/OptionsForm.vue'
+import { useAutoQuestion } from '@/cleanup/useAutoQuestion'
 import { isWaitingFor, useAction, usePageData } from '@/cleanup/usePageData'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -20,7 +21,7 @@ import { formatAgoWithTime, formatSize, plural } from '@/format'
 import { features, isOn, jobs, notify, saveFeature } from '@/state'
 
 /** The same file more than once on the disk. Linking them keeps every file where it is, and gives the space back. */
-const { data } = usePageData('duplicates', api.duplicates)
+const { data, reload } = usePageData('duplicates', api.duplicates)
 const { isSaving, run } = useAction()
 const search = ref('')
 const selected = ref<number[]>([])
@@ -45,20 +46,21 @@ const toRows = (sets: DuplicateSet[]) => sets.map((set) => ({ key: set.id, title
 const askToLink = (sets: DuplicateSet[]) => Object.assign(linking, { isOpen: true, sets })
 
 async function link() {
-  if (!(await run(() => api.linkDuplicates(linking.sets.map((set) => set.id))))) return
+  const isAccepted = await run(() => api.linkDuplicates(linking.sets.map((set) => set.id)))
   linking.isOpen = false
+  if (!isAccepted) return reload() // One of them is something else by now.
   selected.value = []
 }
 
-const isAskingAuto = ref(false)
+const { isOpen: isAskingAuto, items: autoList, ask, agree, isOld, warning: oldList } = useAutoQuestion(data, reload, () => ready.value)
 
 async function chooseMode(mode: RemovalMode) {
-  if (mode === 'Auto') isAskingAuto.value = true
+  if (mode === 'Auto') ask()
   else await run(() => saveFeature('duplicates', { mode }), () => notify('Duplicates is on Manual now, and links nothing by itself'))
 }
 
 async function turnOnAuto() {
-  if (await run(() => saveFeature('duplicates', { mode: 'Auto', confirmed: ready.value.length }), () => notify('Duplicates is on Auto now'))) isAskingAuto.value = false
+  await agree((confirmed) => run(() => saveFeature('duplicates', { mode: 'Auto', confirmed }), () => notify('Duplicates is on Auto now')))
 }
 </script>
 
@@ -135,8 +137,9 @@ async function turnOnAuto() {
     <ConfirmDialog v-model="linking.isOpen" :title="`Link the copies of ${plural(linking.sets.length, 'file')}?`" :items="toRows(linking.sets)" confirm-text="Link them" :is-saving="isSaving" is-harmless @confirm="link">
       <p>This gives back {{ formatSize(sum(linking.sets)) }}. First every copy is compared byte for byte, which can take a few minutes per file. Every file stays where it is. When something changes one of them on the spot, like a program that writes tags into it, the others change as well.</p>
     </ConfirmDialog>
-    <ConfirmDialog v-model="isAskingAuto" title="Link duplicates by itself?" :items="toRows(ready)" :confirm-text="ready.length ? 'Turn on, and link these' : 'Turn on Auto'" :is-saving="isSaving" is-harmless @confirm="turnOnAuto">
-      <p>{{ ready.length ? `It starts with ${ready.length === 1 ? 'this one' : `these ${ready.length}`}, which gives back ${formatSize(sum(ready))}.` : 'There is nothing to link right now.' }} {{ schedule }} it looks again, and links what it finds after comparing it byte for byte. Linked files are one file: when a program changes one of them on the spot, the others change as well.</p>
+    <ConfirmDialog v-model="isAskingAuto" title="Link duplicates by itself?" :items="toRows(autoList)" :confirm-text="autoList.length ? 'Turn on, and link these' : 'Turn on Auto'" :is-saving="isSaving" is-harmless :is-blocked="isOld" :warnings="[oldList]" @confirm="turnOnAuto">
+      <p>{{ autoList.length ? `It starts with ${autoList.length === 1 ? 'this one' : `these ${autoList.length}`}, which gives back ${formatSize(sum(autoList))}.` : 'There is nothing to link right now.' }} {{ schedule }} it looks again, and links what it finds after comparing it byte for byte. Linked files are one file: when a program changes one of them on the spot, the others change as well.</p>
+      <template v-if="isOld" #actions><v-btn color="primary" height="42" class="mr-auto" :loading="isChecking" @click="run(api.checkDuplicates)">Look now</v-btn></template>
     </ConfirmDialog>
   </div>
 </template>

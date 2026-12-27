@@ -144,6 +144,18 @@ test('the folders are found', async () => {
   }
 })
 
+test('Radarr and Sonarr count the same as their list of files', async () => {
+  // Before it removes something, the app compares the two. If they could differ by themselves, nothing would ever go.
+  for (const movie of (await ask('radarr', '/api/v3/movie')).filter((item) => item.hasFile)) {
+    const files = await ask('radarr', `/api/v3/moviefile?movieId=${movie.id}`)
+    assert.equal(files.reduce((sum, file) => sum + file.size, 0), movie.sizeOnDisk, movie.title)
+  }
+  for (const series of await ask('sonarr', '/api/v3/series')) {
+    const files = await ask('sonarr', `/api/v3/episodefile?seriesId=${series.id}`)
+    for (const season of series.seasons) assert.equal(files.filter((file) => file.seasonNumber === season.seasonNumber).reduce((sum, file) => sum + file.size, 0), season.statistics.sizeOnDisk, `${series.title}, season ${season.seasonNumber}`)
+  }
+})
+
 const torrent = async (name) => (await api('GET', '/torrents')).torrents.find((item) => item.name.startsWith(name))
 
 test('every torrent is judged right', async () => {
@@ -167,9 +179,10 @@ test('a movie goes everywhere', async () => {
   const movie = await title('Movie', 'Charade')
   const folder = onDisk('library/movies/Charade (1963)')
   assert.ok(existsSync(folder))
+  await assert.rejects(api('POST', '/library/remove', { items: [{ id: movie.id, seen: 'something else' }] }), /changed since you looked at it/)
   // Radarr removes the whole folder, so the app has to say what else was in it.
   writeFileSync(join(folder, 'notes.txt'), 'Someone put this here.')
-  await api('POST', '/library/remove', { items: [{ id: movie.id }] })
+  await api('POST', '/library/remove', { items: [{ id: movie.id, seen: movie.seen }] })
   await idle()
   const activity = await newest('Remove Charade')
   succeeded(activity)
@@ -203,7 +216,7 @@ test('its torrent goes when the tracker has a rule', async () => {
   // The season pack frees less than the 5 GB of the setting, so that one stays.
   assert.deepEqual(torrents.filter((item) => item.canGo).map((item) => item.name), ['Charade.1963.1080p.WEB.H264-LAB'])
   const going = await torrent('Charade')
-  await api('POST', '/torrents/remove', [{ clientId: going.clientId, hash: going.hash }])
+  await api('POST', '/torrents/remove', [{ clientId: going.clientId, hash: going.hash, seen: going.seen }])
   await idle()
   const activity = await newest('Remove the torrent Charade')
   succeeded(activity)
@@ -219,7 +232,7 @@ test('a torrent that is partly used goes when it frees enough, and the library k
   assert.ok(pack.canGo, pack.explanation)
   const season = onDisk('library/series/The Lucy Show (1962)/Season 1') // Sonarr's own name for it.
   const before = readdirSync(season).length
-  await api('POST', '/torrents/remove', [{ clientId: pack.clientId, hash: pack.hash }])
+  await api('POST', '/torrents/remove', [{ clientId: pack.clientId, hash: pack.hash, seen: pack.seen }])
   await idle()
   const activity = await newest('Remove the torrent The.Lucy.Show')
   succeeded(activity)
@@ -232,7 +245,7 @@ test('one season goes', async () => {
   const series = await title('Series', 'The Beverly Hillbillies')
   const queue = async () => (await ask('sonarr', '/api/v3/queue?page=1&pageSize=50')).records.filter((row) => row.seriesId && row.seasonNumber === 1)
   await until('Sonarr is stuck on an episode', async () => (await queue()).length > 0)
-  await api('POST', '/library/remove', { items: [{ id: series.id, seasons: [1] }] })
+  await api('POST', '/library/remove', { items: [{ id: series.id, seasons: [1], seen: series.seen }] })
   await idle()
   const activity = await newest('The Beverly Hillbillies')
   succeeded(activity)
@@ -251,13 +264,15 @@ test('one season goes', async () => {
 
 test('a whole series goes by a rule, and not when it is excluded', async () => {
   const filters = { ranges: { size: [null, 100], age: [30, null] } }
-  const all = (await titles('Series')).map((item) => item.id)
+  const all = await titles('Series')
   const rule = await api('POST', '/title-rules/Series', { name: 'Small series', filters, mode: 'Manual' })
   const kept = await title('Series', 'The Beverly Hillbillies')
   await api('POST', '/kept', { itemIds: [kept.id], ruleId: rule.id })
   const preview = await api('POST', '/title-rules/Series/preview', { filters, ruleId: rule.id })
-  assert.deepEqual(preview.ids, all.filter((id) => id !== kept.id), JSON.stringify(preview))
-  await api('PUT', `/title-rules/${rule.id}`, { name: 'Small series', filters, mode: 'Auto', confirmed: preview.ids.length })
+  const found = all.filter((item) => item.id !== kept.id)
+  assert.deepEqual(preview.ids, found.map((item) => item.id), JSON.stringify(preview))
+  assert.equal(preview.mistake, null)
+  await api('PUT', `/title-rules/${rule.id}`, { name: 'Small series', filters, mode: 'Auto', confirmed: found.map((item) => item.seen) })
   await idle()
   const activity = await newest('Remove The Lucy Show')
   succeeded(activity)
@@ -280,7 +295,7 @@ test('leftovers are recognized and removed', async () => {
   assert.ok(!items.some((item) => item.path.endsWith('/tv') || item.path.endsWith('/movies')), 'a folder of a category is not a leftover')
 
   const fake = items.find((item) => item.reason === 'Suspicious')
-  await api('POST', '/leftovers/remove', [fake.path])
+  await api('POST', '/leftovers/remove', [{ path: fake.path, seen: fake.seen }])
   await idle()
   const activity = await newest(basename(fake.path))
   succeeded(activity)
@@ -294,7 +309,7 @@ test('nothing goes while the disk of Radarr is not there', async () => {
   const movie = await title('Movie', 'The General')
   renameSync(movies, away)
   try {
-    await api('POST', '/library/remove', { items: [{ id: movie.id }] })
+    await api('POST', '/library/remove', { items: [{ id: movie.id, seen: movie.seen }] })
     await idle()
     const activity = await newest('Remove The General')
     assert.equal(activity.status, 'Failed', describe(activity))
@@ -315,7 +330,7 @@ test('what qBittorrent moves to a recycle bin gives no space back', async () => 
   assert.equal(await chosen(), 'MoveToTrash')
   try {
     const going = await torrent('Nosferatu')
-    await api('POST', '/torrents/remove', [{ clientId: going.clientId, hash: going.hash }])
+    await api('POST', '/torrents/remove', [{ clientId: going.clientId, hash: going.hash, seen: going.seen }])
     await idle()
     const activity = await newest('Remove the torrent Nosferatu')
     succeeded(activity)

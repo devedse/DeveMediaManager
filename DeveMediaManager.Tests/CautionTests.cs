@@ -3,8 +3,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DeveMediaManager.Data;
 using DeveMediaManager.FakeServices;
+using DeveMediaManager.Jobs;
+using DeveMediaManager.Leftovers;
 using DeveMediaManager.Library;
 using DeveMediaManager.Removal;
+using DeveMediaManager.Torrents;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -54,9 +57,9 @@ public class CautionTests
         (await (await client.PostAsJsonAsync($"/api/title-rules/{kind}/preview", new { filters })).Content.ReadFromJsonAsync<RemovalEndpoints.PreviewDto>(TestApp.Json))!;
 
     /// <summary>Looks at the list and turns on Auto, the way the page does.</summary>
-    private static async Task TurnOnAsync(TestApp app, HttpClient client, object filters, MediaKind kind = MediaKind.Movie, string name = "Old", int? confirmed = null)
+    private static async Task TurnOnAsync(TestApp app, HttpClient client, object filters, MediaKind kind = MediaKind.Movie, string name = "Old")
     {
-        confirmed ??= (await PreviewAsync(client, filters, kind)).Ids.Count;
+        var confirmed = await app.ConfirmAsync(client, kind, (await PreviewAsync(client, filters, kind)).Ids);
         var answer = await client.PostAsJsonAsync($"/api/title-rules/{kind}", new { name, filters, mode = "Auto", confirmed });
         Assert.AreEqual(HttpStatusCode.OK, answer.StatusCode, await answer.Content.ReadAsStringAsync());
     }
@@ -261,7 +264,7 @@ public class CautionTests
         var tracker = (await app.QueryAsync(db => db.Torrents.AsNoTracking().Where(t => t.Use == TorrentUse.PartlyInUse && !t.MayBeOnlyCopy).ToListAsync()))[0].Tracker!;
         foreach (var mode in new[] { "Manual", "Auto" })
         {
-            var confirmed = await app.QueryAsync(db => db.Torrents.CountAsync(t => t.Tracker == tracker && t.CanGo));
+            var confirmed = (await app.QueryAsync(db => db.Torrents.AsNoTracking().Where(t => t.Tracker == tracker && t.CanGo).ToListAsync())).Select(TorrentJudge.SeenOf).ToList();
             (await client.PutAsJsonAsync("/api/torrents/rules", new { tracker, mode, minimumDays = 0, minimumRatio = (double?)null, confirmed })).EnsureSuccessStatusCode();
             await app.FinishJobsAsync();
         }
@@ -306,8 +309,8 @@ public class CautionTests
         await using var _ = app;
         // Two rules that find the same. Someone saw both lists before the first one started.
         await app.ChangeAsync(db => db.ServiceConnections.ExecuteUpdateAsync(set => set.SetProperty(c => c.SyncProblem, "It is restarting.")));
-        await TurnOnAsync(app, client, Idle, name: "Not watched for half a year", confirmed: 60);
-        await TurnOnAsync(app, client, FiltersOf(365), name: "Not watched for a year", confirmed: 60);
+        await TurnOnAsync(app, client, Idle, name: "Not watched for half a year");
+        await TurnOnAsync(app, client, FiltersOf(365), name: "Not watched for a year");
         await SyncAndFinishAsync(app);
         var left = fakes.Plays.Count - 1;
         Assert.AreEqual(left, fakes.Titles.Count, "everything that was agreed to is gone:\n" + await WhyAsync(app));
@@ -388,7 +391,7 @@ public class CautionTests
         var record = await app.QueryAsync(db => db.Torrents.AsNoTracking().SingleAsync(t => t.Hash == torrent.Hash));
         Assert.AreEqual(TorrentUse.InUse, record.Use, record.Explanation);
         // By hand it stays as well.
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = record.ServiceConnectionId, hash = record.Hash } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.EndsWith(torrent.Name));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status, activity.Summary);
         Assert.IsTrue(File.Exists($"{folder}/{Path.GetFileName(torrent.Files[0].Path)}"));
@@ -431,7 +434,7 @@ public class CautionTests
         var (app, client) = await StartAsync(fakes, true, "radarr", "sonarr", "plex", "qbittorrent");
         await using var _ = app;
         var torrent = await app.QueryAsync(db => db.Torrents.AsNoTracking().Where(t => t.Use == TorrentUse.NoLongerNeeded && !t.SharesFiles).FirstAsync());
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = torrent.ServiceConnectionId, hash = torrent.Hash } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(torrent) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.EndsWith(torrent.Name));
         Assert.IsTrue(Directory.EnumerateFiles($"{app.MediaDirectory}/.Trash-1000/files").Any());
         Assert.AreEqual((ActivityStatus.Succeeded, 0L), (activity.Status, activity.BytesFreed));
@@ -561,9 +564,191 @@ public class CautionTests
         StringAssert.Contains(activity.Summary, "Its folder can't be found in the media folder");
         Assert.IsTrue(fakes.Titles.Any(t => t.Id == title.Id));
         // Someone who chooses it by hand knows what it is.
-        var id = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Single(i => i.Title == title.Title).Id;
-        (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { new { id } } })).EnsureSuccessStatusCode();
+        var item = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Single(i => i.Title == title.Title);
+        (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();
         Assert.IsFalse(fakes.Titles.Any(t => t.Id == title.Id), await WhyAsync(app));
+    }
+
+    // What someone sees before they make it automatic
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "only what the owner marked as watched")]
+    [DataRow(false, DisplayName = "nothing at all")]
+    public async Task Without_real_plays_nothing_is_called_unwatched(bool isMarked)
+    {
+        var now = DateTime.UtcNow;
+        var fakes = Create(now, movies: 40, series: 0);
+        fakes.Plays.Clear();
+        if (isMarked) fakes.Marked.AddRange(fakes.Titles.Take(5).Select(t => new FakePlay(0, t, FakeLibrary.People[0], now.AddDays(-600), 0, 100, 0, 0)));
+        var (app, client) = await StartAsync(fakes, false, "radarr", "plex");
+        await using var _ = app;
+        Assert.AreEqual(isMarked, await app.QueryAsync(db => db.MediaPlays.AnyAsync(p => p.IsMarked)));
+        StringAssert.Contains((await PreviewAsync(client, Idle)).Problem, "There is no watch history at all");
+    }
+
+    [TestMethod]
+    public async Task A_server_without_history_does_not_say_that_nobody_watched_its_titles()
+    {
+        var now = DateTime.UtcNow;
+        var fakes = Create(now, movies: 40, series: 0);
+        var other = FakeLibrary.Create(now, movies: 60, series: 0) is var all ? new FakeLibrary { PlexServerId = new string('e', 40), TautulliSince = now, Titles = all.Titles.Where(t => t.Id > 42 && t.AddedAt < now.AddDays(-200)).ToList() } : null!;
+        Assert.IsGreaterThan(3, other.Titles.Count);
+        var (app, client) = await StartAsync(fakes, false, "radarr", "plex", "tautulli");
+        await using var _ = app;
+        Assert.IsGreaterThan(0, (await PreviewAsync(client, Idle)).Ids.Count, "otherwise this says nothing");
+        Assert.AreEqual(0, (await app.GetLibraryAsync(client, MediaKind.Movie)).WithoutHistory.Count);
+        await app.AddOtherAsync(other, "plex");
+        await app.SyncAsync();
+        var library = await app.GetLibraryAsync(client, MediaKind.Movie);
+        Assert.AreEqual(other.Titles.Count, library.Items.Count(i => i.Server == "plex 2"));
+        CollectionAssert.AreEqual(new[] { "plex 2" }, library.WithoutHistory.ToArray());
+        var found = (await PreviewAsync(client, Idle)).Ids;
+        Assert.IsTrue(library.Items.Where(i => found.Contains(i.Id)).All(i => i.Server == "radarr" && i.LastWatchedAt is not null), "of the others it isn't known whether someone watched them");
+
+        // As soon as something was watched there, its history starts at that moment.
+        other.Plays.Add(new FakePlay(1, other.Titles[0], FakeLibrary.People[1], now.AddDays(-190), 6000, 98, 0, 0));
+        await app.SyncAsync();
+        library = await app.GetLibraryAsync(client, MediaKind.Movie);
+        Assert.AreEqual((0, 190), (library.WithoutHistory.Count, (int)Math.Round((now - library.HistoryStartsAt!.Value).TotalDays)));
+    }
+
+    [TestMethod]
+    public async Task The_same_number_of_other_titles_is_not_what_someone_saw()
+    {
+        var now = DateTime.UtcNow;
+        var (app, client) = await StartAsync(Create(now, movies: 40, series: 0), false, "radarr", "plex", "tautulli");
+        await using var _ = app;
+        var ids = (await PreviewAsync(client, Idle)).Ids;
+        async Task<int> ExcludeAsync(int id) => (await client.PostAsJsonAsync("/api/kept", new { itemIds = new[] { id }, ruleId = 0 })).IsSuccessStatusCode ? await app.QueryAsync(db => db.KeptTitles.OrderByDescending(k => k.Id).Select(k => k.Id).FirstAsync()) : 0;
+        var excluded = await ExcludeAsync(ids[0]);
+        var seen = await app.ConfirmAsync(client, MediaKind.Movie, (await PreviewAsync(client, Idle)).Ids);
+        Assert.AreEqual(ids.Count - 1, seen.Count);
+        await ExcludeAsync(ids[1]);
+        (await client.DeleteAsync($"/api/kept/{excluded}")).EnsureSuccessStatusCode();
+        Assert.AreEqual(seen.Count, (await PreviewAsync(client, Idle)).Ids.Count);
+        var answer = await client.PostAsJsonAsync("/api/title-rules/Movie", new { name = "Old", filters = Idle, mode = "Auto", confirmed = seen });
+        Assert.AreEqual(HttpStatusCode.BadRequest, answer.StatusCode);
+        StringAssert.Contains(await answer.Content.ReadAsStringAsync(), "The list changed since you looked at it: 1 title in it is new or different");
+        await TurnOnAsync(app, client, Idle);
+
+        // The same when someone chooses one by hand, and it became something else while the question was open.
+        var item = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.First(i => i.Id == ids[1]);
+        await app.ChangeAsync(db => db.KeptTitles.ExecuteDeleteAsync());
+        await app.ChangeAsync(db => db.MediaItems.Where(m => m.Id == item.Id).ExecuteUpdateAsync(set => set.SetProperty(m => m.SizeBytes, 5)));
+        answer = await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } });
+        Assert.AreEqual(HttpStatusCode.BadRequest, answer.StatusCode);
+        StringAssert.Contains(await answer.Content.ReadAsStringAsync(), $"What is known about {item.Title} changed since you looked at it");
+    }
+
+    [TestMethod]
+    public async Task A_list_from_before_a_change_can_not_be_made_automatic()
+    {
+        var (app, client) = await StartAsync(FakeLibrary.Create(DateTime.UtcNow, movies: 40, series: 15), true, "radarr", "sonarr", "plex", "tautulli", "qbittorrent", "nzbget");
+        await using var _ = app;
+        const string tracker = "tracker.alpha.example";
+        (await client.PutAsJsonAsync("/api/torrents/rules", new { tracker, mode = "Manual", minimumDays = 0 })).EnsureSuccessStatusCode();
+        await app.FinishJobsAsync();
+        async Task<List<string>> LeftoversAsync() => (await app.QueryAsync(db => db.Leftovers.AsNoTracking().Where(l => l.CanGo).ToListAsync())).Select(LeftoverCheck.SeenOf).ToList();
+        async Task<List<string>> TorrentsAsync() => (await app.QueryAsync(db => db.Torrents.AsNoTracking().Where(t => t.Tracker == tracker && t.CanGo).ToListAsync())).Select(TorrentJudge.SeenOf).ToList();
+        async Task RefusedAsync(string url, object body, string because)
+        {
+            var answer = await client.PutAsJsonAsync(url, body);
+            Assert.AreEqual(HttpStatusCode.BadRequest, answer.StatusCode, url);
+            StringAssert.Contains(await answer.Content.ReadAsStringAsync(), because);
+        }
+
+        // Everything that decides what is found changes, while nothing can look again yet.
+        var radarr = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Type == "radarr").Select(c => c.Id).SingleAsync());
+        using (await app.Services.GetRequiredService<WorkLock>().TakeAsync(CancellationToken.None))
+        {
+            Assert.IsTrue((await client.GetFromJsonAsync<LeftoverEndpoints.LeftoversDto>("/api/leftovers", TestApp.Json))!.IsCurrent);
+            (await client.PutAsJsonAsync("/api/features/leftovers", new { enabled = true, options = new { minimumDays = 1 } })).EnsureSuccessStatusCode();
+            Assert.IsFalse((await client.GetFromJsonAsync<LeftoverEndpoints.LeftoversDto>("/api/leftovers", TestApp.Json))!.IsCurrent);
+            await RefusedAsync("/api/features/leftovers", new { enabled = true, mode = "Auto", confirmed = await LeftoversAsync() }, "Something changed since the last check");
+            Assert.IsTrue((await client.GetFromJsonAsync<TorrentEndpoints.TorrentsDto>("/api/torrents", TestApp.Json))!.IsCurrent, "that is about leftovers");
+            (await client.PutAsJsonAsync($"/api/folders/{radarr}", new[] { new { service = "/media/movies", here = $"{app.MediaDirectory}/library/movies" } })).EnsureSuccessStatusCode();
+            await RefusedAsync("/api/torrents/rules", new { tracker, mode = "Auto", minimumDays = 0, confirmed = await TorrentsAsync() }, "Something changed since the last check");
+        }
+
+        await app.FinishJobsAsync();
+        await app.SyncAsync();
+        (await client.PutAsJsonAsync("/api/features/leftovers", new { enabled = true, mode = "Auto", confirmed = await LeftoversAsync() })).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync("/api/torrents/rules", new { tracker, mode = "Auto", minimumDays = 0, confirmed = await TorrentsAsync() })).EnsureSuccessStatusCode();
+        await app.FinishJobsAsync();
+
+        // And for movies: Radarr is another one now, and what the page shows still comes from the one before.
+        var before = await PreviewAsync(client, Idle);
+        Assert.IsNull(before.Mistake);
+        var confirmed = await app.ConfirmAsync(client, MediaKind.Movie, before.Ids);
+        await app.ChangeAsync(db => db.ServiceConnections.Where(c => c.Id == radarr).ExecuteUpdateAsync(set => set.SetProperty(c => c.Url, c => c.Url.Replace("127.0.0.1", "localhost"))));
+        StringAssert.StartsWith((await PreviewAsync(client, Idle)).Mistake, "A service or this page was changed after the last sync");
+        var refused = await client.PostAsJsonAsync("/api/title-rules/Movie", new { name = "Old", filters = Idle, mode = "Auto", confirmed });
+        StringAssert.Contains(await refused.Content.ReadAsStringAsync(), "A service or this page was changed after the last sync");
+        Assert.IsNull((await PreviewAsync(client, new { search = "", requester = "any", ranges = new { age = new int?[] { 30, null } }, choices = new { } }, MediaKind.Series)).Mistake, "Radarr says nothing about series");
+        await app.SyncAsync();
+        await TurnOnAsync(app, client, Idle);
+        await app.FinishJobsAsync();
+    }
+
+    [TestMethod]
+    public async Task A_rule_about_a_server_stays_about_that_server_when_names_change()
+    {
+        var now = DateTime.UtcNow;
+        var fakes = Create(now, movies: 40, series: 0);
+        var other = Create(now, movies: 60, series: 0);
+        other.Titles = other.Titles.Where(t => t.Id > 40).Select(t => t with { AddedAt = now.AddDays(-500) }).ToList();
+        var (app, client) = await StartAsync(fakes, false, "radarr", "plex", "tautulli");
+        await using var _ = app;
+        await app.AddOtherAsync(other, "radarr");
+        await app.SyncAsync();
+        // Nothing is that old in this one, and everything in the other one is.
+        var filters = new { search = "", requester = "any", ranges = new { age = new int?[] { 100_000, null } }, choices = new { server = new[] { "radarr" } } };
+        await TurnOnAsync(app, client, filters);
+        async Task RenameAsync(string from, string to)
+        {
+            var connection = await app.QueryAsync(db => db.ServiceConnections.AsNoTracking().SingleAsync(c => c.Name == from));
+            (await client.PutAsJsonAsync($"/api/services/{connection.Id}", new { type = connection.Type, name = to, url = connection.Url, apiKey = FakeServiceEndpoints.Secret })).EnsureSuccessStatusCode();
+        }
+
+        Task<TitleRule> RuleAsync() => app.QueryAsync(db => db.TitleRules.AsNoTracking().SingleAsync());
+        await RenameAsync("radarr", "Living room");
+        StringAssert.Contains((await RuleAsync()).FiltersJson, "\"Living room\"");
+        await RenameAsync("radarr 2", "radarr");
+        StringAssert.Contains((await RuleAsync()).FiltersJson, "\"Living room\"", "it isn't about the one that has the old name now");
+        Assert.IsNull((await RuleAsync()).Auto.PausedBecause);
+
+        // Of a service that is gone, the name stays in the rule. Another one that gets it is not the one it was about.
+        var id = await app.QueryAsync(db => db.ServiceConnections.Where(c => c.Name == "Living room").Select(c => c.Id).SingleAsync());
+        (await client.DeleteAsync($"/api/services/{id}")).EnsureSuccessStatusCode();
+        await app.ChangeAsync(db => db.TitleRules.ExecuteUpdateAsync(set => set.SetProperty(r => r.Auto.PausedBecause, (string?)null)));
+        await RenameAsync("radarr", "Living room");
+        StringAssert.StartsWith((await RuleAsync()).Auto.PausedBecause, "There is a service called Living room again");
+        Assert.AreEqual(0, app.Fakes.Changes.Concat(other.Changes).Count(change => change.StartsWith("DELETE")));
+    }
+
+    [TestMethod]
+    [DataRow(MediaKind.Movie)]
+    [DataRow(MediaKind.Series)]
+    public async Task Half_a_list_of_titles_takes_nothing_away(MediaKind kind)
+    {
+        var now = DateTime.UtcNow;
+        var name = kind == MediaKind.Movie ? "radarr" : "sonarr";
+        var (app, client) = await StartAsync(Create(now, movies: 40, series: 15), false, "radarr", "sonarr", "plex", "tautulli");
+        await using var _ = app;
+        async Task<List<string>> ReadAsync() => (await app.GetLibraryAsync(client, kind)).Items.OrderBy(i => i.Id).Select(i => $"{i.Id} {i.Title} {i.Server} {string.Join(',', i.Tags)}").ToList();
+        var before = await ReadAsync();
+        app.Fakes.Faults[name] = FakeFault.Incomplete;
+        var activity = await app.SyncAsync();
+        Assert.IsTrue(activity.Steps.Any(s => s.Message.Contains("So that list isn't complete.")), string.Join("\n", activity.Steps.Select(s => s.Message)));
+        CollectionAssert.AreEqual(before, await ReadAsync(), "a title that seems to be gone would lose its tags, and a rule that leaves out a tag would take it");
+        StringAssert.Contains((await PreviewAsync(client, kind == MediaKind.Movie ? Idle : new { ranges = new { age = new int?[] { 30, null } } }, kind)).Problem, name);
+
+        // What is really gone does go off the list.
+        app.Fakes.Faults.Clear();
+        var gone = app.Fakes.Titles.First(t => t.IsMovie == (kind == MediaKind.Movie));
+        app.Fakes.Titles = app.Fakes.Titles.Where(t => t != gone).ToList();
+        await app.SyncAsync();
+        Assert.AreEqual(before.Count - 1, (await ReadAsync()).Count);
     }
 }

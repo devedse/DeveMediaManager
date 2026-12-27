@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DeveMediaManager.Data;
 using DeveMediaManager.Library;
 
@@ -162,6 +163,18 @@ public sealed class TitleFilter
         }
 
         return null;
+    }
+
+    /// <summary>Whether it only finds titles of some services, and this is one of them.</summary>
+    public bool IsAbout(string service) => _choices.TryGetValue("server", out var chosen) && chosen.Contains(service);
+
+    /// <summary>The same filters after a service got another name. They go by that name, because that is what the page shows.</summary>
+    public static string Rename(string filters, string from, string to)
+    {
+        var json = JsonNode.Parse(filters)!;
+        if (json["choices"]?["server"] is not JsonArray chosen) return filters;
+        json["choices"]!["server"] = new JsonArray([.. chosen.Select(name => (string?)name == from ? to : (string?)name).Distinct().Select(name => JsonValue.Create(name))]);
+        return json.ToJsonString();
     }
 
     private static JsonElement? Get(JsonElement json, string name) => json.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;

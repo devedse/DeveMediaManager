@@ -247,9 +247,10 @@ public class DuplicateTests
         await Task.Delay(300);
         Assert.AreEqual(1, (await app.FinishJobsAsync()).Count(a => a.Kind == ActivityKind.Duplicates), "once every seven days is enough");
 
-        foreach (var (confirmed, because) in new[] { ((int?)null, "Look at what it would do"), (0, "Look at the list again") })
+        var seen = (await client.GetFromJsonAsync<DuplicateEndpoints.DuplicatesDto>("/api/duplicates", TestApp.Json))!.Sets.Select(s => s.Seen).ToArray();
+        foreach (var (confirmed, because) in new[] { ((string[]?)null, "Look at what it would do"), ([], "The list changed since you looked at it: 1 item") })
             StringAssert.Contains(await (await client.PutAsJsonAsync("/api/features/duplicates", new { enabled = true, mode = "Auto", confirmed })).Content.ReadAsStringAsync(), because);
-        (await client.PutAsJsonAsync("/api/features/duplicates", new { enabled = true, mode = "Auto", confirmed = 1 })).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync("/api/features/duplicates", new { enabled = true, mode = "Auto", confirmed = seen })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();
         Assert.AreEqual(IdOf(one), IdOf(other));
         Create(app, "c.mkv");

@@ -1,11 +1,11 @@
-import { computed, reactive, ref, type Ref } from 'vue'
-import { api, type Kind, type KeptTitle, type LibraryItem, type RemovalMode, type RulePreview, type TitleRule } from '@/api'
+import { computed, reactive, ref, shallowRef, type Ref } from 'vue'
+import { api, type Kind, type KeptTitle, type LibraryItem, type RemovalMode, type RulePreview, type Seen, type TitleRule } from '@/api'
 import type { ConfirmItem } from '@/components/ConfirmDialog.vue'
 import { formatAgo, plural } from '@/format'
 import { expectJobs, jobs, notify, notifyError, sync } from '@/state'
 import type { Filters } from './filters'
 import { EVERY_RULE } from './rules'
-import { reloadRules, type LibraryStore } from './store'
+import { reloadLibrary, reloadRules, type LibraryStore } from './store'
 
 /** Removing and excluding titles, and everything around the rules. The page itself only has to draw it. */
 export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: TitleRule) => Filters) {
@@ -27,14 +27,14 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
   async function remove(done: () => void) {
     removal.isSaving = true
     try {
-      await api.removeTitles(removal.items.map(({ id }) => ({ id, seasons: removal.seasons.length ? removal.seasons : undefined })))
+      await api.removeTitles(removal.items.map(({ id, seen }) => ({ id, seen, seasons: removal.seasons.length ? removal.seasons : undefined })))
       expectJobs()
-      removal.isOpen = false
       done()
     } catch (error) {
       notifyError(error)
       sync.version++ // Something is different from what is on the page.
     } finally {
+      removal.isOpen = false
       removal.isSaving = false
     }
   }
@@ -69,7 +69,7 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
 
   const isSavingRule = ref(false)
 
-  async function saveRule(id: number | null, rule: { name: string; filters: Filters; mode: RemovalMode; confirmed?: number }, done: string) {
+  async function saveRule(id: number | null, rule: { name: string; filters: Filters; mode: RemovalMode; confirmed?: Seen[] }, done: string) {
     isSavingRule.value = true
     try {
       const saved = id === null ? await api.addRule(kind, rule) : await api.saveRule(id, rule)
@@ -104,7 +104,14 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
 
   const auto = reactive({ isOpen: false, rule: null as TitleRule | null, filters: null as Filters | null }) as { isOpen: boolean; rule: TitleRule | null; filters: Filters | null }
   const preview: Ref<RulePreview | null> = ref(null)
+  /** What it finds, the way it was shown. That is what someone agrees to, also when the library behind it changes. */
+  const previewItems = shallowRef<LibraryItem[]>([])
   let previews = 0
+
+  function findItems(ids: number[]) {
+    const byId = new Map(store.library.value?.items.map((item) => [item.id, item]))
+    return ids.map((id) => byId.get(id)).filter((item) => item !== undefined)
+  }
 
   /** Auto starts with the list of what it removes. The server makes that list, exactly like it does afterwards. */
   async function askForAuto(rule: TitleRule, filters = filtersOf(rule)) {
@@ -113,12 +120,24 @@ export function useCleanup(kind: Kind, store: LibraryStore, filtersOf: (rule: Ti
     preview.value = null
     try {
       const found = await api.previewRule(kind, filters, rule.id)
-      if (number === previews) preview.value = found
+      if (findItems(found.ids).length < found.ids.length) await reloadLibrary(kind) // It came in just now.
+      if (number !== previews) return
+      previewItems.value = findItems(found.ids)
+      preview.value = found
     } catch (error) {
       if (number === previews) auto.isOpen = false
       notifyError(error)
     }
   }
 
-  return { titles, toRow, going, removal, askToRemove, remove, busyKept, exclude, include, isSavingRule, saveRule, deleteRule, auto, preview, askForAuto }
+  async function agreeToAuto() {
+    const { rule, filters } = auto
+    const saved = await saveRule(rule!.id, { name: rule!.name, filters: filters!, mode: 'Auto', confirmed: previewItems.value.map((item) => item.seen) }, `${rule!.name} is on Auto now`)
+    if (saved) return (auto.isOpen = false)
+    // The list changed, so it has to be seen again.
+    await reloadLibrary(kind).catch(notifyError)
+    await askForAuto(rule!, filters!)
+  }
+
+  return { titles, toRow, going, removal, askToRemove, remove, busyKept, exclude, include, isSavingRule, saveRule, deleteRule, auto, preview, previewItems, askForAuto, agreeToAuto }
 }

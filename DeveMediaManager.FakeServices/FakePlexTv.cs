@@ -11,7 +11,7 @@ public static partial class FakeServiceEndpoints
     /// Stands in for plex.tv, so signing in can be tried without a real account. The app uses it when PlexTv:ApiUrl is
     /// /plextv and PlexTv:SignInUrl is /plextv/auth at the address of the fake services.
     /// </summary>
-    private static void MapPlexTv(WebApplication app)
+    private static void MapPlexTv(WebApplication app, FakeLibrary library)
     {
         var pins = new ConcurrentDictionary<long, (string Code, string? Token)>();
         var lastPin = 1000L;
@@ -38,7 +38,7 @@ public static partial class FakeServiceEndpoints
             },
             new
             {
-                name = "Demo", provides = "server", owned = true, clientIdentifier = PlexServerId, productVersion = "1.43.0.10162-b67a664ef", lastSeenAt = DateTime.UtcNow, connections = new object[]
+                name = "Demo", provides = "server", owned = true, clientIdentifier = library.PlexServerId, productVersion = "1.43.0.10162-b67a664ef", lastSeenAt = DateTime.UtcNow, connections = new object[]
                 {
                     new { protocol = "http", address = "127.0.0.1", port = http.Request.Host.Port, uri = $"http://{http.Request.Host}/plex", local = true, relay = false },
                     new { protocol = "https", address = "203.0.113.5", port = 32400, uri = "http://127.0.0.1:1", local = false, relay = false }

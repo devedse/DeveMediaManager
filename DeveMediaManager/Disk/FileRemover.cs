@@ -28,7 +28,7 @@ public sealed class FileRemover(MediaDisk disk)
             if (!DiskScan.IsIn(file.Path, path)) throw new DiskException($"{file.Path} is not in {path}, so nothing was removed.");
             CheckPlace(file.Path);
             if (FileFacts.Read(file.Path) is not { } now) continue; // It is gone already.
-            if (now.FileId != file.FileId || now.SizeBytes != file.SizeBytes || now.ChangedAt != file.ChangedAt) throw new DiskException($"{Path.GetFileName(file.Path)} changed since it was found, so nothing was removed. Check again first.");
+            if (!IsSame(file, now)) throw new DiskException($"{Path.GetFileName(file.Path)} changed since it was found, so nothing was removed. Check again first.");
             facts.Add((file, now));
         }
 
@@ -40,7 +40,14 @@ public sealed class FileRemover(MediaDisk disk)
         {
             foreach (var file in facts.GroupBy(f => f.Facts.FileId))
             {
-                foreach (var (name, _) in file) Delete(name.Path);
+                foreach (var (name, _) in file)
+                {
+                    // The others took a moment to remove, and by now the folder can be a link to somewhere else.
+                    CheckPlace(name.Path);
+                    if (FileFacts.Read(name.Path) is not { } now || !IsSame(name, now)) throw new DiskException($"{name.Path} changed while the others were removed, so it stays, with what comes after it.");
+                    Delete(name.Path);
+                }
+
                 var left = file.First().Facts.Links - file.Count();
                 if (left <= 0) freed += file.First().Facts.SizeBytes;
                 await log.InfoAsync(left <= 0 ? $"Removed: {reason}" : $"Removed: {reason}. The same file is still used in {Text.Count(left, "other place")}, so this gives no space back", file.First().File.Path, file.First().Facts.SizeBytes);
@@ -61,25 +68,35 @@ public sealed class FileRemover(MediaDisk disk)
         return freed;
     }
 
+    private static bool IsSame(FoundFile file, FileFacts now) => now.FileId == file.FileId && now.SizeBytes == file.SizeBytes && now.ChangedAt == file.ChangedAt;
+
     /// <summary>
     /// Puts a hard link to one file in the place of another one. The link is made next to it and then takes its place in one
     /// step, so there is no moment at which the file isn't there.
     /// </summary>
-    public void ReplaceWithLink(string file, string original)
+    /// <exception cref="DiskException">When one of them isn't the file that was compared. Then nothing changed.</exception>
+    public void ReplaceWithLink(FoundFile file, FoundFile original)
     {
-        CheckPlace(file);
-        CheckPlace(original);
-        var temporary = Path.Combine(Path.GetDirectoryName(file)!, $".{Guid.NewGuid():N}{TemporaryEnding}");
+        CheckPlace(file.Path);
+        CheckPlace(original.Path);
+        var temporary = Path.Combine(Path.GetDirectoryName(file.Path)!, $".{Guid.NewGuid():N}{TemporaryEnding}");
 #pragma warning disable RS0030 // The activity log is with the caller, see the summary of this class.
         try
         {
-            File.CreateHardLink(temporary, original);
-            File.Move(temporary, file, overwrite: true);
+            File.CreateHardLink(temporary, original.Path);
+            // Once there is a link, it can't become another file anymore. So this is the moment to look what it is.
+            if (FileFacts.Read(temporary) is not { } link || !IsSame(original, link) || FileFacts.Read(file.Path) is not { } now || !IsSame(file, now))
+            {
+                File.Delete(temporary);
+                throw new DiskException($"{Path.GetFileName(file.Path)} or the file that it is a copy of changed since they were compared, so it stays as it is. Look for duplicates again first.");
+            }
+
+            File.Move(temporary, file.Path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             if (File.Exists(temporary)) File.Delete(temporary);
-            throw new DiskException(ex is UnauthorizedAccessException ? $"This app may not change files in {Path.GetDirectoryName(file)}. Check that the user of the container may write there." : $"The disk doesn't allow this link: {ex.Message}", ex);
+            throw new DiskException(ex is UnauthorizedAccessException ? $"This app may not change files in {Path.GetDirectoryName(file.Path)}. Check that the user of the container may write there." : $"The disk doesn't allow this link: {ex.Message}", ex);
         }
 #pragma warning restore RS0030
         disk.Forget();
@@ -92,8 +109,9 @@ public sealed class FileRemover(MediaDisk disk)
 #pragma warning restore RS0030
     }
 
-    private static void DeleteEmptyFolders(string folder)
+    private void DeleteEmptyFolders(string folder)
     {
+        CheckPlace(folder);
         foreach (var child in new DirectoryInfo(folder).EnumerateDirectories().Where(child => child.LinkTarget is null)) DeleteEmptyFolders(child.FullName);
 #pragma warning disable RS0030
         if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);

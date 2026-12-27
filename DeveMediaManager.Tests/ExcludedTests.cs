@@ -50,10 +50,11 @@ public class ExcludedTests
         async Task CheckAsync(string when)
         {
             var id = await IdAsync();
-            CollectionAssert.AreEqual(new[] { 0 }, (await app.GetLibraryAsync(client, MediaKind.Series)).Items.Single(i => i.Id == id).KeptFrom.ToArray(), when);
+            var item = (await app.GetLibraryAsync(client, MediaKind.Series)).Items.Single(i => i.Id == id);
+            CollectionAssert.AreEqual(new[] { 0 }, item.KeptFrom.ToArray(), when);
             var kept = (await client.GetFromJsonAsync<JsonElement>("/api/kept/Series")).EnumerateArray().Single();
             CollectionAssert.AreEqual(new[] { id }, kept.GetProperty("itemIds").Deserialize<int[]>(), when);
-            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { new { id } } })).StatusCode, when);
+            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } })).StatusCode, when);
         }
 
         await CheckAsync("before");

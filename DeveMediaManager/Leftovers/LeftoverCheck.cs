@@ -16,7 +16,7 @@ namespace DeveMediaManager.Leftovers;
 /// Looks in the folders of the download clients for what nothing needs anymore: failed downloads, what stayed behind
 /// after an import, fakes with a program in them, and files that no torrent has.
 /// </summary>
-public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, ImportHistory importHistory, LibraryFolders libraryFolders, FolderSettings folders, TorrentReader torrents, MediaDisk disk, JobQueue jobs, TimeProvider time)
+public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, ImportHistory importHistory, LibraryFolders libraryFolders, FolderSettings folders, TorrentReader torrents, MediaDisk disk, ListState lists, JobQueue jobs, TimeProvider time)
 {
     public const string Group = "leftovers";
 
@@ -34,6 +34,9 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
     /// <summary>Someone may just be unpacking or copying it.</summary>
     private static readonly TimeSpan StillBusy = TimeSpan.FromHours(6);
 
+    /// <summary>How long after an import a folder can still change because of it.</summary>
+    private static readonly TimeSpan TimeToImport = TimeSpan.FromDays(1);
+
     /// <summary>A file or folder that may be left behind.</summary>
     private sealed record Candidate(int ConnectionId, string Path, IReadOnlyList<DiskFile> Files, bool IsFolder)
     {
@@ -50,11 +53,12 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             return;
         }
 
+        var inputs = await lists.GetInputsAsync(FeatureCatalog.Leftovers, ct); // Before it looks: what changes in the meantime isn't in the list.
         var scan = await disk.ScanAsync(ct);
         var library = await libraryFolders.FindAsync(scan, ct);
-        if (library.Missing.Count > 0)
+        if (library.Problem is not null)
         {
-            await log.WarnAsync($"The files of {string.Join(" and ", library.Missing)} can't be found in the media folder. Without knowing what the library is, nothing counts as left behind. See Settings, Folders.");
+            await log.WarnAsync($"What was left behind the last time stays on the list. {library.Problem}");
             return;
         }
 
@@ -74,11 +78,36 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         }
 
         await StoreAsync(found, ct);
+        await lists.SetAsync(FeatureCatalog.Leftovers, inputs);
         var ready = found.Where(leftover => leftover.CanGo).ToList();
         await log.InfoAsync(found.GroupBy(leftover => leftover.Reason).OrderBy(group => group.Key).Select(group => new ActivityLine($"Left behind, {Describe(group.Key)}: {Text.Number(group.Count())}", null, group.Sum(leftover => leftover.SizeBytes))));
         if (isOwnActivity) log.Summarize($"{Text.Count(found.Count, "item")} left behind, {Text.Size(found.Sum(leftover => leftover.SizeBytes))}. {Text.Count(ready.Count, "can go", "can go")}, which gives back {Text.Size(ready.Sum(leftover => leftover.FreesBytes))}.");
         await RunAutoAsync(log, ct);
     }
+
+    /// <summary>
+    /// Judges one leftover again, with everything as it is right now. It is about to be removed, and since the last check
+    /// something can have started to use it.
+    /// </summary>
+    /// <returns>Null when it isn't there anymore.</returns>
+    /// <exception cref="RemovalException">When it isn't left behind anymore, or when nobody knows.</exception>
+    public async Task<Leftover?> LookAgainAsync(Leftover known, IActivityLog log, CancellationToken ct)
+    {
+        if (!Path.Exists(known.Path)) return null;
+        var scan = await disk.RefreshAsync([known.Path], ct);
+        var library = await libraryFolders.FindAsync(scan, ct);
+        if (library.Problem is not null) throw new RemovalException($"{known.Name} stays. {library.Problem}");
+        if (library.Touches(known.Path)) throw new RemovalException($"{known.Name} is a part of your library now, so it stays.");
+        if (scan.FilesIn(known.Path).Select(file => library.FindSymbolicLink(scan, file.Path)).FirstOrDefault(link => link is not null) is { } link) throw new RemovalException($"{link} is a link to it, so it stays.");
+        var imports = await importHistory.ReadAsync(log, ct);
+        if (imports.Problem is not null) throw new RemovalException($"{known.Name} stays, because it isn't known what still has to be imported. {imports.Problem}");
+        return (await FindAsync(await services.GetAsync<IDownloadSource>(ct), scan, library, imports, null, ct)).FirstOrDefault(leftover => leftover.Path == known.Path)
+            ?? throw new RemovalException($"{known.Name} is no longer left behind, because something uses it again. So it stays.");
+    }
+
+    /// <summary>What someone saw of a leftover when they chose it, or what was found.</summary>
+    public static string SeenOf(Leftover leftover) =>
+        Fingerprint.Of(leftover.Path, leftover.Reason, leftover.QueueConnectionId, leftover.Files.OrderBy(file => file.Path, StringComparer.Ordinal).Select(file => new object?[] { file.Path, file.SizeBytes, file.FileId, file.ChangedAt, file.UsedAt is null }));
 
     private static string Describe(LeftoverReason reason) => reason switch
     {
@@ -91,7 +120,7 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         _ => "unknown"
     };
 
-    private async Task<List<Leftover>> FindAsync(IReadOnlyList<ConfiguredService<IDownloadSource>> sources, DiskScan scan, LibraryMap library, ImportHistory.State imports, IActivityLog log, CancellationToken ct)
+    private async Task<List<Leftover>> FindAsync(IReadOnlyList<ConfiguredService<IDownloadSource>> sources, DiskScan scan, LibraryMap library, ImportHistory.State imports, IActivityLog? log, CancellationToken ct)
     {
         // First everything that is in use, by any client: the folder of one can be inside that of another.
         var clients = new List<(ServiceConnection Connection, bool IsTorrents, List<string> Roots, IReadOnlyList<DownloadEntry> Entries, PathMap Map)>();
@@ -129,11 +158,12 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
 
             var roots = places.Completed.Concat(places.Categories).Concat(entries.Select(entry => entry.SavePath).OfType<string>()).Distinct().Select(place => map.ToLocal(place, mustBeCertain: true)).OfType<string>().Where(place => place != scan.Root).Distinct().ToList();
             foreach (var place in places.Working.Select(place => map.ToLocal(place)).OfType<string>()) taken.Add(place);
-            if (roots.Count == 0) await log.InfoAsync($"The download folder of {connection.Name} can't be found in the media folder. You can choose it under Settings, Folders.");
+            if (roots.Count == 0 && log is not null) await log.InfoAsync($"The download folder of {connection.Name} can't be found in the media folder. You can choose it under Settings, Folders.");
             clients.Add((connection, source.Integration is ITorrentSource, roots, entries, map));
         }
 
         var allRoots = clients.SelectMany(client => client.Roots).ToHashSet();
+        var downloads = clients.SelectMany(client => client.Entries).Select(entry => entry.DownloadId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var takenOrAbove = taken.Concat(allRoots).SelectMany(Parents).Concat(taken).Concat(allRoots).ToHashSet();
         bool IsFree(string path) => !takenOrAbove.Contains(path) && !Parents(path).Any(taken.Contains) && !library.Touches(path) && !Path.GetFileName(path).StartsWith('.');
 
@@ -151,7 +181,7 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
                 {
                     if (client.IsTorrents && takenNames.Contains(WithoutEnding(candidate.Name))) continue; // Its torrent isn't finished, or its files were not found.
                     if (candidate.Files.Any(file => library.FindSymbolicLink(scan, file.Path) is not null)) continue; // The library stops working without it.
-                    var leftover = client.IsTorrents ? JudgeWithoutTorrent(candidate, library, scan) : Judge(candidate, client.Entries, client.Map, imports);
+                    var leftover = client.IsTorrents ? JudgeWithoutTorrent(candidate, library, scan) : Judge(candidate, client.Entries, client.Map, imports, downloads);
                     Finish(leftover, candidate, options, scan, now);
                     found.Add(candidate.Path, leftover);
                 }
@@ -186,10 +216,13 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         // Nobody knows what it was for, so a program in it doesn't have to be a fake.
         if (FindProgram(candidate) is { } program) return Create(candidate, LeftoverReason.WithoutTorrent, $"No torrent has it, and there is a program in it: {program.Name}. Look whether you still want it.");
         var title = candidate.Files.SelectMany(scan.LinksOf).Select(file => library.TitleAt(file.Path)).FirstOrDefault(place => place is not null);
-        return Create(candidate, LeftoverReason.WithoutTorrent, title is null ? "No torrent has it. Nothing in the library uses it either, so look whether you still want it." : $"No torrent has it. {title.Title} has the same files under a name of its own, so that stays.");
+        return Create(candidate, LeftoverReason.WithoutTorrent, title is not null ? $"No torrent has it. {title.Title} has the same files under a name of its own, so that stays."
+            : candidate.Files.Any(file => file.Links > scan.LinksOf(file).Count) ? "No torrent has it. It has another name in a place that this app can't see, so look whether you still want it."
+            : "No torrent has it. Nothing in the library uses it either, so look whether you still want it.");
     }
 
-    private static Leftover Judge(Candidate candidate, IReadOnlyList<DownloadEntry> entries, PathMap map, ImportHistory.State imports)
+    /// <param name="downloads">What Radarr and Sonarr call everything that a client has.</param>
+    private static Leftover Judge(Candidate candidate, IReadOnlyList<DownloadEntry> entries, PathMap map, ImportHistory.State imports, HashSet<string> downloads)
     {
         var entry = entries.Where(entry => entry.Detail is not ("DELETED/DUPE" or "DELETED/COPY" or "DELETED/GOOD")).Where(entry => map.ToLocal(entry.Folder) == candidate.Path || LastPart(entry.Folder) == candidate.Name || entry.Name == candidate.Name || (!candidate.IsFolder && entry.Name == Path.GetFileNameWithoutExtension(candidate.Name)))
             // A second attempt says nothing about the first one, which is what is in the folder. NZBGet refuses it when it had the
@@ -197,15 +230,22 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             .OrderByDescending(entry => entry.State is DownloadState.Downloading or DownloadState.Paused).ThenByDescending(entry => entry.State == DownloadState.Finished).ThenByDescending(entry => entry.FinishedAt).FirstOrDefault();
         if (entry?.State is DownloadState.Downloading or DownloadState.Paused) return Create(candidate, LeftoverReason.Busy, "It is still being downloaded.");
 
-        var queued = imports.All.FirstOrDefault(queued => (entry?.DownloadId is not null && string.Equals(queued.Entry.DownloadId, entry.DownloadId, StringComparison.OrdinalIgnoreCase)) || LastPart(queued.Entry.Path) == candidate.Name || queued.Entry.Title == candidate.Name);
+        // Another download can have the same name. So with a number of its own only that counts, and without one it can't be
+        // about something that a client has under a number.
+        var queued = imports.All.FirstOrDefault(queued => entry?.DownloadId is { } own ? own.Equals(queued.Entry.DownloadId, StringComparison.OrdinalIgnoreCase)
+            : (queued.Entry.DownloadId is null || !downloads.Contains(queued.Entry.DownloadId)) && (LastPart(queued.Entry.Path) == candidate.Name || queued.Entry.Title == candidate.Name));
         Leftover With(Leftover leftover)
         {
-            if (queued.Entry is not null) (leftover.QueueConnectionId, leftover.QueueId) = (queued.ConnectionId, queued.Entry.Id);
+            if (queued.Entry is not null) (leftover.QueueConnectionId, leftover.QueueId, leftover.QueueDownloadId) = (queued.ConnectionId, queued.Entry.Id, queued.Entry.DownloadId);
             return leftover;
         }
 
         var name = Path.GetFileNameWithoutExtension(candidate.Name);
-        var records = (entry?.DownloadId is { } id ? imports.Imports[id] : []).Concat(imports.Imports.SelectMany(group => group).Where(record => record.SourceTitle == candidate.Name || record.SourceTitle == name)).ToList();
+        // The client can have forgotten it, and then the name is all there is. It was imported when it came in, or later: an
+        // older one was another download.
+        var changedAt = ChangedAt(candidate);
+        var records = (entry?.DownloadId is { } id ? imports.Imports[id]
+            : imports.Imports.SelectMany(group => group).Where(record => (record.SourceTitle == candidate.Name || record.SourceTitle == name) && record.ImportedAt >= changedAt - TimeToImport)).ToList();
         // Only for what Radarr or Sonarr asked for: someone can also download a program because they want it.
         if (FindProgram(candidate) is { } program && (queued.Entry is not null || (entry?.DownloadId is not null && records.Count == 0)))
             return With(Create(candidate, LeftoverReason.Suspicious, $"There is a program in it: {program.Name}. A movie or series never needs that, so it is probably a fake."));
@@ -223,16 +263,22 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
             : Create(candidate, LeftoverReason.Unknown, "The download client doesn't know it, and neither does Radarr or Sonarr.");
     }
 
+    /// <summary>Unpacked files keep the date they had in the archive, so the folder says more about when something last happened.</summary>
+    private static DateTime ChangedAt(Candidate candidate) => candidate.Files.Select(file => file.Facts.ChangedAt).Append(candidate.IsFolder ? Directory.GetLastWriteTimeUtc(candidate.Path) : DateTime.UnixEpoch).Max();
+
     /// <summary>Radarr and Sonarr call a torrent by its hash. What comes from Usenet has a shorter number.</summary>
     private static bool IsTorrent(string? downloadId) => downloadId is { Length: 40 or 64 } && downloadId.All(char.IsAsciiHexDigit);
 
     private static void Finish(Leftover leftover, Candidate candidate, LeftoverOptions options, DiskScan scan, DateTime now)
     {
-        leftover.Files = candidate.Files.Select(file => file.ToFound(scan.LinksOf(file).Select(name => name.Path).FirstOrDefault(name => !DiskScan.IsIn(name, candidate.Path)))).ToList();
+        leftover.Files = candidate.Files.Select(file =>
+        {
+            var names = scan.LinksOf(file);
+            return file.ToFound(names.Select(name => name.Path).FirstOrDefault(name => !DiskScan.IsIn(name, candidate.Path)) ?? (file.Links > names.Count ? TorrentJudge.Elsewhere : null));
+        }).ToList();
         leftover.SizeBytes = candidate.Files.Sum(file => file.SizeBytes);
         leftover.FreesBytes = DiskScan.BytesFreedBy(candidate.Files);
-        // Unpacked files keep the date they had in the archive, so the folder says more about when something last happened.
-        leftover.ChangedAt = candidate.Files.Select(file => file.Facts.ChangedAt).Append(candidate.IsFolder ? Directory.GetLastWriteTimeUtc(candidate.Path) : DateTime.UnixEpoch).Max();
+        leftover.ChangedAt = ChangedAt(candidate);
         if (scan.Unreadable.Any(folder => DiskScan.IsIn(folder, candidate.Path)))
         {
             leftover.Explanation += " This app can't look in all of its folders, so it stays.";
@@ -243,6 +289,18 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         // A fake keeps Radarr or Sonarr waiting for something that will never come, so there is no point in keeping it longer.
         var isOldEnough = leftover is { Reason: LeftoverReason.Suspicious, QueueId: not null } || now - leftover.ChangedAt >= TimeSpan.FromDays(options.MinimumDays);
         leftover.CanGo = leftover.Reason != LeftoverReason.Busy && options.Reasons.Contains(leftover.Reason) && isOldEnough;
+    }
+
+    /// <summary>Remembers what was found out about one leftover, so the page tells why it stays.</summary>
+    public async Task StoreAsync(Leftover leftover, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Leftovers.Where(l => l.Path == leftover.Path).ExecuteDeleteAsync(ct);
+        db.ChangeTracker.Clear();
+        db.Leftovers.Add(leftover);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        db.ChangeTracker.Clear();
     }
 
     private async Task StoreAsync(List<Leftover> found, CancellationToken ct)
@@ -275,7 +333,7 @@ public sealed class LeftoverCheck(AppDbContext db, ServiceStore services, Import
         await db.SaveChangesAsync(ct);
     }
 
-    public static Job CreateJob(Leftover leftover, bool isAutomatic, string triggeredBy, string group) => JobQueue.Create(JobKind.RemoveLeftover, new LeftoverRemover.Payload(leftover.Path, isAutomatic),
+    public static Job CreateJob(Leftover leftover, bool isAutomatic, string triggeredBy, string group) => JobQueue.Create(JobKind.RemoveLeftover, new LeftoverRemover.Payload(leftover.Path, isAutomatic, SeenOf(leftover)),
         $"Remove the leftover {leftover.Name}", isAutomatic ? leftover.Explanation : $"Chosen by hand. {leftover.Explanation}", triggeredBy, group);
 
     private static string? LastPart(string? path) => path?.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault();

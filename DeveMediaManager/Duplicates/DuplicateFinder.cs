@@ -15,7 +15,7 @@ namespace DeveMediaManager.Duplicates;
 /// Finds files with the same contents. Reading everything would take days, so this compares the size and three pieces of
 /// each file. Whether they are really the same, down to the last byte, is checked right before they are linked.
 /// </summary>
-public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, JobQueue jobs, TimeProvider time)
+public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, ListState lists, JobQueue jobs, TimeProvider time)
 {
     public const string CheckedAtSetting = "DuplicatesCheckedAt";
     public const string Group = "duplicates";
@@ -53,6 +53,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, JobQueue jo
     {
         var now = time.GetUtcNow().UtcDateTime;
         await db.SetSettingAsync(CheckedAtSetting, now.ToString("O", CultureInfo.InvariantCulture));
+        var inputs = await lists.GetInputsAsync(FeatureCatalog.Duplicates, ct);
         var options = await db.GetOptionsAsync<DuplicateOptions>(FeatureCatalog.Duplicates, ct);
         disk.Forget();
         var scan = await disk.ScanAsync(ct);
@@ -62,7 +63,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, JobQueue jo
         var candidates = files.GroupBy(file => file.SizeBytes).Where(group => group.Select(file => file.FileId).Distinct().Count() > 1).ToList();
         await log.InfoAsync($"{Text.Count(files.Count, "file")} of at least {options.MinimumMegabytes} MB, of which {Text.Number(candidates.Sum(group => group.Count()))} have the same size as another one", bytes: files.DistinctBy(file => file.FileId).Sum(file => file.SizeBytes));
 
-        var different = (await db.DuplicateSets.AsNoTracking().ToListAsync(ct)).Where(set => set.State == DuplicateState.Different).ToDictionary(Fingerprint);
+        var different = (await db.DuplicateSets.AsNoTracking().ToListAsync(ct)).Where(set => set.State == DuplicateState.Different).ToDictionary(FilesOf);
         var sets = new List<DuplicateSet>();
         foreach (var group in candidates)
         {
@@ -73,7 +74,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, JobQueue jo
                 if (same.Select(file => file.FileId).Distinct().Count() > 1) sets.AddRange(Describe(same.ToList()));
         }
 
-        foreach (var set in sets.Where(set => different.ContainsKey(Fingerprint(set)))) (set.State, set.FreesBytes, set.Explanation) = (DuplicateState.Different, 0, different[Fingerprint(set)].Explanation);
+        foreach (var set in sets.Where(set => different.ContainsKey(FilesOf(set)))) (set.State, set.FreesBytes, set.Explanation) = (DuplicateState.Different, 0, different[FilesOf(set)].Explanation);
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
             await db.DuplicateSets.ExecuteDeleteAsync(ct);
@@ -83,6 +84,7 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, JobQueue jo
             db.ChangeTracker.Clear();
         }
 
+        await lists.SetAsync(FeatureCatalog.Duplicates, inputs);
         var ready = sets.Where(set => set.State == DuplicateState.Found).ToList();
         await log.InfoAsync(ready.OrderByDescending(set => set.FreesBytes).Take(500).Select(set => new ActivityLine($"The same {Text.Number(set.Files.Select(file => file.FileId).Distinct().Count())} times", set.Files[0].Path, set.FreesBytes)));
         log.Summarize(ready.Count == 0 ? "No files take up space twice." : $"{Text.Count(ready.Count, "file takes", "files take")} up space more than once. Linking them gives back {Text.Size(ready.Sum(set => set.FreesBytes))}.");
@@ -92,7 +94,10 @@ public sealed class DuplicateFinder(AppDbContext db, MediaDisk disk, JobQueue jo
     /// <summary>The parts of an archive are called .r00, .r01 and so on, or .001.</summary>
     internal static bool NeverChanges(string path) => Path.GetExtension(path) is var ending && (NeverChanging.Contains(ending) || (ending.Length == 4 && ending[1] is 'r' or 'R' or >= '0' and <= '9' && char.IsAsciiDigit(ending[^1]) && char.IsAsciiDigit(ending[^2])));
 
-    private static string Fingerprint(DuplicateSet set) => string.Join('|', set.Files.Select(file => $"{file.FileId} {file.ChangedAt:O}").Distinct().Order());
+    /// <summary>What someone saw when they chose it. Every check makes new ones, and a number is never used twice.</summary>
+    public static string SeenOf(DuplicateSet set) => Fingerprint.Of(set.Id);
+
+    private static string FilesOf(DuplicateSet set) => string.Join('|', set.Files.Select(file => $"{file.FileId} {file.ChangedAt:O}").Distinct().Order());
 
     /// <summary>Hard links only work between files on the same disk, so what is on another one makes a set of its own.</summary>
     private static IEnumerable<DuplicateSet> Describe(List<DiskFile> same)

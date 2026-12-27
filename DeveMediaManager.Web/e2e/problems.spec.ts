@@ -215,11 +215,69 @@ test('leftovers that stopped by themselves say why', async () => {
   await expect(dialog()).toContainText('Let leftovers go by themselves?')
 })
 
+test('what is something else by now is not removed, and the page shows what it is', async () => {
+  let isOld = true
+  const old = <T extends { seen: string }>(items: T[]) => items.map((item) => (isOld ? { ...item, seen: 'something else' } : item))
+  await answer('library/Movie?*', (library) => ({ ...library, items: old(library.items) }))
+  await open('/movies')
+  const title = await page.locator('.library-table .name').first().innerText()
+  await page.getByRole('checkbox', { name: `Select ${title}`, exact: true }).click()
+  await page.getByRole('toolbar').getByRole('button', { name: 'Remove' }).click()
+  isOld = false
+  await expecting([/^400 POST \/api\/library\/remove/, /^screen: What is known about .* changed since you looked at it\. Look at the list again\.$/], async () => {
+    await dialog().getByRole('button', { name: /^Remove 1 movie/ }).click()
+    await message(/changed since you looked at it/)
+    await expect(dialog()).toHaveCount(0)
+  })
+  await expect(page.locator('.library-table .name').first()).toHaveText(title)
+
+  isOld = true
+  await answer('torrents', (torrents) => ({ ...torrents, torrents: old(torrents.torrents) }))
+  await open('/torrents')
+  await page.locator('.torrent-table').getByRole('checkbox', { name: /^Select (?!all)/ }).first().click()
+  await page.getByRole('toolbar').getByRole('button', { name: 'Remove' }).click()
+  await expecting([/^400 POST \/api\/torrents\/remove/, /^screen: What is known about .* changed since you looked at it/], async () => {
+    await dialog().getByRole('button', { name: 'Remove 1 torrent' }).click()
+    await message(/changed since you looked at it/)
+    await expect(dialog()).toHaveCount(0)
+  })
+})
+
+test('Auto waits until the list was found with the settings of now', async () => {
+  let isCurrent = false
+  for (const path of ['leftovers', 'duplicates']) await answer(path, (list) => ({ ...list, isCurrent }))
+  for (const [path, check] of [['/leftovers', 'Check now'], ['/duplicates', 'Look now']] as const) {
+    isCurrent = false
+    await open(path)
+    await page.getByRole('button', { name: 'Auto', exact: true }).click()
+    await expect(dialog()).toContainText('A setting or a service changed since the last check, so this list can be different now.')
+    await expect(dialog().getByRole('button', { name: /^Turn on/ })).toBeDisabled()
+    isCurrent = true
+    await dialog().getByRole('button', { name: check }).click()
+    await expect(dialog()).not.toContainText('A setting or a service changed')
+    const number = dialog().getByLabel(/^Type/) // Only for a long list.
+    if (await number.isVisible()) await number.fill(String(await numberIn(dialog().getByRole('button', { name: /^Turn on/ }))))
+    await expect(dialog().getByRole('button', { name: /^Turn on/ })).toBeEnabled()
+    await dialog().getByRole('button', { name: 'Cancel' }).click()
+    await waitForJobs(page)
+  }
+})
+
+test('a server that does not know who watched something is named', async () => {
+  await answer('library/Movie?*', (library) => ({ ...library, withoutHistory: ['Cabin'] }))
+  await open('/movies')
+  await page.getByRole('button', { name: 'Last year' }).click()
+  await expect(page.locator('.viewing')).toContainText("Cabin has no watch history, so it isn't known what was watched there.")
+  await page.getByRole('button', { name: 'Titles', exact: true }).click()
+  await open('/')
+  await expect(page.locator('.page')).toContainText(/\d+ titles?, as far as is known/)
+})
+
 test('without the media folder the pages say what to do', async () => {
   await answer('folders', (folders) => ({ ...folders, isThere: false, canWrite: false }))
   await answer('torrents', (torrents) => ({ ...torrents, hasMedia: false }))
-  await answer('leftovers', () => ({ hasMedia: false, items: [] }))
-  await answer('duplicates', () => ({ hasMedia: false, checkedAt: null, sets: [] }))
+  await answer('leftovers', () => ({ hasMedia: false, isCurrent: true, items: [] }))
+  await answer('duplicates', () => ({ hasMedia: false, isCurrent: true, checkedAt: null, sets: [] }))
   await answer('space', (space) => ({ ...space, hasMedia: false }))
   for (const path of ['/torrents', '/leftovers', '/duplicates', '/settings/folders']) {
     await open(path)

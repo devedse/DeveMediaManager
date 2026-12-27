@@ -41,6 +41,7 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
     public async Task SyncAsync(ConfiguredService<ILibrarySource> source, IActivityLog log, CancellationToken ct)
     {
         var id = source.Connection.Id;
+        await FillPathsAsync(source, ct);
         // With the date: a service that was installed again starts counting from 1.
         var known = (await db.ImportRecords.Where(r => r.ServiceConnectionId == id).Select(r => new { r.ExternalId, r.ImportedAt }).ToListAsync(ct)).Select(r => (r.ExternalId, r.ImportedAt)).ToHashSet();
         // The newest known one may have been removed there together with its title, so older ones count as well.
@@ -49,10 +50,30 @@ public sealed class ImportHistory(AppDbContext db, ServiceStore services)
         db.ImportRecords.AddRange(fresh.Select(entry => new ImportRecord
         {
             ServiceConnectionId = id, ExternalId = entry.ExternalId, DownloadId = entry.DownloadId, SourceTitle = entry.SourceTitle, ImportedAt = entry.ImportedAt,
-            FileName = entry.FilePath?.Split(['/', '\\']).LastOrDefault()
+            FileName = entry.FilePath?.Split(['/', '\\']).LastOrDefault(), FilePath = entry.FilePath
         }));
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
         if (known.Count == 0) await log.InfoAsync($"{source.Connection.Name}: {Text.Count(fresh.Count, "import")} in its history");
+    }
+
+    /// <summary>
+    /// Versions up to 1.0.9 only kept the name of the file. That isn't enough for a torrent with two files of the same name,
+    /// so this once reads the rest of the path. What the service forgot by now stays the way it is.
+    /// </summary>
+    private async Task FillPathsAsync(ConfiguredService<ILibrarySource> source, CancellationToken ct)
+    {
+        var (id, setting) = (source.Connection.Id, $"ImportPaths:{source.Connection.Id}");
+        if (await db.Settings.AnyAsync(s => s.Key == setting, ct)) return;
+        var old = await db.ImportRecords.Where(r => r.ServiceConnectionId == id && r.FilePath == null && r.FileName != null).ToListAsync(ct);
+        if (old.Count > 0)
+        {
+            var paths = (await source.Integration.GetImportsAsync(services.ToEndpoint(source.Connection), (_, _) => false, ct)).DistinctBy(entry => (entry.ExternalId, entry.ImportedAt)).ToDictionary(entry => (entry.ExternalId, entry.ImportedAt), entry => entry.FilePath);
+            foreach (var record in old) record.FilePath = paths.GetValueOrDefault((record.ExternalId, record.ImportedAt));
+        }
+
+        await db.SetSettingAsync(setting, "read");
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
     }
 }

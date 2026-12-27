@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace DeveMediaManager.Torrents;
 
 /// <summary>Looks for every torrent which of its files are still used, and by what.</summary>
-public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportHistory importHistory, LibraryFolders libraryFolders, TorrentReader reader, MediaDisk disk, JobQueue jobs, TimeProvider time)
+public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportHistory importHistory, LibraryFolders libraryFolders, TorrentReader reader, MediaDisk disk, ListState lists, JobQueue jobs, TimeProvider time)
 {
     public static string GroupOf(string tracker) => $"tracker:{tracker}";
 
@@ -25,6 +25,7 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
             return;
         }
 
+        var inputs = await lists.GetInputsAsync(FeatureCatalog.Torrents, ct); // Before it looks: what changes in the meantime isn't in the list.
         var seen = new List<(ConfiguredService<ITorrentSource> Source, List<SeenTorrent> Torrents)>();
         var scan = disk.IsThere ? await disk.ScanAsync(ct) : null;
         if (scan is null) await log.InfoAsync("The media folder isn't connected to this app, so it can't see what still uses the torrents");
@@ -42,12 +43,8 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
         }
 
         if (seen.Count == 0) return;
-        var imports = await importHistory.ReadAsync(log, ct);
-        var library = scan is null ? null : await libraryFolders.FindAsync(scan, ct);
-        var rules = await db.TrackerRules.AsNoTracking().ToDictionaryAsync(r => r.Tracker, ct);
-        var options = await db.GetOptionsAsync<TorrentOptions>(FeatureCatalog.Torrents, ct);
         // Without the torrents of a client that is down, files could look as if only one torrent has them.
-        var judge = new TorrentJudge(seen.Count == sources.Count ? scan : null, library, imports, seen.SelectMany(s => s.Torrents).ToList(), rules, (long)(options.PartlyUsedGigabytes * (1L << 30)), time.GetUtcNow().UtcDateTime);
+        var (judge, _) = await CreateJudgeAsync(seen.Count == sources.Count ? scan : null, seen.SelectMany(s => s.Torrents).ToList(), log, ct);
         var records = new List<TorrentRecord>();
         foreach (var (source, torrents) in seen)
         {
@@ -56,9 +53,39 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
             records.AddRange(found);
         }
 
+        if (seen.Count == sources.Count) await lists.SetAsync(FeatureCatalog.Torrents, inputs);
         await log.InfoAsync(records.GroupBy(r => r.Use).OrderBy(g => g.Key).Select(g => new ActivityLine($"Torrents {Describe(g.Key)}: {Text.Number(g.Count())}", null, g.Sum(r => r.SizeBytes))));
         if (isOwnActivity) log.Summarize($"{Text.Count(records.Count, "torrent")}, {Text.Size(records.Sum(r => r.SizeBytes))}. {Text.Count(records.Count(r => r.CanGo), "can go", "can go")}, which gives back {Text.Size(records.Where(r => r.CanGo).Sum(r => r.FreesBytes))}.");
         await RunRulesAsync(log, ct);
+    }
+
+    private async Task<(TorrentJudge Judge, LibraryMap? Library)> CreateJudgeAsync(DiskScan? scan, IReadOnlyCollection<SeenTorrent> all, IActivityLog log, CancellationToken ct)
+    {
+        var imports = await importHistory.ReadAsync(log, ct);
+        var library = scan is null ? null : await libraryFolders.FindAsync(scan, ct);
+        var rules = await db.TrackerRules.AsNoTracking().ToDictionaryAsync(r => r.Tracker, ct);
+        var options = await db.GetOptionsAsync<TorrentOptions>(FeatureCatalog.Torrents, ct);
+        return (new TorrentJudge(scan, library, imports, all, rules, (long)(options.PartlyUsedGigabytes * (1L << 30)), time.GetUtcNow().UtcDateTime), library);
+    }
+
+    /// <param name="Link">A symbolic link to one of its files. Null when there is none.</param>
+    public sealed record Look(TorrentRecord Record, bool IsComplete, string? Link);
+
+    /// <summary>
+    /// Judges one torrent again, with everything as it is right now. It is about to be removed, and since the last check the
+    /// library can have started to use it, or another client can have the same files.
+    /// </summary>
+    /// <returns>Null when its client doesn't have it anymore.</returns>
+    /// <exception cref="ServiceException">When one of the clients can't be read. Then nobody knows what those have.</exception>
+    public async Task<Look?> LookAgainAsync(TorrentRecord known, IActivityLog log, CancellationToken ct)
+    {
+        reader.Forget(known);
+        var scan = disk.IsThere ? await disk.RefreshAsync(known.Files.Select(file => file.Path).Where(Path.IsPathRooted), ct) : null;
+        var all = new List<SeenTorrent>();
+        foreach (var source in await services.GetAsync<ITorrentSource>(ct)) all.AddRange(await reader.ReadAsync(source, scan, ct));
+        if (all.FirstOrDefault(torrent => torrent.ConnectionId == known.ServiceConnectionId && torrent.Entry.ExternalId == known.Hash) is not { } now) return null;
+        var (judge, library) = await CreateJudgeAsync(scan, all, log, ct);
+        return new Look(judge.Judge(now), now.IsComplete, now.Files.Select(file => file.Here is null ? null : library!.FindSymbolicLink(scan!, file.Here.Path)).FirstOrDefault(link => link is not null));
     }
 
     private static string Describe(TorrentUse use) => use switch
@@ -71,6 +98,18 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
         TorrentUse.NeverImported => "that were never imported",
         _ => "that nothing is known about"
     };
+
+    /// <summary>Remembers what was found out about one torrent, so the page tells why it stays.</summary>
+    public async Task StoreAsync(TorrentRecord record, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await db.Torrents.Where(t => t.ServiceConnectionId == record.ServiceConnectionId && t.Hash == record.Hash).ExecuteDeleteAsync(ct) == 0) return;
+        db.ChangeTracker.Clear();
+        db.Torrents.Add(record);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        db.ChangeTracker.Clear();
+    }
 
     private async Task StoreAsync(int connectionId, List<TorrentRecord> found, CancellationToken ct)
     {
@@ -108,6 +147,6 @@ public sealed class TorrentCheck(AppDbContext db, ServiceStore services, ImportH
         }
     }
 
-    public static Job CreateJob(TorrentRecord torrent, bool isAutomatic, string triggeredBy, string group) => JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, isAutomatic),
+    public static Job CreateJob(TorrentRecord torrent, bool isAutomatic, string triggeredBy, string group) => JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, isAutomatic ? torrent.Tracker : null, TorrentJudge.SeenOf(torrent)),
         $"Remove the torrent {torrent.Name}", isAutomatic ? torrent.Explanation : $"Chosen by hand. {torrent.Explanation}", triggeredBy, group);
 }

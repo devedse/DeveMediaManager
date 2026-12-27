@@ -22,6 +22,25 @@ namespace DeveMediaManager.Tests;
 public class ServiceTests
 {
     [TestMethod]
+    public async Task An_error_that_repeats_the_key_is_shown_without_it()
+    {
+        await using var app = await TestApp.StartAsync();
+        var client = await app.LoginAsync();
+        app.Fakes.Faults["tautulli"] = FakeFault.Talkative;
+        (await app.ConnectAsync(client, "tautulli")).EnsureSuccessStatusCode();
+        foreach (var url in new[] { "/api/services", "/api/activity" })
+        {
+            var shown = await client.GetStringAsync(url);
+            Assert.IsFalse(shown.Contains($"apikey={FakeServiceEndpoints.Secret}", StringComparison.OrdinalIgnoreCase), shown);
+            StringAssert.Contains(shown, "apikey=(hidden)");
+        }
+
+        var service = new ServiceEndpoint(1, "tautulli", "Tautulli", "http://localhost", "Key+with/more=", "someone", "pass word&");
+        Assert.AreEqual("a (hidden) b (hidden) c (hidden) d (hidden) e (hidden)", ServiceHttp.Hide(service, $"a Key+with/more= b key%2bwith%2Fmore%3D c pass word& d pass+word%26 e {Convert.ToBase64String("someone:pass word&"u8)}"));
+        Assert.IsNull(ServiceHttp.Hide(service, null));
+    }
+
+    [TestMethod]
     public async Task Every_service_connects_and_never_returns_its_credentials()
     {
         await using var app = await TestApp.StartAsync();

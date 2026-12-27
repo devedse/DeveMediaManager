@@ -27,9 +27,9 @@ public class TorrentTests
 
     private static Task<List<TorrentRecord>> RecordsAsync(TestApp app) => app.QueryAsync(db => db.Torrents.AsNoTracking().OrderBy(t => t.Name).ThenBy(t => t.Hash).ToListAsync());
 
-    private static async Task SaveRuleAsync(TestApp app, HttpClient client, string tracker, double days, double? ratio = null, string mode = "Manual", int? confirmed = null, HttpStatusCode expected = HttpStatusCode.NoContent, string? because = null)
+    private static async Task SaveRuleAsync(TestApp app, HttpClient client, string tracker, double days, double? ratio = null, string mode = "Manual", IEnumerable<TorrentRecord>? confirmed = null, HttpStatusCode expected = HttpStatusCode.NoContent, string? because = null)
     {
-        var answer = await client.PutAsJsonAsync("/api/torrents/rules", new { tracker, mode, minimumDays = days, minimumRatio = ratio, confirmed });
+        var answer = await client.PutAsJsonAsync("/api/torrents/rules", new { tracker, mode, minimumDays = days, minimumRatio = ratio, confirmed = confirmed?.Select(TorrentJudge.SeenOf) });
         var body = await answer.Content.ReadAsStringAsync();
         Assert.AreEqual(expected, answer.StatusCode, body);
         if (because is not null) StringAssert.Contains(body, because);
@@ -129,16 +129,16 @@ public class TorrentTests
         var (app, client) = await StartAsync();
         await using var disposing = app;
         const string tracker = "tracker.alpha.example";
-        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: 1000, expected: HttpStatusCode.BadRequest, because: "Save the rule first");
+        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: [], expected: HttpStatusCode.BadRequest, because: "Save the rule first");
         await SaveRuleAsync(app, client, tracker, 0);
         var ready = (await RecordsAsync(app)).Where(r => r.CanGo).ToList();
         Assert.IsTrue(ready.Any(r => r.Use == TorrentUse.PartlyInUse) && ready.Any(r => r.Use == TorrentUse.NoLongerNeeded), Describe(ready));
         var library = Directory.EnumerateFiles($"{app.MediaDirectory}/library", "*", SearchOption.AllDirectories).Order().ToList();
         await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", expected: HttpStatusCode.BadRequest, because: "Look at what it would remove");
-        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready.Count - 1, expected: HttpStatusCode.BadRequest, because: "Look at the list again");
+        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready.Skip(1), expected: HttpStatusCode.BadRequest, because: "The list changed since you looked at it: 1 torrent");
 
         var last = await app.LastActivityAsync();
-        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready.Count);
+        await SaveRuleAsync(app, client, tracker, 0, mode: "Auto", confirmed: ready);
         var removed = (await app.FinishJobsAsync(last)).Where(a => a.Title.StartsWith("Remove the torrent")).ToList();
         CollectionAssert.AreEquivalent(ready.Select(r => $"Remove the torrent {r.Name}").ToList(), removed.Select(a => a.Title).ToList());
         foreach (var activity in removed)
@@ -167,7 +167,7 @@ public class TorrentTests
         Assert.IsTrue(record.SharesFiles);
         StringAssert.Contains(record.Explanation, "Another torrent has the same files");
         Assert.AreEqual(0, record.FreesBytes);
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = record.ServiceConnectionId, hash = record.Hash } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent"));
         Assert.AreEqual((ActivityStatus.Succeeded, 0L, "demo"), (activity.Status, activity.BytesFreed, activity.TriggeredBy));
         Assert.IsTrue(record.Files.All(f => File.Exists(f.Path)));
@@ -177,7 +177,7 @@ public class TorrentTests
         await app.SyncAsync();
         var other = (await RecordsAsync(app)).Single(r => r.Name == record.Name);
         Assert.IsFalse(other.SharesFiles);
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = other.ServiceConnectionId, hash = other.Hash } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(other) })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();
         Assert.IsTrue(record.Files.All(f => !File.Exists(f.Path)));
     }
@@ -191,10 +191,10 @@ public class TorrentTests
         var record = (await RecordsAsync(app)).First(r => r is { CanGo: true, Use: TorrentUse.NoLongerNeeded, SharesFiles: false });
         var file = record.Files.MaxBy(f => f.SizeBytes)!;
         File.CreateHardLink($"{app.MediaDirectory}/library/movies/just imported.mkv", file.Path);
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = record.ServiceConnectionId, hash = record.Hash } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "started or stopped using");
+        StringAssert.Contains(activity.Summary, "changed since it was chosen, so it stays");
         Assert.AreEqual(0, app.Fakes.Changes.Count);
         Assert.IsTrue(File.Exists(file.Path));
     }
@@ -214,11 +214,11 @@ public class TorrentTests
         var record = (await RecordsAsync(app)).Single(r => r.Hash == direct!.Hash);
         Assert.AreEqual((TorrentUse.InUse, false), (record.Use, record.CanGo), Describe([record]));
         StringAssert.Contains(record.Explanation, "straight from the folder of the torrent");
-        var refused = await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = record.ServiceConnectionId, hash = record.Hash } });
+        var refused = await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) });
         Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
 
         // And also when it was waiting already.
-        await app.Services.GetRequiredService<Jobs.JobQueue>().AddAsync([Jobs.JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(record.ServiceConnectionId, record.Hash, record.Name, false), "Remove it", "Test", "test", "test")], CancellationToken.None);
+        await app.Services.GetRequiredService<Jobs.JobQueue>().AddAsync([Jobs.JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(record.ServiceConnectionId, record.Hash, record.Name, null, TorrentJudge.SeenOf(record)), "Remove it", "Test", "test", "test")], CancellationToken.None);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == "Remove it");
         Assert.AreEqual((ActivityStatus.Failed, "The library uses these files straight from the folder of the torrent, so it stays."), (activity.Status, activity.Summary));
         Assert.IsTrue(File.Exists(app.Fakes.ToLocal(app.Fakes.Titles.First(t => t is { IsMovie: true, IsManaged: true }).MovieFile)));
@@ -322,7 +322,7 @@ public class TorrentTests
         await using var disposing = app;
         var shared = (await RecordsAsync(app)).Where(r => r.SharesFiles).ToList();
         Assert.AreEqual(2, shared.Count);
-        (await client.PostAsJsonAsync("/api/torrents/remove", shared.Select(r => new { clientId = r.ServiceConnectionId, hash = r.Hash }))).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", shared.Select(r => TestApp.Chosen(r)))).EnsureSuccessStatusCode();
         var activities = (await app.FinishJobsAsync()).Where(a => a.Title.StartsWith("Remove the torrent")).ToList();
         CollectionAssert.AreEqual(new[] { 0L, shared[0].SizeBytes }, activities.Select(a => a.BytesFreed).ToList(), string.Join("\n", activities.Select(a => a.Summary)));
         Assert.IsFalse(activities[1].Summary!.Contains("Another torrent"), activities[1].Summary);
@@ -343,9 +343,8 @@ public class TorrentTests
         var title = app.Fakes.Titles.First(t => t is { IsMovie: true, IsManaged: true });
         File.CreateSymbolicLink($"{app.Fakes.ToLocal(title.Folder)}/linked.mkv", isPathOfAnotherContainer ? file.Replace($"{app.MediaDirectory}/torrents", "/downloads") : file);
 
-        // Also when the check is from before the link was made.
-        app.Clock.Advance(TimeSpan.FromMinutes(31));
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = ready.ServiceConnectionId, hash = ready.Hash } })).EnsureSuccessStatusCode();
+        // The last check is from before the link was made, and only a moment ago.
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(ready) })).EnsureSuccessStatusCode();
         StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent")).Summary, "linked.mkv is a link to it");
         Assert.IsTrue(File.Exists(file), "it was removed while the library uses it");
 
@@ -473,7 +472,7 @@ public class TorrentTests
         await using var disposing = app;
         await SaveRuleAsync(app, client, "tracker.many.example", 5);
         Assert.AreEqual(0, (await RecordsAsync(app)).Count(r => r.Tracker == "tracker.many.example" && r.CanGo), "they were never imported");
-        await SaveRuleAsync(app, client, "tracker.many.example", 5, mode: "Auto", confirmed: 0);
+        await SaveRuleAsync(app, client, "tracker.many.example", 5, mode: "Auto", confirmed: []);
         await app.ChangeAsync(async db =>
         {
             var radarr = await db.ServiceConnections.SingleAsync(c => c.Type == "radarr");
@@ -495,10 +494,10 @@ public class TorrentTests
         var record = (await RecordsAsync(app)).First(r => r is { CanGo: true, SharesFiles: false });
         var torrent = app.Fakes.Torrents.Single(t => t.Hash == record.Hash);
         app.Fakes.Torrents[app.Fakes.Torrents.IndexOf(torrent)] = torrent with { SizeBytes = torrent.SizeBytes + 1 };
-        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = record.ServiceConnectionId, hash = record.Hash } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(record) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the torrent"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "changed since the last check, so it stays");
+        StringAssert.Contains(activity.Summary, "changed since it was chosen, so it stays");
         Assert.IsTrue(record.Files.All(f => File.Exists(f.Path)) && app.Fakes.Torrents.Any(t => t.Hash == record.Hash));
     }
 
@@ -596,7 +595,7 @@ public class TorrentTests
         Task<int> WaitingAsync() => app.QueryAsync(db => db.Jobs.CountAsync(j => j.GroupKey == TorrentCheck.GroupOf("tracker.alpha.example")));
         foreach (var isChange in new[] { true, false })
         {
-            await app.ChangeAsync(db => Task.FromResult(db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(1, "abc", "Something", true), "Remove it", "Test", "Schedule", TorrentCheck.GroupOf("tracker.alpha.example")))));
+            await app.ChangeAsync(db => Task.FromResult(db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTorrent, new TorrentRemover.Payload(1, "abc", "Something", "tracker.alpha.example", ""), "Remove it", "Test", "Schedule", TorrentCheck.GroupOf("tracker.alpha.example")))));
             Assert.AreEqual(1, await WaitingAsync());
             if (isChange) (await client.PutAsJsonAsync("/api/torrents/rules", new { tracker = "tracker.alpha.example", mode = "Manual", minimumDays = 5 })).EnsureSuccessStatusCode();
             else (await client.DeleteAsync("/api/torrents/rules/tracker.alpha.example")).EnsureSuccessStatusCode();

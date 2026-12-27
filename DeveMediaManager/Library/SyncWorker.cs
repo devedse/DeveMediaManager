@@ -14,7 +14,7 @@ using Microsoft.EntityFrameworkCore;
 namespace DeveMediaManager.Library;
 
 /// <summary>Runs the syncs, one at a time: on request, and otherwise when the last one is long enough ago.</summary>
-public sealed class SyncWorker(IServiceScopeFactory scopes, IActivityRunner activities, WorkLock work, TimeProvider time, ILogger<SyncWorker> logger) : BackgroundService
+public sealed class SyncWorker(IServiceScopeFactory scopes, IActivityRunner activities, WorkLock work, TimeProvider time, ILogger<SyncWorker> logger) : Worker(logger)
 {
     /// <summary>After a sync that could not read everything, the next one doesn't wait for the normal interval.</summary>
     internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
@@ -53,7 +53,7 @@ public sealed class SyncWorker(IServiceScopeFactory scopes, IActivityRunner acti
         }
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task WorkAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -122,9 +122,16 @@ public sealed class SyncWorker(IServiceScopeFactory scopes, IActivityRunner acti
     internal static async Task CheckAsync(IServiceScopeFactory scopes, IActivityLog log, CancellationToken ct)
     {
         // Radarr and the others may have moved or removed files since the last time.
-        await using (var scope = scopes.CreateAsyncScope()) scope.ServiceProvider.GetRequiredService<MediaDisk>().Forget();
+        MediaDisk disk;
+        await using (var scope = scopes.CreateAsyncScope()) disk = scope.ServiceProvider.GetRequiredService<MediaDisk>();
+        disk.Forget();
 
         // Each with a database context of its own, so a problem with one doesn't get in the way of the others.
+        // First where the library is, also when there is no download client: a rule has to notice it when the disk is gone.
+        await RunAsync<LibraryFolders>(async library =>
+        {
+            if (disk.IsThere) await library.FindAsync(await disk.ScanAsync(ct), ct);
+        });
         await RunAsync<TorrentCheck>(check => check.RunAsync(log, isOwnActivity: false, ct));
         await RunAsync<LeftoverCheck>(check => check.RunAsync(log, isOwnActivity: false, ct));
         await RunAsync<TitleRules>(rules => rules.RunAsync(ct));

@@ -32,11 +32,11 @@ public class RemovalTests
 
     private static async Task RemoveAsync(HttpClient client, params (int Id, int[]? Seasons)[] items)
     {
-        var answer = await client.PostAsJsonAsync("/api/library/remove", new { items = items.Select(i => new { i.Id, i.Seasons }) });
+        var known = new List<LibraryItemDto>();
+        foreach (var kind in new[] { MediaKind.Movie, MediaKind.Series }) known.AddRange((await client.GetFromJsonAsync<LibraryDto>($"/api/library/{kind}", TestApp.Json))!.Items);
+        var answer = await client.PostAsJsonAsync("/api/library/remove", new { items = items.Select(i => TestApp.Chosen(known.Single(item => item.Id == i.Id), i.Seasons ?? [])) });
         Assert.AreEqual(HttpStatusCode.OK, answer.StatusCode, await answer.Content.ReadAsStringAsync());
     }
-
-    private static Task<string> KeyOfAsync(TestApp app, int id) => app.QueryAsync(async db => TitleKey.For(await db.MediaItems.AsNoTracking().SingleAsync(m => m.Id == id)));
 
     private static string Describe(IEnumerable<Activity> activities) => string.Join("\n", activities.Select(a => $"{a.Status} {a.Title}: {a.Summary} [{a.Reason}]\n  " + string.Join("\n  ", a.Steps.Select(s => $"{s.Level} {s.Message} {s.Path}"))));
 
@@ -258,12 +258,12 @@ public class RemovalTests
         (await client.PostAsJsonAsync("/api/kept", new { itemIds = new[] { item.Id }, ruleId = 0 })).EnsureSuccessStatusCode();
         CollectionAssert.AreEqual(new[] { 0 }, (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Single(i => i.Id == item.Id).KeptFrom.ToArray());
 
-        var refused = await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { new { item.Id } } });
+        var refused = await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } });
         Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
         StringAssert.Contains(await refused.Content.ReadAsStringAsync(), item.Title);
 
         // Also when it was chosen before someone decided to keep it.
-        await app.ChangeAsync(async db => db.Jobs.Add(TitleRules.CreateJob(MediaKind.Movie, item with { Key = await KeyOfAsync(app, item.Id) }, null, null, "Test", "test", "test")));
+        await app.AddJobAsync(item.Id, null);
         await client.PostAsync("/api/duplicates/check", null); // Wakes up the worker.
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
@@ -344,7 +344,7 @@ public class RemovalTests
         await using var _ = app;
         var item = (await app.GetLibraryAsync(client, MediaKind.Series)).Items.First(i => i.Server == "sonarr" && i.TmdbId is not null == hasTmdb);
         var title = app.Fakes.Titles.Single(t => !t.IsMovie && t.DatabaseId == item.TvdbId);
-        app.Fakes.Titles = app.Fakes.Titles.Select(t => t != title ? t : isSame ? t with { Title = "What it is called now" } : hasTmdb ? t with { TmdbId = t.TmdbId + 1 } : t with { DatabaseId = t.DatabaseId + 5_000 }).ToList();
+        app.Fakes.Titles = app.Fakes.Titles.Select(t => t != title ? t : isSame ? t with { Title = "What it is called now", FolderName = t.Title } : hasTmdb ? t with { TmdbId = t.TmdbId + 1 } : t with { DatabaseId = t.DatabaseId + 5_000 }).ToList();
         await RemoveAsync(client, (item.Id, null));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(isSame ? ActivityStatus.Succeeded : ActivityStatus.Failed, activity.Status, Describe([activity]));
@@ -366,7 +366,7 @@ public class RemovalTests
                 db.TitleRules.Add(rule);
                 await db.SaveChangesAsync();
                 var item = await db.MediaItems.AsNoTracking().SingleAsync(m => m.Id == ids[0]);
-                db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.For(item), MediaKind.Movie, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
+                db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.SeenOf(item), MediaKind.Movie, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
             });
             await client.PostAsync("/api/duplicates/check", null);
             Assert.AreEqual("It stays: the rule doesn't find it anymore.", (await app.FinishJobsAsync(last)).Single(a => a.Kind == ActivityKind.Titles).Summary);
@@ -402,11 +402,12 @@ public class RemovalTests
         var (app, client) = await StartAsync();
         await using var _ = app;
         var item = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.First(i => i.Server == "radarr");
-        await app.ChangeAsync(async db =>
+        await app.ChangeAsync(db =>
         {
-            var job = TitleRules.CreateJob(MediaKind.Movie, item with { Key = await KeyOfAsync(app, item.Id) }, null, null, "Test", "test", "test");
+            var job = TitleRules.CreateJob(MediaKind.Movie, item, null, null, "Test", "test", "test");
             job.StartedAt = DateTime.UtcNow;
             db.Jobs.Add(job);
+            return Task.CompletedTask;
         });
         // The same thing the app does when it starts.
         var worker = app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<Jobs.JobWorker>().Single();
@@ -459,7 +460,7 @@ public class RemovalTests
         var other = $"{app.Fakes.ToLocal(title.Folder)}/Director's cut.mkv";
         await File.WriteAllTextAsync(other, "another version of it");
         await File.WriteAllTextAsync($"{app.Fakes.ToLocal(title.Folder)}/{title.Title}-trailer.mkv", "this one is no reason");
-        await ReadAsync(await SaveRuleAsync(client, filters, "Auto", (await PreviewAsync(client, filters)).Ids.Count));
+        await ReadAsync(await SaveRuleAsync(client, filters, "Auto", (await PreviewAsync(client, filters)).Ids));
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title == $"Remove {title.Title}");
         Assert.AreEqual(ActivityStatus.Failed, activity.Status, Describe([activity]));
         StringAssert.Contains(activity.Summary, "There is a video in its folder that radarr doesn't know, Director's cut.mkv.");
@@ -486,7 +487,7 @@ public class RemovalTests
         var saved = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.First(i => preview.Ids.Contains(i.Id) && i.Server == "radarr");
         var title = app.Fakes.Titles.Single(t => t.IsMovie && t.Title == saved.Title);
         app.Fakes.Plays.Add(new FakePlay(900_001, title, FakeLibrary.People[1], DateTime.UtcNow.AddMinutes(-5), 6000, 98, 0, 0));
-        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids.Count));
+        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         await TestApp.WaitUntilAsync(async () => (await app.QueryAsync(db => db.TitleRules.Select(r => r.Auto.LastRunAt).SingleAsync())) is not null, "the rule runs after a sync");
         var activities = await app.FinishJobsAsync();
         Assert.IsTrue(activities.Any(a => a.Kind == ActivityKind.Sync && a.Reason == "The rule \"Old movies\" is on Auto now" && a.TriggeredBy == "demo"), Describe(activities.Where(a => a.Kind == ActivityKind.Sync)));
@@ -577,7 +578,7 @@ public class RemovalTests
         var title = app.Fakes.Titles.First(t => t is { IsMovie: false, IsManaged: true } && t.Seasons.Count(s => s.OnDisk.Count > 0) > 1);
         var (old, now) = (DateTime.UtcNow.AddDays(-900), DateTime.UtcNow.AddDays(-4));
         app.Fakes.Titles = app.Fakes.Titles.Select(t => t.IsMovie ? t : t with { AddedAt = old, Seasons = t.Seasons.Select(s => s with { AddedAt = old }).ToList() }).ToList();
-        app.Fakes.Titles = app.Fakes.Titles.Select(t => t.Title != title.Title ? t : t with { Seasons = [.. t.Seasons.SkipLast(1), t.Seasons[^1] with { AddedAt = now, OnDisk = [.. t.Seasons[^1].OnDisk, 900], Episodes = 900, SizeBytes = t.Seasons[^1].SizeBytes + 1_000_000 }] }).ToList();
+        app.Fakes.Titles = app.Fakes.Titles.Select(t => t.Title != title.Title ? t : t with { Seasons = [.. t.Seasons.SkipLast(1), t.Seasons[^1] with { AddedAt = now, OnDisk = [.. t.Seasons[^1].OnDisk, 900], Episodes = 900, SizeBytes = t.Seasons[^1].FileBytes * (t.Seasons[^1].OnDisk.Count + 1) }] }).Select(t => t.IsMovie ? t : t with { SizeBytes = t.Seasons.Sum(s => s.SizeBytes) }).ToList();
         await app.ChangeAsync(db => db.MediaItems.ExecuteUpdateAsync(set => set.SetProperty(m => m.EpisodesVersion, (string?)null)));
         await app.SyncAsync();
 
@@ -588,12 +589,16 @@ public class RemovalTests
         var found = await PreviewAsync(client, Older(365), MediaKind.Series);
         CollectionAssert.DoesNotContain(found.Ids.ToList(), item.Id);
         Assert.IsTrue(found.Ids.Count > 5, "the others are still old");
-        var refused = await SaveRuleAsync(client, new { ranges = new { idle = new int?[] { 300, null } } }, "Auto", 1000, MediaKind.Series);
+        var refused = await SaveRuleAsync(client, new { ranges = new { idle = new int?[] { 300, null } } }, "Auto", [], MediaKind.Series);
         StringAssert.Contains(await refused.Content.ReadAsStringAsync(), "Newest episode");
     }
 
-    private static async Task<HttpResponseMessage> SaveRuleAsync(HttpClient client, object filters, string mode = "Manual", int? confirmed = null, MediaKind kind = MediaKind.Movie, int? id = null, string name = "Old movies") =>
-        id is null ? await client.PostAsJsonAsync($"/api/title-rules/{kind}", new { name, filters, mode, confirmed }) : await client.PutAsJsonAsync($"/api/title-rules/{id}", new { name, filters, mode, confirmed });
+    private static async Task<HttpResponseMessage> SaveRuleAsync(HttpClient client, object filters, string mode = "Manual", IEnumerable<int>? confirmed = null, MediaKind kind = MediaKind.Movie, int? id = null, string name = "Old movies")
+    {
+        var known = (await client.GetFromJsonAsync<LibraryDto>($"/api/library/{kind}", TestApp.Json))!.Items;
+        var body = new { name, filters, mode, confirmed = confirmed?.Select(item => known.Single(i => i.Id == item).Seen).ToList() };
+        return id is null ? await client.PostAsJsonAsync($"/api/title-rules/{kind}", body) : await client.PutAsJsonAsync($"/api/title-rules/{id}", body);
+    }
 
     private static async Task<RemovalEndpoints.PreviewDto> PreviewAsync(HttpClient client, object filters, MediaKind kind = MediaKind.Movie, int? ruleId = null)
     {
@@ -628,7 +633,7 @@ public class RemovalTests
         await app.SyncAsync();
         Assert.AreEqual(0, app.Fakes.Changes.Count, "it is still Manual");
 
-        rule = await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids.Count, id: rule.Id));
+        rule = await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids, id: rule.Id));
         var removed = (await app.FinishJobsAsync()).Where(a => a.Kind == ActivityKind.Titles).ToList();
         CollectionAssert.AreEquivalent(expected.Skip(2).Select(i => $"Remove {i.Title}").ToList(), removed.Select(a => a.Title).ToList(), "each title has an entry of its own");
         Assert.IsTrue(removed.All(a => a.Status == ActivityStatus.Succeeded && a.TriggeredBy == "Schedule" && a.Reason.StartsWith("The rule \"Old movies\" found it: ")), Describe(removed));
@@ -659,7 +664,7 @@ public class RemovalTests
         await app.SyncAsync();
         var preview = await PreviewAsync(client, Idle);
         Assert.IsNotNull(preview.Problem);
-        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids.Count));
+        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         await app.SyncAsync();
         await app.FinishJobsAsync();
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
@@ -683,7 +688,7 @@ public class RemovalTests
         Assert.IsTrue(preview.Ids.Count > 0, "to Radarr alone everything looks as if nobody watched it");
         StringAssert.Contains(preview.Problem, "who watched what");
         StringAssert.Contains((await PreviewAsync(client, new { ranges = new { age = new int?[] { 30, null } }, choices = new { requestedBy = new[] { "(nobody)" } } })).Problem, "who asked for what");
-        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids.Count));
+        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         await app.FinishJobsAsync();
         Assert.AreEqual(0, app.Fakes.Changes.Count);
     }
@@ -715,7 +720,7 @@ public class RemovalTests
         object Bigger(double size) => new { search = "", requester = "any", ranges = new { size = new double?[] { size, null }, age = new int?[] { 1, null } }, choices = new { } };
         var few = await PreviewAsync(client, Bigger(60));
         Assert.IsTrue(few.Ids.Count is > 0 and < 10, few.Ids.Count.ToString());
-        var rule = await ReadAsync(await SaveRuleAsync(client, Bigger(60), "Auto", few.Ids.Count));
+        var rule = await ReadAsync(await SaveRuleAsync(client, Bigger(60), "Auto", few.Ids));
         await app.FinishJobsAsync();
         var changes = app.Fakes.Changes.Count;
 
@@ -731,7 +736,7 @@ public class RemovalTests
         // It only goes on after someone saw the list.
         Assert.IsNotNull((await ReadAsync(await SaveRuleAsync(client, Bigger(1), "Auto", id: rule.Id, name: "Old movies 2"))).PausedBecause, "another name doesn't start it again");
         var all = await PreviewAsync(client, Bigger(1), ruleId: rule.Id);
-        Assert.IsNull((await ReadAsync(await SaveRuleAsync(client, Bigger(1), "Auto", all.Ids.Count, id: rule.Id))).PausedBecause);
+        Assert.IsNull((await ReadAsync(await SaveRuleAsync(client, Bigger(1), "Auto", all.Ids, id: rule.Id))).PausedBecause);
         await client.PutAsJsonAsync($"/api/title-rules/{rule.Id}", new { name = "Old movies", filters = Bigger(1), mode = "Manual" });
     }
 
@@ -770,7 +775,7 @@ public class RemovalTests
             var item = await db.MediaItems.AsNoTracking().SingleAsync(m => m.Id == saved);
             var source = await db.ServiceConnections.SingleAsync(c => c.Type == "tautulli");
             db.MediaPlays.Add(new MediaPlay { ServiceConnectionId = source.Id, ExternalId = 999_999, MediaItemId = saved, Kind = MediaKind.Movie, Title = item.Title, UserName = "Kim", Person = "Kim", WatchedAt = DateTime.UtcNow.AddHours(-1), PercentComplete = 100, Completed = true });
-            db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(saved, TitleKey.For(item), MediaKind.Movie, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
+            db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(saved, TitleKey.SeenOf(item), MediaKind.Movie, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
         });
         await client.PostAsync("/api/duplicates/check", null);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
@@ -783,17 +788,17 @@ public class RemovalTests
     {
         var (app, client) = await StartAsync();
         await using var _ = app;
-        async Task Refused(object filters, string mode, string because, int? confirmed = 1000)
+        async Task Refused(object filters, string mode, string because, bool isConfirmed = true, IEnumerable<int>? confirmed = null)
         {
-            var answer = await SaveRuleAsync(client, filters, mode, confirmed);
+            var answer = await SaveRuleAsync(client, filters, mode, isConfirmed ? confirmed ?? [] : null);
             Assert.AreEqual(HttpStatusCode.BadRequest, answer.StatusCode);
             StringAssert.Contains(await answer.Content.ReadAsStringAsync(), because);
         }
 
         await Refused(new { }, "Auto", "Without a filter");
         await Refused(new { ranges = new { idle = new int?[] { 300, null } } }, "Auto", "came in today");
-        await Refused(Idle, "Auto", "Look at what it would remove", confirmed: null);
-        await Refused(Idle, "Auto", "Look at the list again", confirmed: 1);
+        await Refused(Idle, "Auto", "Look at what it would remove", isConfirmed: false);
+        await Refused(Idle, "Auto", "The list changed since you looked at it: 1 title", confirmed: (await PreviewAsync(client, Idle)).Ids.Skip(1));
         await Refused(new { ranges = new { somethingNew = new int?[] { 1, null } } }, "Manual", "somethingNew");
         await Refused(new { ranges = new { episodes = new int?[] { 1, null } } }, "Manual", "episodes");
         await Refused(new { choices = new { genre = "Drama" } }, "Manual", "genre");
@@ -817,7 +822,7 @@ public class RemovalTests
         await app.SyncAsync();
         var preview = await PreviewAsync(client, Idle);
         Assert.IsNull(preview.Problem);
-        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids.Count));
+        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", preview.Ids));
         Assert.AreEqual(preview.Ids.Count, (await app.FinishJobsAsync()).Count(a => a.Kind == ActivityKind.Titles && a.Status == ActivityStatus.Succeeded));
         StringAssert.Contains((await PreviewAsync(client, Idle, MediaKind.Series)).Problem, "sonarr could not be read");
     }
@@ -855,7 +860,7 @@ public class RemovalTests
         Assert.AreEqual(1, await CountAsync());
         await ReadAsync(await SaveRuleAsync(client, Idle, id: rule.Id));
         Assert.AreEqual(1, await CountAsync(), "nothing changed");
-        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", (await PreviewAsync(client, Idle)).Ids.Count, id: rule.Id));
+        await ReadAsync(await SaveRuleAsync(client, Idle, "Auto", (await PreviewAsync(client, Idle)).Ids, id: rule.Id));
         Assert.AreEqual(2, await CountAsync());
 
         // What still waits when the rule goes, doesn't happen anymore.
@@ -866,7 +871,7 @@ public class RemovalTests
         await app.ChangeAsync(async db =>
         {
             var item = await db.MediaItems.AsNoTracking().OrderBy(m => m.Id).FirstAsync();
-            db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.For(item), item.Kind, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
+            db.Jobs.Add(Jobs.JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, TitleKey.SeenOf(item), item.Kind, item.Title, null, rule.Id), "Remove it", "Test", "Schedule", TitleRules.GroupOf(rule.Id)));
         });
         (await client.DeleteAsync($"/api/title-rules/{rule.Id}")).EnsureSuccessStatusCode();
         Assert.IsFalse(await app.QueryAsync(db => db.Jobs.AnyAsync()));

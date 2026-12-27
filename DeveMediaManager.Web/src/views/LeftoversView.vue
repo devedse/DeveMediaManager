@@ -10,6 +10,7 @@ import FileList from '@/cleanup/FileList.vue'
 import { reasonOf, reasons } from '@/cleanup/leftovers'
 import MediaMissing from '@/cleanup/MediaMissing.vue'
 import OptionsForm from '@/cleanup/OptionsForm.vue'
+import { useAutoQuestion } from '@/cleanup/useAutoQuestion'
 import { isWaitingFor, useAction, usePageData } from '@/cleanup/usePageData'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -26,7 +27,7 @@ import { formatAgo, formatDate, formatSize, plural } from '@/format'
 import { features, isOn, jobs, notify, saveFeature, services, usePreference, useRowCount } from '@/state'
 
 /** What stayed behind in the folders of the download clients. */
-const { data } = usePageData('leftovers', api.leftovers)
+const { data, reload } = usePageData('leftovers', api.leftovers)
 const { isSaving, run } = useAction()
 const search = ref('')
 const reason = ref<string | null>(null)
@@ -67,21 +68,22 @@ const askToRemove = (items: Leftover[]) => Object.assign(removal, { isOpen: true
 const toRows = (items: Leftover[]) => items.map((leftover) => ({ key: leftover.path, title: leftover.name, note: leftover.explanation, bytes: leftover.freesBytes }))
 
 async function remove() {
-  if (!(await run(() => api.removeLeftovers(removal.items.map((leftover) => leftover.path))))) return
+  const isAccepted = await run(() => api.removeLeftovers(removal.items))
   removal.isOpen = false
+  if (!isAccepted) return reload() // One of them is something else by now.
   opened.value = null
   selected.value = []
 }
 
-const isAskingAuto = ref(false)
+const { isOpen: isAskingAuto, items: autoList, ask, agree, isOld, warning: oldList } = useAutoQuestion(data, reload, () => ready.value)
 
 async function chooseMode(mode: RemovalMode) {
-  if (mode === 'Auto') isAskingAuto.value = true
+  if (mode === 'Auto') ask()
   else await run(() => saveFeature('leftovers', { mode }), () => notify('Leftovers is on Manual now, and removes nothing by itself'))
 }
 
 async function turnOnAuto() {
-  if (await run(() => saveFeature('leftovers', { mode: 'Auto', confirmed: ready.value.length }), () => notify('Leftovers is on Auto now'))) isAskingAuto.value = false
+  await agree((confirmed) => run(() => saveFeature('leftovers', { mode: 'Auto', confirmed }), () => notify('Leftovers is on Auto now')))
 }
 
 const removable = reasons.filter((entry) => entry.key !== 'Busy')
@@ -197,8 +199,9 @@ const removable = reasons.filter((entry) => entry.key !== 'Busy')
       <p>The files are deleted, and that can't be undone. This gives back {{ formatSize(sum(removal.items, (leftover) => leftover.freesBytes)) }}.<template v-if="removal.items.some((leftover) => leftover.reason === 'Suspicious')"> When Radarr or Sonarr waits for something suspicious, they look for another download.</template></p>
     </ConfirmDialog>
 
-    <ConfirmDialog v-model="isAskingAuto" title="Let leftovers go by themselves?" :items="toRows(ready)" :confirm-text="ready.length ? `Turn on, and remove these ${ready.length}` : 'Turn on Auto'" :is-saving="isSaving" @confirm="turnOnAuto">
-      <p>{{ ready.length ? `It starts with ${ready.length === 1 ? 'this one' : `these ${ready.length}`}, which gives back ${formatSize(sum(ready, (leftover) => leftover.freesBytes))}.` : 'Nothing can go right now.' }} After every sync it removes what is chosen in the settings of this page: {{ options.reasons.map((key) => reasonOf(key).title.toLowerCase()).join(', ') || 'nothing' }}.</p>
+    <ConfirmDialog v-model="isAskingAuto" title="Let leftovers go by themselves?" :items="toRows(autoList)" :confirm-text="autoList.length ? `Turn on, and remove these ${autoList.length}` : 'Turn on Auto'" :is-saving="isSaving" :is-blocked="isOld" :warnings="[oldList]" @confirm="turnOnAuto">
+      <p>{{ autoList.length ? `It starts with ${autoList.length === 1 ? 'this one' : `these ${autoList.length}`}, which gives back ${formatSize(sum(autoList, (leftover) => leftover.freesBytes))}.` : 'Nothing can go right now.' }} After every sync it removes what is chosen in the settings of this page: {{ options.reasons.map((key) => reasonOf(key).title.toLowerCase()).join(', ') || 'nothing' }}.</p>
+      <template v-if="isOld" #actions><v-btn color="primary" height="42" class="mr-auto" :loading="isChecking" @click="run(api.checkLeftovers)">Check now</v-btn></template>
     </ConfirmDialog>
   </div>
 </template>

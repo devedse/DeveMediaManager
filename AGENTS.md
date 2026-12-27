@@ -5,11 +5,15 @@
 - A new service is one class that implements `IServiceIntegration` and what it provides (`ILibrarySource`, `IWatchHistorySource`, …), plus one line in `ServiceRegistration`. The Services page follows by itself.
 - When a service can't be reached, keep what is stored. Missing data must never look like "nobody watched this". When it isn't certain, say so with `Doubt`, and no rule removes it by itself.
 - Everything that removes starts on Manual. Auto is a choice per rule, per tracker or per page, and first shows what it would remove. Before removing, check again: what was found may have changed. When someone changes something that decides what is found, such as a service or a setting, `AutoPauser` makes Auto wait until they looked at the list.
+- What someone sees is what they agree to. Everything that can go has a `seen` (`Fingerprint`): the page sends it back, the job carries it, and the remover compares it with what is there now. Turning on Auto sends the `seen` of the whole list. When you add something that decides whether an item may go, it belongs in its `SeenOf`.
+- Look again right before removing: `MediaDisk.RefreshAsync`, and ask the service itself. A job can have waited for hours. A file is the same one when its file id, size and dates are, not when only its name is.
+- `ListState` knows with which services and settings a list was found. Auto can only be turned on for a list of now.
 - Torrents of a tracker without a rule, and torrents of which something was never imported, only go when someone chooses them by hand.
 - Look at what else goes with it: Radarr and Sonarr remove the whole folder, two torrents can have the same files, and the library can point to a download with a symbolic link.
 - Only say that space came back when it did: not for a file that something else still uses, or that went to a recycle bin.
 - Settings of a feature are on its own page, not on the Settings page.
-- API keys and passwords are encrypted in the database and never sent to the browser or written to a log.
+- API keys and passwords are encrypted in the database and never sent to the browser or written to a log. Services repeat them in their errors, so `ServiceHttp` hides them there.
+- Background work inherits from `Worker`. What is cut off because the app stops is no error.
 - Examples, tests and screenshots only use made-up names and titles. Only `lab` has a few real titles in the public domain, because the real services look them up.
 - After changing the model: `dotnet ef migrations add <Name> --project DeveMediaManager.Data`. A migration can have lines that were added by hand, so don't make an existing one again.
 - A service that answers with an error, half a list or something odd must never look like an empty library. Check the answer, keep what is stored and say so in the activity.

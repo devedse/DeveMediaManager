@@ -61,10 +61,11 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
         // Without the media server, what people watched can only be found by its name. It often has another name there, for
         // example in another language, and then it would look as if nobody watched it.
         if (filter.UsesPlays && (!Has<IWatchHistorySource>() || !Has<IMediaServer>())) return "Without Plex it isn't certain who watched what. Connect it first.";
-        if (filter.UsesPlays && !await db.MediaPlays.AnyAsync(ct)) return "There is no watch history at all, so everything looks as if nobody watched it.";
+        // What someone only marked as watched tells nothing about the rest.
+        if (filter.UsesPlays && !await db.MediaPlays.AnyAsync(play => !play.IsMarked, ct)) return "There is no watch history at all, so everything looks as if nobody watched it.";
         if (filter.UsesRequests && !Has<IRequestSource>()) return "No connected service knows who asked for what. Connect Seerr.";
         // Radarr can see the disk while this app can't, for example when the app started before the disk was there.
-        if (!disk.IsThere && (disk.IsMounted || await folders.WasThereAsync(ct))) return "The folder with your media isn't there right now, or it is empty, so this app can't see what else would go. See Settings, Folders.";
+        if (await folders.IsMissingAsync(disk, ct)) return "The folder with your media isn't there right now, or it is empty, so this app can't see what else would go. See Settings, Folders.";
         return null;
     }
 
@@ -123,7 +124,7 @@ public sealed class TitleRules(AppDbContext db, LibraryQuery library, ServiceSto
     }
 
     public static Job CreateJob(MediaKind kind, LibraryItemDto item, int[]? seasons, int? ruleId, string reason, string triggeredBy, string groupKey) =>
-        JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, item.Key, kind, item.Title, seasons, ruleId), seasons is null ? $"Remove {item.Title}" : $"Remove {Text.Seasons(seasons)} of {item.Title}", reason, triggeredBy, groupKey);
+        JobQueue.Create(JobKind.RemoveTitle, new TitleRemover.Payload(item.Id, item.Seen, kind, item.Title, seasons, ruleId), seasons is null ? $"Remove {item.Title}" : $"Remove {Text.Seasons(seasons)} of {item.Title}", reason, triggeredBy, groupKey);
 
     /// <summary>What is known about a title, for the activity: that is what you want to know when it is gone.</summary>
     public string Describe(LibraryItemDto item)

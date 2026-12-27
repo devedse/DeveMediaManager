@@ -10,7 +10,8 @@ import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import SyncStatus from '@/components/SyncStatus.vue'
-import { dayNumber, formatDate, formatDuration, formatNumber, formatSize, plural } from '@/format'
+import { dayNumber, formatDuration, formatNumber, formatSize, plural } from '@/format'
+import { describeNeverWatched } from '@/library/history'
 import { useLibrary } from '@/library/store'
 import SpacePanel from '@/overview/SpacePanel.vue'
 import { buildYear } from '@/library/viewing'
@@ -41,8 +42,6 @@ const all = computed(() => kinds.value.flatMap(({ key }) => itemsOf(key)))
 const year = computed(() => buildYear(kinds.value.flatMap(({ store }) => store.year.value ?? []), now))
 watch(isLoaded, (loaded) => loaded && people.remember(year.value.people.length), { immediate: true })
 
-const historyStart = computed(() => kinds.value.map(({ store }) => store.library.value?.historyStartsAt).filter((date) => !!date).sort()[0])
-
 const sizeOf = (items: LibraryItem[]) => items.reduce((sum, item) => sum + item.sizeBytes, 0)
 const daysIdle = (item: LibraryItem) => (item.lastWatchedAt ? dayNumber(now) - dayNumber(item.lastWatchedAt) : Infinity)
 
@@ -51,7 +50,7 @@ const tiles = computed(() => {
   const old = all.value.filter((item) => item.lastWatchedAt && daysIdle(item) > 365)
   return [
     { label: 'Library', value: formatSize(sizeOf(all.value)), note: kinds.value.map(({ key, title }) => `${formatNumber(itemsOf(key).length)} ${title.toLowerCase()}`).join(', ') },
-    { label: 'Never watched', value: formatSize(sizeOf(never)), note: plural(never.length, 'title') + (historyStart.value ? `, since ${formatDate(historyStart.value)}` : '') },
+    { label: 'Never watched', value: formatSize(sizeOf(never)), note: describeNeverWatched(never.length, kinds.value.map(({ store }) => store.library.value).filter((library) => library !== null)) },
     { label: 'Not watched for over a year', value: formatSize(sizeOf(old)), note: plural(old.length, 'title') },
     { label: 'Watched in the last year', value: formatDuration(year.value.people.reduce((sum, person) => sum + person.minutes, 0)), note: `by ${plural(year.value.people.length, 'person', 'people')}` },
   ]

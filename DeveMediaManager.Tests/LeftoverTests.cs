@@ -60,7 +60,7 @@ public class LeftoverTests
         var (app, client) = await StartAsync();
         await using var disposing = app;
         var fake = (await FoundAsync(app)).Single(l => l.Reason == LeftoverReason.Suspicious);
-        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { fake.Path })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(fake) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual((ActivityStatus.Succeeded, ActivityKind.Leftovers, fake.SizeBytes), (activity.Status, activity.Kind, activity.BytesFreed), activity.Summary);
         Assert.IsFalse(Directory.Exists(fake.Path));
@@ -77,7 +77,7 @@ public class LeftoverTests
         var (app, _) = await StartAsync();
         await using var disposing = app;
         var failed = (await FoundAsync(app)).First(l => l.Reason == LeftoverReason.Failed);
-        await app.ChangeAsync(db => db.Leftovers.Where(l => l.Path == failed.Path).ExecuteUpdateAsync(set => set.SetProperty(l => l.Reason, LeftoverReason.Busy)));
+        app.Fakes.Queue.Add(new FakeQueued(803, true, app.Fakes.Usenet.Single(d => d.Name == failed.Name).DownloadId.ToUpperInvariant(), failed.Name, "/somewhere/else", null));
         await app.Services.GetRequiredService<JobQueue>().AddAsync([LeftoverCheck.CreateJob(failed, false, "demo", "by-hand")], CancellationToken.None);
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
@@ -135,7 +135,7 @@ public class LeftoverTests
         await using var disposing = app;
         var found = (await FoundAsync(app)).Single(l => l.Name == "Winter.Tide.S03.1080p.WEB");
         Assert.AreEqual((LeftoverReason.Busy, false, "It is still being downloaded."), (found.Reason, found.CanGo, found.Explanation));
-        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { found.Path })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(found) })).StatusCode);
         Assert.IsTrue(Directory.Exists(found.Path));
     }
 
@@ -162,9 +162,16 @@ public class LeftoverTests
         await using var disposing = app;
         var fake = (await FoundAsync(app)).Single(l => l.Reason == LeftoverReason.Suspicious);
         var index = app.Fakes.Queue.FindIndex(q => q.Id == fake.QueueId);
-        app.Fakes.Queue[index] = app.Fakes.Queue[index] with { Title = "Something.Good.1080p.WEB", OutputPath = "/downloads/completed/movies/Something.Good.1080p.WEB" };
-        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { fake.Path })).EnsureSuccessStatusCode();
-        Assert.AreEqual(ActivityStatus.Succeeded, (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover")).Status);
+        app.Fakes.Queue[index] = app.Fakes.Queue[index] with { DownloadId = "ffff0009", Title = "Something.Good.1080p.WEB", OutputPath = "/downloads/completed/movies/Something.Good.1080p.WEB" };
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(fake) })).EnsureSuccessStatusCode();
+        StringAssert.Contains((await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover")).Summary, "changed since it was chosen, so it stays");
+        Assert.IsTrue(Directory.Exists(fake.Path));
+
+        // The page knows by now that Radarr doesn't wait for it, so this time it does go.
+        fake = (await FoundAsync(app)).Single(l => l.Path == fake.Path);
+        Assert.AreEqual((LeftoverReason.Suspicious, null), (fake.Reason, fake.QueueId));
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(fake) })).EnsureSuccessStatusCode();
+        await app.FinishJobsAsync();
         Assert.IsFalse(Directory.Exists(fake.Path));
         Assert.AreEqual((0, 1), (app.Fakes.Blocked.Count, app.Fakes.Queue.Count(q => q.Title == "Something.Good.1080p.WEB")));
     }
@@ -238,8 +245,7 @@ public class LeftoverTests
         await using var disposing = app;
         var orphan = (await FoundAsync(app)).First(l => l.Reason == LeftoverReason.WithoutTorrent);
         File.CreateSymbolicLink($"{app.Fakes.ToLocal(app.Fakes.Titles.First(t => t is { IsMovie: true, IsManaged: true }).Folder)}/linked.mkv", orphan.Files[0].Path);
-        app.Clock.Advance(TimeSpan.FromMinutes(31));
-        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { orphan.Path })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(orphan) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
         StringAssert.Contains(activity.Summary, "linked.mkv is a link to it");
@@ -267,7 +273,7 @@ public class LeftoverTests
         async Task RemoveAsync(string name)
         {
             var torrent = await app.QueryAsync(db => db.Torrents.SingleAsync(t => t.Name == name));
-            (await client.PostAsJsonAsync("/api/torrents/remove", new[] { new { clientId = torrent.ServiceConnectionId, hash = torrent.Hash } })).EnsureSuccessStatusCode();
+            (await client.PostAsJsonAsync("/api/torrents/remove", new[] { TestApp.Chosen(torrent) })).EnsureSuccessStatusCode();
             await app.FinishJobsAsync();
         }
 
@@ -284,7 +290,7 @@ public class LeftoverTests
         var (app, client) = await StartAsync();
         await using var disposing = app;
         var before = await FoundAsync(app);
-        (await client.PutAsJsonAsync("/api/features/leftovers", new { enabled = true, mode = "Auto", confirmed = before.Count(l => l.CanGo) })).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync("/api/features/leftovers", new { enabled = true, mode = "Auto", confirmed = before.Where(l => l.CanGo).Select(LeftoverCheck.SeenOf) })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();
         for (var i = 0; i < 40; i++)
         {
@@ -333,9 +339,9 @@ public class LeftoverTests
         }
 
         StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto" }), "Look at what it would do");
-        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Count - 1 }), "Look at the list again");
-        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = 100, options = new { minimumDays = 2, reasons = new[] { "WithoutTorrent" } } }), "Save the other settings first");
-        await SaveAsync(HttpStatusCode.NoContent, new { enabled = true, mode = "Auto", confirmed = ready.Count });
+        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Skip(1).Select(LeftoverCheck.SeenOf) }), "The list changed since you looked at it: 1 item");
+        StringAssert.Contains(await SaveAsync(HttpStatusCode.BadRequest, new { enabled = true, mode = "Auto", confirmed = ready.Select(LeftoverCheck.SeenOf), options = new { minimumDays = 2, reasons = new[] { "WithoutTorrent" } } }), "Save the other settings first");
+        await SaveAsync(HttpStatusCode.NoContent, new { enabled = true, mode = "Auto", confirmed = ready.Select(LeftoverCheck.SeenOf) });
         var removed = (await app.FinishJobsAsync()).Where(a => a.Title.StartsWith("Remove the leftover")).ToList();
         CollectionAssert.AreEquivalent(ready.Select(l => $"Remove the leftover {l.Name}").ToList(), removed.Select(a => a.Title).ToList());
         Assert.IsTrue(removed.All(a => a.Status == ActivityStatus.Succeeded), string.Join("\n", removed.Select(a => a.Summary)));
@@ -399,15 +405,15 @@ public class LeftoverTests
         await using var disposing = app;
         var failed = (await FoundAsync(app)).First(l => l.Reason == LeftoverReason.Failed);
         await File.WriteAllTextAsync($"{failed.Path}/new.mkv", "it is being repaired");
-        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { failed.Path })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(failed) })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
         Assert.AreEqual(ActivityStatus.Failed, activity.Status);
-        StringAssert.Contains(activity.Summary, "came in after the last check");
+        StringAssert.Contains(activity.Summary, "Something changed in it just now, so it may still be busy");
         Assert.IsTrue(failed.Files.All(f => File.Exists(f.Path)));
 
         await app.SyncAsync();
         Assert.AreEqual((LeftoverReason.Busy, false), await app.QueryAsync(async db => (await db.Leftovers.Where(l => l.Path == failed.Path).Select(l => new { l.Reason, l.CanGo }).SingleAsync()) is { } now ? (now.Reason, now.CanGo) : default));
-        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { failed.Path })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(failed) })).StatusCode);
     }
 
     [TestMethod]
@@ -416,6 +422,6 @@ public class LeftoverTests
         var (app, client) = await StartAsync();
         await using var disposing = app;
         foreach (var path in new[] { "/etc", $"{app.MediaDirectory}/library", $"{app.MediaDirectory}/library/../usenet" })
-            Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { path })).StatusCode);
+            Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { new { path, seen = "" } })).StatusCode);
     }
 }

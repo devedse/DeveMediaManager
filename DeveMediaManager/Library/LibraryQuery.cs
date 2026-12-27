@@ -1,12 +1,14 @@
+using System.Globalization;
 using DeveMediaManager.Data;
 using DeveMediaManager.Features;
 using DeveMediaManager.Removal;
-using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeveMediaManager.Library;
 
-public record LibraryDto(DateTime? HistoryStartsAt, int MinimumPercent, IReadOnlyList<LibraryItemDto> Items);
+/// <param name="HistoryStartsAt">From when on it is known what people watched. That is now, when a server has no history at all.</param>
+/// <param name="WithoutHistory">The media servers that don't know of anything that was watched on them.</param>
+public record LibraryDto(DateTime? HistoryStartsAt, IReadOnlyList<string> WithoutHistory, int MinimumPercent, IReadOnlyList<LibraryItemDto> Items);
 
 /// <param name="MonthlyMinutes">Minutes watched in each of the last 12 calendar months, oldest first.</param>
 /// <param name="Poster">The version of the poster, for its address. Null when there is none.</param>
@@ -15,9 +17,8 @@ public record LibraryItemDto(int Id, string Title, string SortTitle, int? Year, 
     string? Poster, int? TmdbId, int? TvdbId, string? ImdbId, int EpisodeCount, int EpisodeFileCount, DateTime? LastWatchedAt, int PlayCount, IReadOnlyList<int> MonthlyMinutes,
     IReadOnlyList<SeasonDto> Seasons, IReadOnlyList<WatcherDto> Watchers, IReadOnlyList<RequestDto> Requests)
 {
-    /// <summary>See TitleKey.</summary>
-    [JsonIgnore]
-    public string Key { get; init; } = "";
+    /// <summary>Has to come back with what someone does with it, so nothing happens to what they didn't see. See TitleKey.</summary>
+    public string Seen { get; init; } = "";
 
     /// <summary>For a series: when its newest episode came in. Null when that isn't known.</summary>
     public DateTime? NewestEpisodeAt { get; init; }
@@ -65,24 +66,30 @@ public sealed class LibraryQuery(AppDbContext db, TimeProvider time)
         var groupOf = items.ToDictionary(i => i.Id, i => i.TmdbId is { } tmdb ? $"tmdb{tmdb}" : i.TvdbId is { } tvdb ? $"tvdb{tvdb}" : $"item{i.Id}");
         var playsOf = plays.Where(p => groupOf.ContainsKey(p.ItemId)).ToLookup(p => groupOf[p.ItemId]);
 
-        var historyStartsAt = await FindHistoryStartAsync(ct);
+        var (historyStartsAt, withoutHistory) = await FindHistoryStartAsync(items, ct);
         var zone = timeZone is not null && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var found) ? found : TimeZoneInfo.Utc;
         var now = TimeZoneInfo.ConvertTimeFromUtc(time.GetUtcNow().UtcDateTime, zone);
         var excluded = new ExcludedTitles(await db.KeptTitles.AsNoTracking().Where(k => k.Kind == kind).ToListAsync(ct));
-        return new LibraryDto(historyStartsAt, minimum, items.Select(i => ToDto(i, playsOf[groupOf[i.Id]].ToList(), now, zone) with { Key = TitleKey.For(i), KeptFrom = excluded.Find(i).Select(k => k.RuleId).Distinct().ToList() }).ToList());
+        return new LibraryDto(historyStartsAt, withoutHistory, minimum, items.Select(i => ToDto(i, playsOf[groupOf[i.Id]].ToList(), now, zone) with { Seen = TitleKey.SeenOf(i), KeptFrom = excluded.Find(i).Select(k => k.RuleId).Distinct().ToList() }).ToList());
     }
 
     /// <summary>
     /// From when on it is known what people watched. What someone only marked as watched says nothing about that: after a new
     /// installation of the media server those come back with their old dates, and the rest of the history doesn't.
     /// </summary>
-    private async Task<DateTime?> FindHistoryStartAsync(CancellationToken ct)
+    private async Task<(DateTime? Start, IReadOnlyList<string> Without)> FindHistoryStartAsync(List<MediaItem> items, CancellationToken ct)
     {
         var starts = await db.MediaPlays.Where(p => !p.IsMarked).GroupBy(p => p.ServiceConnectionId).Select(g => new { Id = g.Key, At = g.Min(p => p.WatchedAt) }).ToListAsync(ct);
-        var serverOf = await db.ServiceConnections.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.ServerId, ct);
-        var servers = serverOf.Values.OfType<string>().Distinct().ToList();
+        var connections = await db.ServiceConnections.AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct);
+        var servers = connections.Select(c => c.ServerId).OfType<string>().Distinct().ToList();
+        string ServerOf(int id) => connections.FirstOrDefault(c => c.Id == id)?.ServerId ?? (servers.Count == 1 ? servers[0] : "");
         // A media server and the service that watches it add to each other. With two servers, the shortest history is what counts.
-        return starts.GroupBy(s => serverOf.GetValueOrDefault(s.Id) ?? (servers.Count == 1 ? servers[0] : "")).Select(server => (DateTime?)server.Min(s => s.At)).Max();
+        var startOf = starts.GroupBy(s => ServerOf(s.Id)).ToDictionary(server => server.Key, server => server.Min(s => s.At));
+
+        // Of a server without any history nobody knows what was watched on it, so there it only starts now.
+        var used = items.SelectMany(item => item.ServerKeys).Select(key => int.Parse(key[..key.IndexOf(':')], CultureInfo.InvariantCulture)).Concat(items.Where(item => item.ServiceConnection!.ServerId is not null).Select(item => item.ServiceConnectionId)).ToHashSet();
+        var without = connections.Where(c => used.Contains(c.Id) && !startOf.ContainsKey(ServerOf(c.Id))).Select(c => c.Name).ToList();
+        return (without.Count > 0 ? time.GetUtcNow().UtcDateTime : startOf.Count > 0 ? startOf.Values.Max() : null, without);
     }
 
     /// <summary>Everything that was watched in the last year, including titles that are gone by now.</summary>

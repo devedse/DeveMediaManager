@@ -13,9 +13,9 @@ using Microsoft.EntityFrameworkCore;
 namespace DeveMediaManager.Jobs;
 
 /// <summary>Works through the <see cref="JobQueue"/>, one job at a time and each in an activity of its own.</summary>
-public sealed class JobWorker(IServiceScopeFactory scopes, JobQueue queue, WorkLock work, IActivityRunner activities, TimeProvider time, ILogger<JobWorker> logger) : BackgroundService
+public sealed class JobWorker(IServiceScopeFactory scopes, JobQueue queue, WorkLock work, IActivityRunner activities, TimeProvider time, ILogger<JobWorker> logger) : Worker(logger)
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task WorkAsync(CancellationToken stoppingToken)
     {
         await ForgetUnfinishedAsync(stoppingToken);
         while (!stoppingToken.IsCancellationRequested)
@@ -36,10 +36,6 @@ public sealed class JobWorker(IServiceScopeFactory scopes, JobQueue queue, WorkL
                 {
                     // Looks again, in case something is due by now.
                 }
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

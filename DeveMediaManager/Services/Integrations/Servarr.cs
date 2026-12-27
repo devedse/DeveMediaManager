@@ -55,7 +55,7 @@ public abstract class ServarrIntegration(ServiceHttp http) : ILibrarySource
         if (title.Int("id") != externalId) throw ServiceHttp.Unexpected(service, "title");
         var settings = await GetAsync(service, "/api/v3/config/mediamanagement", ct);
         return new TitleDetails(title.Text("title") ?? "Unknown", title.Id("tmdbId"), title.Id("tvdbId"), await GetFilesAsync(service, externalId, ct),
-            settings.Text("recycleBin") is { Length: > 0 } bin ? new RecycleBin(bin, settings.Int("recycleBinCleanupDays") ?? 0) : null);
+            title.Text("path") ?? throw ServiceHttp.Unexpected(service, "folder of a title"), settings.Text("recycleBin") is { Length: > 0 } bin ? new RecycleBin(bin, settings.Int("recycleBinCleanupDays") ?? 0) : null);
     }
 
     /// <summary>The option that keeps its import lists from adding a removed title again. Someone who asks for it still gets it.</summary>
@@ -186,7 +186,7 @@ public sealed class RadarrIntegration(ServiceHttp http) : ServarrIntegration(htt
     public override Task<IReadOnlyList<string>> RemoveSeasonsAsync(ServiceEndpoint service, int externalId, IReadOnlySet<int> seasons, CancellationToken ct) => throw new NotSupportedException("Movies have no seasons.");
 
     protected override async Task<IReadOnlyList<TitleFile>> GetFilesAsync(ServiceEndpoint service, int externalId, CancellationToken ct) =>
-        (await GetListAsync(service, $"/api/v3/moviefile?movieId={externalId}", "list of files", ct)).Select(file => new TitleFile(file.Text("path") ?? "", file.Long("size"))).ToList();
+        (await GetListAsync(service, $"/api/v3/moviefile?movieId={externalId}", "list of files", ct)).Select(file => new TitleFile(file.Text("path") ?? "", file.Long("size"), AddedAt: file.Date("dateAdded"))).ToList();
 
     internal static LibraryEntry Parse(JsonElement movie, Dictionary<int, string> tags)
     {
@@ -272,7 +272,7 @@ public sealed class SonarrIntegration(ServiceHttp http) : ServarrIntegration(htt
     }
 
     protected override async Task<IReadOnlyList<TitleFile>> GetFilesAsync(ServiceEndpoint service, int externalId, CancellationToken ct) =>
-        (await GetListAsync(service, $"/api/v3/episodefile?seriesId={externalId}", "list of files", ct)).Select(file => new TitleFile(file.Text("path") ?? "", file.Long("size"), file.Int("seasonNumber"))).ToList();
+        (await GetListAsync(service, $"/api/v3/episodefile?seriesId={externalId}", "list of files", ct)).Select(file => new TitleFile(file.Text("path") ?? "", file.Long("size"), file.Int("seasonNumber"), file.Date("dateAdded"))).ToList();
 
     internal static LibraryEntry Parse(JsonElement show, Dictionary<int, string> tags)
     {

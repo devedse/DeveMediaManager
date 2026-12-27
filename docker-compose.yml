@@ -6,6 +6,8 @@ services:
       PUID: 1000 # The user and group that own the config folder and your media. The app runs as them.
       PGID: 1000
       TZ: Etc/UTC
+      # Only when you mount your media somewhere else than on /media, for example on the same path as in Radarr and Sonarr.
+      # MediaDirectory: /data
     volumes:
       - ./config:/config
       # Optional, for torrents, leftovers and duplicates: ONE folder that has both your media and your downloads in it.

@@ -26,7 +26,7 @@ public sealed class LibraryFolders(AppDbContext db, FolderSettings folders)
             else missing.AddRange(lost.Select(folder => $"{service.Key.Service} in {folder}"));
         }
 
-        return new LibraryMap(maps, places, missing);
+        return new LibraryMap(maps, places, missing, scan);
     }
 
     private static string FolderAbove(string path) => path[..Math.Max(0, path.TrimEnd('/', '\\').LastIndexOfAny(['/', '\\']))];
@@ -34,7 +34,8 @@ public sealed class LibraryFolders(AppDbContext db, FolderSettings folders)
 
 /// <param name="All">Every place where a title is. Two services can have a title in the same folder.</param>
 /// <param name="Missing">The services, or folders of them, of which not a single title was found. What isn't seen to be in use, may be used there.</param>
-public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnlyList<LibraryMap.Place> all, IReadOnlyList<string> missing)
+/// <param name="scan">For the folders that this app may not look in. Without it there are none.</param>
+public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnlyList<LibraryMap.Place> all, IReadOnlyList<string> missing, DiskScan? scan = null)
 {
     /// <param name="Path">The folder of the title, or its only file.</param>
     public sealed record Place(int ItemId, string Title, string Path);
@@ -44,7 +45,18 @@ public sealed class LibraryMap(IReadOnlyDictionary<int, PathMap> maps, IReadOnly
 
     public IReadOnlyDictionary<int, PathMap> Maps => maps;
     public IReadOnlyList<Place> All => all;
-    public IReadOnlyList<string> Missing => missing;
+
+    /// <summary>
+    /// Why it isn't certain what the library uses. Null when all of it could be seen. In a folder that this app may not look
+    /// in, there can be a symbolic link to anything.
+    /// </summary>
+    public string? Problem =>
+        missing.Count > 0 ? $"The files of {string.Join(" and ", missing)} can't be found in the media folder, so it isn't known whether those use it. See Settings, Folders."
+        : scan?.Unreadable.FirstOrDefault(IsPartOfLibrary) is { } hidden ? $"This app may not look in {hidden}, so it isn't known whether something in there uses it. Check that the user of the container may read that folder."
+        : null;
+
+    /// <summary>Also a folder next to the titles, because that is a title that no service knows.</summary>
+    private bool IsPartOfLibrary(string folder) => Touches(folder) || (Path.GetDirectoryName(folder) is { } above && above != scan?.Root && _above.Contains(above));
 
     /// <summary>The title that a file belongs to. Null when it is not in the folder of any.</summary>
     public Place? TitleAt(string path) => Parents(path).Prepend(path).Select(folder => _places.GetValueOrDefault(folder)).FirstOrDefault(place => place is not null);

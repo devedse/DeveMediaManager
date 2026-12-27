@@ -17,13 +17,14 @@ public sealed class PathMap
     public sealed record Sample(string Path, long? SizeBytes = null, int OwnNames = 1);
 
     private readonly DiskScan _scan;
+    private readonly IReadOnlyList<Folder> _chosen;
 
-    private PathMap(DiskScan scan, IReadOnlyList<Folder> folders) => (_scan, Folders) = (scan, folders);
+    private PathMap(DiskScan scan, IReadOnlyList<Folder> chosen, IReadOnlyList<Folder> folders) => (_scan, _chosen, Folders) = (scan, chosen, folders);
 
     /// <summary>The folders of the service that were found, the one with the most files first.</summary>
     public IReadOnlyList<Folder> Folders { get; }
 
-    /// <param name="chosen">What someone entered by hand. That always wins.</param>
+    /// <param name="chosen">What someone entered by hand. That always wins, also from what was found for a folder in it.</param>
     public static PathMap Find(DiskScan scan, IEnumerable<Sample> known, IReadOnlyList<Folder>? chosen = null)
     {
         var samples = known.ToList();
@@ -40,7 +41,7 @@ public sealed class PathMap
             fits.RemoveAll(found => found.Contains(best));
         }
 
-        return new PathMap(scan, [.. chosen ?? [], .. folders.Where(folder => chosen?.Any(own => Split(own.Service).SequenceEqual(Split(folder.Service))) != true)]);
+        return new PathMap(scan, chosen ?? [], [.. chosen ?? [], .. folders.Where(folder => chosen?.Any(own => IsIn(Split(folder.Service), own)) != true)]);
     }
 
     /// <summary>The file or folder here, or null when it isn't found.</summary>
@@ -55,14 +56,14 @@ public sealed class PathMap
     {
         if (path is null) yield break;
         var parts = Split(path);
-        foreach (var folder in Folders.OrderByDescending(folder => folder.Service.Length))
-        {
-            if (mustBeCertain && !folder.IsCertain) continue;
-            var prefix = Split(folder.Service);
-            if (parts.Length < prefix.Length || !parts.Take(prefix.Length).SequenceEqual(prefix)) continue;
-            yield return Path.Combine([folder.Here, .. parts.Skip(prefix.Length)]);
-        }
+        // When it isn't where someone said that it is, then it isn't here. Another place would be a guess.
+        var folders = _chosen.Where(folder => IsIn(parts, folder)).OrderByDescending(folder => Split(folder.Service).Length).Take(1).ToList();
+        if (folders.Count == 0) folders = Folders.Where(folder => IsIn(parts, folder)).OrderByDescending(folder => Split(folder.Service).Length).ToList();
+        foreach (var folder in folders)
+            if (!mustBeCertain || folder.IsCertain) yield return Path.Combine([folder.Here, .. parts.Skip(Split(folder.Service).Length)]);
     }
+
+    private static bool IsIn(string[] path, Folder folder) => Split(folder.Service) is var above && path.Length >= above.Length && path.Take(above.Length).SequenceEqual(above);
 
     /// <summary>
     /// Whether a folder was found in a place where, going by most of the other files, it isn't. Then someone moved or copied a

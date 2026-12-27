@@ -1,10 +1,11 @@
 using DeveMediaManager.Activities;
+using DeveMediaManager.Infrastructure;
 using DeveMediaManager.Library;
 
 namespace DeveMediaManager.Services;
 
 /// <summary>Checks every few minutes whether all services still work, so the Services page tells how it is now and not how it once was.</summary>
-public sealed class ServiceMonitor(IServiceScopeFactory scopes, SyncWorker sync, TimeProvider time, ILogger<ServiceMonitor> logger) : BackgroundService
+public sealed class ServiceMonitor(IServiceScopeFactory scopes, SyncWorker sync, TimeProvider time, ILogger<ServiceMonitor> logger) : Worker(logger)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(20);
@@ -30,7 +31,7 @@ public sealed class ServiceMonitor(IServiceScopeFactory scopes, SyncWorker sync,
         }
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task WorkAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Interval, time);
         while (await timer.WaitForNextTickAsync(stoppingToken))

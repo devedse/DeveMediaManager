@@ -2,6 +2,7 @@ using System.Security.Claims;
 using DeveMediaManager.Accounts;
 using DeveMediaManager.Data;
 using DeveMediaManager.Disk;
+using DeveMediaManager.Features;
 using DeveMediaManager.Jobs;
 using DeveMediaManager.Library;
 using Microsoft.EntityFrameworkCore;
@@ -12,17 +13,19 @@ public static class DuplicateEndpoints
 {
     /// <param name="Copy">Names with the same number are links to each other already.</param>
     public record FileDto(string Path, int Copy);
-    public record SetDto(int Id, long SizeBytes, long FreesBytes, int Copies, DuplicateState State, string? Explanation, IReadOnlyList<FileDto> Files);
-    public record DuplicatesDto(bool HasMedia, DateTime? CheckedAt, IReadOnlyList<SetDto> Sets);
+    public record SetDto(int Id, string Seen, long SizeBytes, long FreesBytes, int Copies, DuplicateState State, string? Explanation, IReadOnlyList<FileDto> Files);
+
+    /// <param name="IsCurrent">False when something changed since the last check, so the list can be different now.</param>
+    public record DuplicatesDto(bool HasMedia, bool IsCurrent, DateTime? CheckedAt, IReadOnlyList<SetDto> Sets);
 
     public static void MapDuplicateEndpoints(this RouteGroupBuilder api)
     {
         var group = api.MapGroup("/duplicates");
-        group.MapGet("", async (AppDbContext db, MediaDisk disk, CancellationToken ct) => new DuplicatesDto(disk.IsThere, await SyncWorker.GetDateAsync(db, DuplicateFinder.CheckedAtSetting, ct),
+        group.MapGet("", async (AppDbContext db, MediaDisk disk, ListState lists, CancellationToken ct) => new DuplicatesDto(disk.IsThere, await lists.IsCurrentAsync(FeatureCatalog.Duplicates, ct), await SyncWorker.GetDateAsync(db, DuplicateFinder.CheckedAtSetting, ct),
             (await db.DuplicateSets.AsNoTracking().OrderByDescending(s => s.FreesBytes).ThenByDescending(s => s.SizeBytes).ToListAsync(ct)).Select(s =>
             {
                 var ids = s.Files.Select(f => f.FileId).Distinct().ToList();
-                return new SetDto(s.Id, s.SizeBytes, s.FreesBytes, ids.Count, s.State, s.Explanation, s.Files.Select(f => new FileDto(f.Path, ids.IndexOf(f.FileId) + 1)).ToList());
+                return new SetDto(s.Id, DuplicateFinder.SeenOf(s), s.SizeBytes, s.FreesBytes, ids.Count, s.State, s.Explanation, s.Files.Select(f => new FileDto(f.Path, ids.IndexOf(f.FileId) + 1)).ToList());
             }).ToList()));
 
         group.MapPost("/check", async (JobQueue jobs, ClaimsPrincipal user, CancellationToken ct) =>

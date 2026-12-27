@@ -38,6 +38,7 @@ public class DiskTests
         public long ActivityId => 1;
         public long Freed { get; private set; }
         public List<string> Lines { get; } = [];
+        public Action? OnFirstLine { get; set; }
 
         public Task InfoAsync(string message, string? path = null, long? bytes = null) => Add(message, path);
         public Task InfoAsync(IEnumerable<ActivityLine> lines)
@@ -57,6 +58,8 @@ public class DiskTests
 
         private Task Add(string message, string? path)
         {
+            OnFirstLine?.Invoke();
+            OnFirstLine = null;
             Lines.Add($"{message} {path}");
             return Task.CompletedTask;
         }
@@ -194,9 +197,57 @@ public class DiskTests
     public void A_link_never_takes_the_place_of_a_file_when_it_can_not_be_made()
     {
         var file = Create("a.mkv", 10);
-        Assert.ThrowsExactly<DiskException>(() => new FileRemover(Disk).ReplaceWithLink(file, $"{_root}/gone.mkv"));
+        var known = new DiskFile(file, "", FileFacts.Read(file)!.Value).ToFound();
+        Assert.ThrowsExactly<DiskException>(() => new FileRemover(Disk).ReplaceWithLink(known, new FoundFile { Path = $"{_root}/gone.mkv", FileId = known.FileId, SizeBytes = known.SizeBytes, ChangedAt = known.ChangedAt }));
         Assert.AreEqual(10, new FileInfo(file).Length);
         Assert.AreEqual(1, Directory.GetFiles(_root).Length);
+    }
+
+    /// <summary>They were the same when they were compared, and one of them is another file by now.</summary>
+    [TestMethod]
+    [DataRow("a.mkv")]
+    [DataRow("b.mkv")]
+    public void A_copy_that_is_no_longer_a_copy_stays(string changed)
+    {
+        var files = new[] { "a.mkv", "b.mkv" }.Select(name => new DiskFile(Create(name, 10), "", FileFacts.Read($"{_root}/{name}")!.Value).ToFound()).ToList();
+        File.WriteAllText($"{_root}/new", "a different movie");
+        File.Move($"{_root}/new", $"{_root}/{changed}", overwrite: true);
+        StringAssert.Contains(Assert.ThrowsExactly<DiskException>(() => new FileRemover(Disk).ReplaceWithLink(files[1], files[0])).Message, "changed since they were compared, so it stays as it is");
+        Assert.AreEqual("a different movie", File.ReadAllText($"{_root}/{changed}"));
+        CollectionAssert.AreEquivalent(new[] { $"{_root}/a.mkv", $"{_root}/b.mkv" }, Directory.GetFiles(_root), "no link stays behind");
+        Assert.AreNotEqual(FileFacts.Read($"{_root}/a.mkv")!.Value.FileId, FileFacts.Read($"{_root}/b.mkv")!.Value.FileId);
+    }
+
+    [TestMethod]
+    public async Task A_folder_that_becomes_a_link_halfway_keeps_what_is_at_the_other_end()
+    {
+        var files = new[] { "box/a.mkv", "box/b.mkv" }.Select(name => new DiskFile(Create(name), "", FileFacts.Read($"{_root}/{name}")!.Value).ToFound()).ToList();
+        var precious = Create("b.mkv", root: _outside);
+        var log = new Log
+        {
+            OnFirstLine = () =>
+            {
+                Directory.Move($"{_root}/box", $"{_root}/old");
+                Directory.CreateSymbolicLink($"{_root}/box", _outside);
+            }
+        };
+        await Assert.ThrowsExactlyAsync<DiskException>(() => new FileRemover(Disk).RemoveAsync($"{_root}/box", files, "nothing needs it", log));
+        Assert.IsTrue(File.Exists(precious));
+        Assert.AreEqual((100L, true), (log.Freed, File.Exists($"{_root}/old/b.mkv")), "it says what did go");
+    }
+
+    [TestMethod]
+    public async Task A_folder_that_someone_chose_wins_from_one_that_was_found()
+    {
+        // The folder was found by the name of what is in it, in an old copy.
+        Create("archive/movies/Cloud/Cloud.mkv");
+        Create("real/movies/Something/Something.mkv");
+        var scan = await Disk.ScanAsync(CancellationToken.None);
+        PathMap.Sample[] known = [new("/downloads/movies/Cloud/Cloud.mkv", 100, 2)];
+        Assert.AreEqual($"{_root}/archive/movies/Cloud", PathMap.Find(scan, known).ToLocal("/downloads/movies/Cloud"));
+        var map = PathMap.Find(scan, known, [new PathMap.Folder("/downloads", $"{_root}/real", 0, true)]);
+        Assert.IsNull(map.ToLocal("/downloads/movies/Cloud"), "it isn't where someone said that everything is");
+        Assert.AreEqual($"{_root}/real/movies/Something", map.ToLocal("/downloads/movies/Something"));
     }
 
     [TestMethod]
@@ -247,7 +298,7 @@ public class DiskTests
         Assert.AreEqual(0, before.FreedBytes);
 
         var one = leftovers.First(l => l.CanGo);
-        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { one.Path })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(one) })).EnsureSuccessStatusCode();
         await app.FinishJobsAsync();
         var after = (await client.GetFromJsonAsync<Removal.SpaceEndpoints.SpaceDto>("/api/space", TestApp.Json))!;
         Assert.AreEqual((one.FreesBytes, ActivityKind.Leftovers, one.FreesBytes), (after.FreedBytes, after.Freed.Single().Kind, after.Freed.Single().Bytes));

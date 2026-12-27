@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryItem, Play } from '@/api'
-import { formatAgo, formatDays, formatEpisodes, formatSize, GB } from '@/format'
+import { formatAgo, formatDays, formatEpisodes, formatRatio, formatSize, GB } from '@/format'
 import examples from './filter-examples.json'
 import { applyFilters, countActive, describeUncertain, findUncertain, NOBODY, noFilters, NONE, positionOf, prepare, readFilters, sameFilters, valueAt, type Filters } from './filters'
+import { describeHistory, describeNeverWatched } from './history'
 import { readKept } from './rules'
 import { buildYear, groupByTitle, heatLevel, WEEKS } from './viewing'
 
@@ -14,7 +15,7 @@ function item(values: Partial<LibraryItem>, watchedBy: Record<string, number> = 
   const watchers = Object.entries(watchedBy).map(([user, days]) => ({ user, completed: 1, completedGone: 0, bestPercent: 100, onlyMarked: false, lastWatchedAt: daysAgo(days), seasons: [] }))
   const latest = Math.min(...Object.values(watchedBy))
   return {
-    id: nextId++, title: 'Title', sortTitle: 'title', year: 2000, sizeBytes: 10 * GB, addedAt: daysAgo(400), newestEpisodeAt: null, lastAddedAt: values.addedAt === undefined ? daysAgo(400) : values.addedAt, quality: null, status: null, path: null, server: 'Radarr', library: null, monitored: true, genres: [], tags: [],
+    id: nextId, seen: `seen-${nextId++}`, title: 'Title', sortTitle: 'title', year: 2000, sizeBytes: 10 * GB, addedAt: daysAgo(400), newestEpisodeAt: null, lastAddedAt: values.addedAt === undefined ? daysAgo(400) : values.addedAt, quality: null, status: null, path: null, server: 'Radarr', library: null, monitored: true, genres: [], tags: [],
     languages: [], rating: null, runtimeMinutes: null, certification: null, studio: null, resolution: null, videoCodec: null, poster: null, tmdbId: null, tvdbId: null, imdbId: null, episodeCount: 0, episodeFileCount: 0,
     lastWatchedAt: watchers.length ? daysAgo(latest) : null, playCount: watchers.length, monthlyMinutes: [], seasons: [], watchers, requests: [], doubt: null, ...values,
   }
@@ -236,6 +237,22 @@ describe('viewing', () => {
 })
 
 describe('texts', () => {
+  it('never show a ratio that a torrent did not get to', () => {
+    expect([1.999, 2, 0.29, 1.1, 0].map(formatRatio)).toEqual(['1.99', '2.00', '0.29', '1.10', '0.00'])
+    expect(formatRatio(null)).toBeNull()
+  })
+
+  it('say when a server does not know who watched something', () => {
+    const start = new Date(2025, 2, 1).toISOString()
+    expect(describeHistory({ historyStartsAt: start, withoutHistory: [] })).toMatch(/^The watch history starts on .*2025\.$/)
+    expect(describeHistory({ historyStartsAt: null, withoutHistory: [] })).toBeNull()
+    expect(describeHistory({ historyStartsAt: start, withoutHistory: ['Cabin'] })).toBe("Cabin has no watch history, so it isn't known what was watched there.")
+    expect(describeHistory({ historyStartsAt: null, withoutHistory: ['Attic', 'Cabin'] })).toContain('Attic and Cabin have no watch history')
+    expect(describeNeverWatched(3, [{ historyStartsAt: start, withoutHistory: [] }, { historyStartsAt: null, withoutHistory: [] }])).toMatch(/^3 titles, since /)
+    expect(describeNeverWatched(1, [{ historyStartsAt: start, withoutHistory: ['Cabin'] }])).toBe('1 title, as far as is known')
+    expect(describeNeverWatched(0, [])).toBe('0 titles')
+  })
+
   it('sizes', () => {
     expect([0, 500 * 2 ** 20, 1.55 * GB, 99.96 * GB, 1023 * GB, 3.42 * 1024 * GB].map(formatSize)).toEqual(['0 B', '500 MB', '1.6 GB', '100 GB', '1.0 TB', '3.4 TB'])
   })

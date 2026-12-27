@@ -11,6 +11,7 @@ import OptionsForm from '@/cleanup/OptionsForm.vue'
 import { byTracker, describeRule, groupOf, useGroups, useText, type TrackerRow } from '@/cleanup/torrents'
 import TrackerRuleDialog from '@/cleanup/TrackerRuleDialog.vue'
 import UsageBar from '@/cleanup/UsageBar.vue'
+import { useAutoQuestion } from '@/cleanup/useAutoQuestion'
 import { isWaitingFor, useAction, usePageData } from '@/cleanup/usePageData'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -23,11 +24,11 @@ import HistoryButton from '@/components/HistoryButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PlaceHolder from '@/components/PlaceHolder.vue'
 import SelectionBar from '@/components/SelectionBar.vue'
-import { formatAgo, formatAgoWithTime, formatDate, formatDays, formatSize, plural } from '@/format'
+import { formatAgo, formatAgoWithTime, formatDate, formatDays, formatRatio, formatSize, plural } from '@/format'
 import { features, isOn, jobs, notify, services, usePreference, useRowCount } from '@/state'
 
 /** What the library still uses of every torrent, and a rule per tracker for when the rest may go. */
-const { data } = usePageData('torrents', api.torrents)
+const { data, reload } = usePageData('torrents', api.torrents)
 const { isSaving, run } = useAction()
 const trackerCount = useRowCount('trackers', 3)
 const search = ref('')
@@ -92,23 +93,28 @@ const onlyCopies = computed(() => removal.torrents.filter((torrent) => torrent.m
 const count = (list: Torrent[], ...uses: Torrent['use'][]) => list.filter((torrent) => uses.includes(torrent.use)).length
 
 async function remove() {
-  if (!(await run(() => api.removeTorrents(removal.torrents)))) return
+  const isAccepted = await run(() => api.removeTorrents(removal.torrents))
   removal.isOpen = false
+  if (!isAccepted) return reload() // One of them is something else by now.
   opened.value = null
   selected.value = []
 }
 
 const editing = reactive({ isOpen: false, row: null as TrackerRow | null }) as { isOpen: boolean; row: TrackerRow | null }
-const auto = reactive({ isOpen: false, row: null as TrackerRow | null }) as { isOpen: boolean; row: TrackerRow | null }
+const asked = ref<string | null>(null)
+const askedRow = computed(() => trackers.value.find((row) => row.tracker === asked.value) ?? null)
+const { isOpen: isAskingAuto, items: autoList, ask, agree, isOld, warning: oldList } = useAutoQuestion(data, reload, () => askedRow.value?.ready ?? [])
 
 async function chooseMode(row: TrackerRow, mode: RemovalMode) {
-  if (mode === 'Auto') Object.assign(auto, { isOpen: true, row })
-  else await run(() => api.saveTrackerRule({ ...row.rule!, tracker: row.tracker!, mode }), () => notify(`The rule for ${row.tracker} is on Manual now, and removes nothing by itself`))
+  if (mode === 'Auto') {
+    asked.value = row.tracker
+    ask()
+  } else await run(() => api.saveTrackerRule({ ...row.rule!, tracker: row.tracker!, mode }), () => notify(`The rule for ${row.tracker} is on Manual now, and removes nothing by itself`))
 }
 
 async function turnOnAuto() {
-  const row = auto.row!
-  if (await run(() => api.saveTrackerRule({ ...row.rule!, tracker: row.tracker!, mode: 'Auto', confirmed: row.ready.length }), () => notify(`The rule for ${row.tracker} is on Auto now`))) auto.isOpen = false
+  const { rule, tracker: name } = askedRow.value!
+  await agree((confirmed) => run(() => api.saveTrackerRule({ ...rule!, tracker: name!, mode: 'Auto', confirmed }), () => notify(`The rule for ${name} is on Auto now`)))
 }
 </script>
 
@@ -207,7 +213,7 @@ async function turnOnAuto() {
               <template #[`item.frees`]="{ item }"><span class="num" :class="item.freesBytes ? 'font-weight-medium' : 'soft'">{{ item.freesBytes ? formatSize(item.freesBytes) : '–' }}</span></template>
               <template #[`item.tracker`]="{ item }"><span class="truncate d-block" :title="item.tracker ?? undefined">{{ item.tracker ?? '–' }}</span></template>
               <template #[`item.seeding`]="{ item }"><span class="num">{{ seeded(item) }}</span></template>
-              <template #[`item.ratio`]="{ item }"><span class="num">{{ item.ratio?.toFixed(2) ?? '–' }}</span></template>
+              <template #[`item.ratio`]="{ item }"><span class="num">{{ formatRatio(item.ratio) ?? '–' }}</span></template>
               <template #[`item.canGo`]="{ item }"><span :class="item.canGo ? 'now' : 'soft'">{{ going.has(keyOf(item)) ? 'Waiting' : canGoText(item) }}</span></template>
               <template #no-data><div class="py-12 soft">Nothing matches.</div></template>
             </v-data-table-virtual>
@@ -223,7 +229,7 @@ async function turnOnAuto() {
     <DetailDrawer
       :model-value="opened !== null"
       :title="opened?.name ?? ''"
-      :facts="opened ? [['Used for', useText[opened.use]], ['Size', formatSize(opened.sizeBytes)], ['Gives back', opened.freesBytes ? formatSize(opened.freesBytes) : 'Nothing'], ['Tracker', opened.tracker], ['Uploaded for', seeded(opened)], ['Ratio', opened.ratio?.toFixed(2)], ['Category', opened.category], ['Added', opened.addedAt && `${formatDate(opened.addedAt)}, ${formatAgo(opened.addedAt)}`]] : []"
+      :facts="opened ? [['Used for', useText[opened.use]], ['Size', formatSize(opened.sizeBytes)], ['Gives back', opened.freesBytes ? formatSize(opened.freesBytes) : 'Nothing'], ['Tracker', opened.tracker], ['Uploaded for', seeded(opened)], ['Ratio', formatRatio(opened.ratio)], ['Category', opened.category], ['Added', opened.addedAt && `${formatDate(opened.addedAt)}, ${formatAgo(opened.addedAt)}`]] : []"
       @update:model-value="(value) => !value && (opened = null)"
     >
       <p>{{ opened?.explanation }}</p>
@@ -245,8 +251,9 @@ async function turnOnAuto() {
       <p>This gives back {{ formatSize(sum(removal.torrents, (torrent) => torrent.freesBytes)) }}. What your library uses stays where it is.</p>
     </ConfirmDialog>
 
-    <ConfirmDialog v-model="auto.isOpen" :title="`Let the rule for ${auto.row?.tracker} remove by itself?`" :items="toRows(auto.row?.ready ?? [])" :confirm-text="auto.row?.ready.length ? `Turn on, and remove these ${auto.row.ready.length}` : 'Turn on Auto'" :is-saving="isSaving" @confirm="turnOnAuto">
-      <p>{{ auto.row?.ready.length ? `It starts with ${plural(auto.row.ready.length, 'torrent')}, which gives back ${formatSize(sum(auto.row.ready, (torrent) => torrent.freesBytes))}.` : 'Nothing can go right now.' }} After every sync it removes what your library no longer uses and what the tracker lets go. {{ auto.row?.rule ? `${describeRule(auto.row.rule)}.` : '' }}</p>
+    <ConfirmDialog v-model="isAskingAuto" :title="`Let the rule for ${asked} remove by itself?`" :items="toRows(autoList)" :confirm-text="autoList.length ? `Turn on, and remove these ${autoList.length}` : 'Turn on Auto'" :is-saving="isSaving" :is-blocked="isOld" :warnings="[oldList]" @confirm="turnOnAuto">
+      <p>{{ autoList.length ? `It starts with ${plural(autoList.length, 'torrent')}, which gives back ${formatSize(sum(autoList, (torrent) => torrent.freesBytes))}.` : 'Nothing can go right now.' }} After every sync it removes what your library no longer uses and what the tracker lets go. {{ askedRow?.rule ? `${describeRule(askedRow.rule)}.` : '' }}</p>
+      <template v-if="isOld" #actions><v-btn color="primary" height="42" class="mr-auto" :loading="isChecking" @click="run(api.checkTorrents)">Check now</v-btn></template>
     </ConfirmDialog>
   </div>
 </template>

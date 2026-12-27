@@ -42,6 +42,15 @@ public sealed class AutoPauser(AppDbContext db, ServiceStore services, JobQueue 
         }, integration is ILibrarySource or IMediaServer or ITorrentSource, integration is ILibrarySource or IMediaServer or IDownloadSource, ct);
     }
 
+    /// <summary>Makes the rules that are about a service follow its new name, and not find the titles of another one that gets the old name.</summary>
+    public async Task FollowNameAsync(string from, string to, string user, CancellationToken ct = default)
+    {
+        // A rule can still be about a service that was disconnected. Now that there is one with that name again, it would be about this one.
+        await PauseAsync($"There is a service called {to} again", "and that can be another one, so it can be different", user, rule => TitleRules.Read(rule) is { } filter && filter.IsAbout(to) && !filter.IsAbout(from) ? "which titles this rule finds" : null, false, false, ct);
+        foreach (var rule in (await db.TitleRules.ToListAsync(ct)).Where(rule => TitleRules.Read(rule)?.IsAbout(from) == true)) rule.FiltersJson = TitleFilter.Rename(rule.FiltersJson, from, to);
+        await db.SaveChangesAsync(ct);
+    }
+
     public Task PauseForPlaysAsync(MediaKind kind, string user, CancellationToken ct) =>
         PauseAsync("What counts as watched changed", "so it can be different", user, rule => rule.Kind == kind && TitleRules.Read(rule)?.UsesPlays != false ? "which titles this rule finds" : null, false, false, ct);
 

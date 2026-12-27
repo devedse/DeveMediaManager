@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text;
 using System.Text.Json;
 
 namespace DeveMediaManager.Services;
@@ -86,6 +87,18 @@ public sealed class ServiceHttp(IHttpClientFactory clients)
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         headers?.Invoke(request.Headers);
         using var response = await SendAsync(service, request, ct);
+    }
+
+    /// <summary>
+    /// What a service says itself, without the key or password that it got from us. Some repeat the whole address when
+    /// something is wrong with it, and what they say ends up on the page and in the activity.
+    /// </summary>
+    public static string? Hide(ServiceEndpoint service, string? text)
+    {
+        var secrets = new[] { service.ApiKey, service.Password, service.Password is null ? null : Convert.ToBase64String(Encoding.UTF8.GetBytes($"{service.Username}:{service.Password}")) }.Where(secret => !string.IsNullOrEmpty(secret));
+        foreach (var secret in secrets.SelectMany(secret => new[] { secret!, Uri.EscapeDataString(secret!), WebUtility.UrlEncode(secret!), WebUtility.HtmlEncode(secret!) }).Distinct().OrderByDescending(secret => secret.Length))
+            text = text?.Replace(secret, "(hidden)", StringComparison.OrdinalIgnoreCase);
+        return text;
     }
 
     public static Uri BuildUri(ServiceEndpoint service, string path) => new(service.Url.TrimEnd('/') + path);

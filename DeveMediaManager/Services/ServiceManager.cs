@@ -71,6 +71,7 @@ public sealed class ServiceManager(AppDbContext db, ServiceStore services, Servi
         connection.SyncProblem = null;
         // Before it is saved, because from then on a sync that is already running can use it.
         if (isNew || (connection.Url != old.Url && (old.ServerId is null || connection.ServerId != old.ServerId))) await pauser.PauseForAsync(connection, isNew ? ServiceChange.Connected : ServiceChange.Moved, user, CancellationToken.None);
+        if (!isNew && old.Name != connection.Name) await pauser.FollowNameAsync(old.Name, connection.Name, user);
         if (isNew) db.ServiceConnections.Add(connection);
         await db.SaveChangesAsync(CancellationToken.None);
         if (old.EncryptedApiKey != connection.EncryptedApiKey) await SignOutAsync(old);

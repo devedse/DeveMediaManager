@@ -82,7 +82,7 @@ public sealed class TautulliIntegration(ServiceHttp http) : IWatchHistorySource
         }
 
         var response = answer.Get("response") ?? throw ServiceHttp.NotTheService(service);
-        if (response.Text("result") != "success") throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} refused the request: {response.Text("message") ?? "no reason given"}.");
+        if (response.Text("result") != "success") throw new ServiceException(ServiceProblem.BadAnswer, $"{service.Name} refused the request: {ServiceHttp.Hide(service, response.Text("message")) ?? "no reason given"}.");
         return response.Get("data") ?? throw ServiceHttp.Unexpected(service, "data");
     }
 }

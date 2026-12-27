@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { choose, expecting, message as messageOn, numberIn, setFault, sync, useApp, waitForJobs, waitForSync } from './helpers'
 
@@ -377,6 +379,30 @@ test('torrents go when their tracker allows it', async () => {
   await message('The torrents of tracker.alpha.example are never touched now')
   await expect(page.getByRole('button', { name: 'Add a rule for tracker.alpha.example' })).toBeVisible()
   await waitForJobs(page)
+})
+
+test('a leftover that something writes to while someone looks at it stays', async () => {
+  await open('/leftovers')
+  const { items } = (await (await page.request.get('/api/leftovers')).json()) as { items: { path: string; name: string; reason: string; isFolder: boolean }[] }
+  const failed = items.find((item) => item.reason === 'Failed' && item.isFolder)!
+  const leftover = row(failed.name)
+  await expect(leftover).not.toContainText('Still busy')
+  await leftover.locator('.opener').click()
+  await page.locator('.detail-drawer').getByRole('button', { name: 'Remove' }).click()
+  await expect(dialog()).toContainText(failed.name)
+  writeFileSync(join(failed.path, 'something-new.mkv'), 'Came in while the question was on the screen')
+  await expecting([/^screen: Remove the leftover .* didn't work\. .* is still busy, so it stays\. Something changed in it just now/], async () => {
+    await dialog().getByRole('button', { name: 'Remove 1 leftover' }).click()
+    await message(/is still busy, so it stays/)
+    await waitForJobs(page)
+  })
+
+  // The page knows about it as well, and doesn't offer it anymore.
+  await expect(leftover).toContainText('Still busy')
+  await expect(leftover.getByRole('checkbox')).toBeDisabled()
+  await leftover.locator('.opener').click()
+  await expect(page.locator('.detail-drawer .files')).toContainText('something-new.mkv')
+  await expect(page.locator('.detail-drawer').getByRole('button', { name: 'Remove' })).toHaveCount(0)
 })
 
 test('leftovers can be looked at and removed', async () => {

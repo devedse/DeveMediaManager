@@ -53,6 +53,50 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
     [SupportedOSPlatform("linux")]
     public static bool CanWrite(string folder) => CheckAccess(folder, 2) == 0;
 
+    /// <summary>
+    /// What is in a folder, without looking at the files themselves. .NET asks about each of them, and on a big disk that is
+    /// the part that takes long.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">When this app may not look in it.</exception>
+    /// <exception cref="IOException">When it isn't there, or can't be read.</exception>
+    [SupportedOSPlatform("linux")]
+    public static List<(string Name, EntryKind Kind)> ReadNames(string folder)
+    {
+        var handle = OpenFolder(folder);
+        if (handle == 0) throw Marshal.GetLastPInvokeError() == NoAccess ? new UnauthorizedAccessException($"No access to {folder}") : new IOException($"Can't look in {folder}: {Marshal.GetLastPInvokeErrorMessage()}");
+        try
+        {
+            var found = new List<(string Name, EntryKind Kind)>();
+            while (true)
+            {
+                Marshal.SetLastSystemError(0);
+                var entry = ReadFolder(handle);
+                if (entry == 0) return Marshal.GetLastPInvokeError() is not 0 and var error ? throw new IOException($"Can't look in {folder}: {Marshal.GetPInvokeErrorMessage(error)}") : found;
+                var name = Marshal.PtrToStringUTF8(entry + 19)!;
+                if (name is "." or "..") continue;
+                found.Add((name, Marshal.ReadByte(entry + 18) switch { 4 => EntryKind.Folder, 8 => EntryKind.File, 10 => EntryKind.Link, 0 => ReadKind(Path.Combine(folder, name)), _ => EntryKind.Other }));
+            }
+        }
+        finally
+        {
+            CloseFolder(handle);
+        }
+    }
+
+    /// <summary>For the disks that don't say it with the name.</summary>
+    [SupportedOSPlatform("linux")]
+    private static EntryKind ReadKind(string path) =>
+        new FileInfo(path) is var file && file.LinkTarget is not null ? EntryKind.Link : Directory.Exists(path) ? EntryKind.Folder : Read(path) is not null ? EntryKind.File : EntryKind.Other;
+
+    [DllImport("libc", EntryPoint = "opendir", SetLastError = true)]
+    private static extern nint OpenFolder([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport("libc", EntryPoint = "readdir", SetLastError = true)]
+    private static extern nint ReadFolder(nint folder);
+
+    [DllImport("libc", EntryPoint = "closedir")]
+    private static extern int CloseFolder(nint folder);
+
     [DllImport("libc", EntryPoint = "access", SetLastError = true)]
     private static extern int CheckAccess([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
 
@@ -88,4 +132,14 @@ public readonly record struct FileFacts(string FileId, string Disk, long SizeByt
     [DllImport("kernel32", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out WindowsFileInformation information);
+}
+
+public enum EntryKind
+{
+    File,
+    Folder,
+    Link,
+
+    /// <summary>Such as a socket. Nothing that belongs to a library or a download.</summary>
+    Other
 }

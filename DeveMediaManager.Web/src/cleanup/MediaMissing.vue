@@ -19,7 +19,7 @@ const compose = `services:
       <h2>Your media folder isn't connected</h2>
       <p>{{ text }} Give the container one folder that has both your library and your downloads. They have to be in the same one: a hard link can't go from one volume to another.</p>
       <pre>{{ compose }}</pre>
-      <p class="small soft">The app finds out by itself what each service calls its folders.<template v-if="!isOnFolders"> See <router-link to="/settings/folders">Settings, Folders</router-link>.</template></p>
+      <p class="small soft">The app finds out by itself what each service calls its folders. To use the same path here as in your other containers, mount it there and set <code>MediaDirectory</code> to that path.<template v-if="!isOnFolders"> See <router-link to="/settings/folders">Settings, Folders</router-link>.</template></p>
     </div>
   </section>
 </template>

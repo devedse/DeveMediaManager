@@ -9,7 +9,7 @@ import { useWidth } from '@/width'
 import { columnsOf, titleColumn } from './columns'
 import WatcherLine from './WatcherLine.vue'
 
-const props = defineProps<{ kind: Kind; items: LibraryItem[]; columns: string[]; historyStartsAt: string | null; isKept: (item: LibraryItem) => boolean; going: Map<number, string> }>()
+const props = defineProps<{ kind: Kind; items: LibraryItem[]; columns: string[]; history: string | null; isKept: (item: LibraryItem) => boolean; going: Map<number, string> }>()
 defineEmits<{ open: [item: LibraryItem] }>()
 const selected = defineModel<number[]>('selected', { required: true })
 
@@ -88,7 +88,7 @@ const hidePoster = (event: Event) => ((event.target as HTMLElement).style.visibi
           <div>{{ formatAgo(item.lastWatchedAt) }}</div>
           <div class="small soft">{{ formatDate(item.lastWatchedAt) }}</div>
         </template>
-        <span v-else class="soft" :title="historyStartsAt ? `Not since the watch history starts, on ${formatDate(historyStartsAt)}` : undefined">Never</span>
+        <span v-else class="soft" :title="history ? `Not as far as is known. ${history}` : undefined">Never</span>
       </template>
       <template #[`item.watchers`]="{ item }">
         <span v-if="item.watchers.length === 0" class="soft">Nobody</span>

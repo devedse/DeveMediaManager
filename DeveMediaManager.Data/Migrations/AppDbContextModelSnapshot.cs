@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226165434_Cleanup";
+    public override string LastMigrationId => "20261227105356_WhatWasImported";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -245,6 +245,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("FileName")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("FilePath")
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("ImportedAt")
                     .HasColumnType("TEXT");
 
@@ -390,6 +393,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int?>("QueueConnectionId")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("QueueDownloadId")
+                    .HasColumnType("TEXT");
 
                 b.Property<int?>("QueueId")
                     .HasColumnType("INTEGER");

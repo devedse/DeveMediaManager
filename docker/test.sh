@@ -55,6 +55,10 @@ expect "leaves the owner of the media alone" "$(docker exec -u 0 "$name" stat -c
 start -e PUID=1700 -e PGID=1700 -v "$media:/media"
 expect "can change the media as its owner" "$(folders)" '"isThere":true,"canWrite":true'
 expect "rules go on when the media folder is there" "$(preview)" ""
+start -e PUID=1700 -e PGID=1700 -e MediaDirectory=/data -v "$media:/data"
+expect "the media folder can be somewhere else" "$(folders)" '"isThere":true,"canWrite":true'
+start --user 1700:1700 -e MediaDirectory=/data -v "$media:/data:ro"
+expect "says so when the media folder is read-only" "$(folders)" '"isThere":true,"canWrite":false'
 
 docker exec -u 0 "$name" chown -R 1500:100 /config
 start --user 1500:100

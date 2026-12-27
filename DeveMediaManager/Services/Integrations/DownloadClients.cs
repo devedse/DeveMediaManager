@@ -22,12 +22,30 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
     public async Task<IReadOnlyList<DownloadEntry>> GetDownloadsAsync(ServiceEndpoint service, CancellationToken ct) =>
         ((JsonElement?)await GetJsonAsync(service, "/api/v2/torrents/info", ct)).List(service, "list of torrents").Select(Parse).ToList();
 
-    public async Task<DownloadEntry?> FindAsync(ServiceEndpoint service, string hash, CancellationToken ct) =>
-        ((JsonElement?)await GetJsonAsync(service, $"/api/v2/torrents/info?hashes={Uri.EscapeDataString(hash)}", ct)).List(service, "list of torrents").Select(Parse).FirstOrDefault(torrent => torrent.ExternalId == hash);
+    public async Task<IReadOnlyList<TorrentFile>?> GetFilesAsync(ServiceEndpoint service, DownloadEntry torrent, CancellationToken ct)
+    {
+        var hash = Uri.EscapeDataString(torrent.ExternalId);
+        var answer = ((JsonElement?)await GetJsonAsync(service, $"/api/v2/torrents/files?hash={hash}", ct)).List(service, "list of files").ToList();
+        var files = answer.Select(file => new TorrentFile(file.Text("name") ?? throw ServiceHttp.Unexpected(service, "names of the files"), file.Long("size"), file.Int("priority") != 0)).ToList();
+        var sum = files.Sum(file => file.SizeBytes);
+        if (torrent.SizeBytes <= 0 || sum == torrent.SizeBytes || sum == torrent.TotalBytes) return files; // Without a size, it still has to find out what is in it.
+        // Some torrents have empty space between the files, which only the total counts. Then the pieces have to tell it.
+        return HasAllPieces(answer, (await GetJsonAsync(service, $"/api/v2/torrents/properties?hash={hash}", ct)).Long("pieces_num")) ? files : null;
+    }
 
-    public async Task<IReadOnlyList<TorrentFile>> GetFilesAsync(ServiceEndpoint service, string hash, CancellationToken ct) =>
-        ((JsonElement?)await GetJsonAsync(service, $"/api/v2/torrents/files?hash={Uri.EscapeDataString(hash)}", ct)).List(service, "list of files")
-            .Select(file => new TorrentFile(file.Text("name") ?? throw ServiceHttp.Unexpected(service, "names of the files"), file.Long("size"), file.Int("priority") != 0)).ToList();
+    /// <summary>Whether the files follow each other from the first to the last piece. One that is missing leaves a gap, unless it is smaller than a piece, and no movie or episode is.</summary>
+    internal static bool HasAllPieces(IEnumerable<JsonElement> files, long pieces)
+    {
+        var next = 0L;
+        foreach (var file in files.Where(file => file.Long("size") > 0).OrderBy(file => file.Long("index")))
+        {
+            // A file can start in the piece that the one before it ends in.
+            if (file.Get("piece_range").Items().ToList() is not [{ ValueKind: JsonValueKind.Number } from, { ValueKind: JsonValueKind.Number } to] || (from.GetInt64() != next && from.GetInt64() != next - 1)) return false;
+            next = to.GetInt64() + 1;
+        }
+
+        return pieces > 0 && next == pieces;
+    }
 
     public async Task<DownloadFolders> GetFoldersAsync(ServiceEndpoint service, CancellationToken ct)
     {
@@ -73,10 +91,11 @@ public sealed class QBittorrentIntegration(ServiceHttp http, RefusedLogins refus
             Category = torrent.Text("category"),
             Folder = torrent.Text("content_path") ?? torrent.Text("save_path"),
             SavePath = torrent.Text("save_path"),
+            TotalBytes = torrent.Get("total_size") is null ? null : torrent.Long("total_size"),
             DownloadId = torrent.Text("hash")?.ToUpperInvariant(),
             AddedAt = torrent.UnixDate("added_on"),
             FinishedAt = isDone ? torrent.UnixDate("completion_on") : null,
-            Ratio = ratio is null or < 0 ? null : Math.Round(ratio.Value, 2), // -1 stands for infinite.
+            Ratio = ratio is null or < 0 ? null : ratio, // -1 stands for infinite. Not rounded, because a tracker doesn't do that either.
             UploadedBytes = torrent.Long("uploaded"),
             SeedingSeconds = torrent.Long("seeding_time"),
             Percent = (int)Math.Floor((torrent.Number("progress") ?? 0) * 100)
@@ -159,7 +178,8 @@ public sealed partial class NzbGetIntegration(ServiceHttp http) : IDownloadSourc
     public async Task<IReadOnlyList<DownloadEntry>> GetDownloadsAsync(ServiceEndpoint service, CancellationToken ct)
     {
         var queue = ((JsonElement?)await CallAsync(service, "listgroups", ct)).List(service, "queue").Select(ParseQueued);
-        var history = ((JsonElement?)await CallAsync(service, "history", ct)).List(service, "history").Select(ParseFinished);
+        var history = ((JsonElement?)await CallAsync(service, "history", ct)).List(service, "history")
+            .Select(item => item.Text("Status") is null ? throw ServiceHttp.Unexpected(service, "status of its downloads") : ParseFinished(item));
         return [.. queue, .. history];
     }
 
@@ -208,8 +228,9 @@ public sealed partial class NzbGetIntegration(ServiceHttp http) : IDownloadSourc
 
     internal static DownloadEntry ParseFinished(JsonElement item)
     {
-        // For example SUCCESS/ALL, FAILURE/HEALTH or DELETED/MANUAL. With a warning, the files are there all the same.
-        var state = item.Text("Status")?.Split('/')[0] switch { "SUCCESS" or "WARNING" => DownloadState.Finished, "DELETED" => DownloadState.Removed, _ => DownloadState.Failed };
+        // For example SUCCESS/ALL, FAILURE/HEALTH or DELETED/MANUAL. With a warning, the files are there all the same. So they
+        // are with something else that isn't known here, and what failed can be removed by itself.
+        var state = item.Text("Status")?.Split('/')[0] switch { "FAILURE" => DownloadState.Failed, "DELETED" => DownloadState.Removed, _ => DownloadState.Finished };
         return new DownloadEntry(item.Text("NZBID") ?? "", item.Text("Name") ?? "Unknown", Size(item, "FileSize"), state)
         {
             Category = item.Text("Category"),

@@ -40,8 +40,8 @@ public class WaitingJobTests
         await using var app = await TestApp.StartAsync();
         foreach (var (kind, payload) in new (JobKind, object)[]
         {
-            (JobKind.RemoveTitle, new TitleRemover.Payload(9999, "Movie:tmdb:1", MediaKind.Movie, "Something", null, null)), (JobKind.RemoveTorrent, new TorrentRemover.Payload(9999, "abc", "Something", false)),
-            (JobKind.RemoveLeftover, new LeftoverRemover.Payload("/media/something", false)), (JobKind.LinkDuplicates, new DuplicateLinker.Payload(9999, false))
+            (JobKind.RemoveTitle, new TitleRemover.Payload(9999, "Movie:tmdb:1", MediaKind.Movie, "Something", null, null)), (JobKind.RemoveTorrent, new TorrentRemover.Payload(9999, "abc", "Something", null, "")),
+            (JobKind.RemoveLeftover, new LeftoverRemover.Payload("/media/something", false, "")), (JobKind.LinkDuplicates, new DuplicateLinker.Payload(9999, false))
         })
         {
             var activity = await RunAsync(app, kind, payload);
@@ -59,8 +59,8 @@ public class WaitingJobTests
         var leftover = await app.QueryAsync(db => db.Leftovers.AsNoTracking().FirstAsync(l => l.CanGo));
         var set = new DuplicateSet { State = DuplicateState.Found, Explanation = "Test", Files = [] };
         await app.ChangeAsync(db => Task.FromResult(db.DuplicateSets.Add(set)));
-        StringAssert.Contains((await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, true))).Summary, "the rule of its tracker doesn't let it go anymore");
-        StringAssert.Contains((await RunAsync(app, JobKind.RemoveLeftover, new LeftoverRemover.Payload(leftover.Path, true))).Summary, "the settings of the Leftovers page don't let it go anymore");
+        StringAssert.Contains((await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(torrent.ServiceConnectionId, torrent.Hash, torrent.Name, torrent.Tracker, TorrentJudge.SeenOf(torrent)))).Summary, "the rule of its tracker doesn't let it go anymore");
+        StringAssert.Contains((await RunAsync(app, JobKind.RemoveLeftover, new LeftoverRemover.Payload(leftover.Path, true, LeftoverCheck.SeenOf(leftover)))).Summary, "the settings of the Leftovers page don't let it go anymore");
         StringAssert.Contains((await RunAsync(app, JobKind.LinkDuplicates, new DuplicateLinker.Payload(set.Id, true))).Summary, "this is no longer automatic");
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
         Assert.IsTrue(torrent.Files.Concat(leftover.Files).All(f => File.Exists(f.Path)));
@@ -81,8 +81,9 @@ public class WaitingJobTests
         async Task<Activity> RemoveAsync(MediaKind kind, FakeTitle title, int[]? seasons)
         {
             var id = await app.QueryAsync(db => db.MediaItems.Where(m => m.Kind == kind && m.Title == title.Title && m.ExternalId == title.Id).Select(m => m.Id).SingleAsync());
+            var item = (await app.GetLibraryAsync(client, kind)).Items.Single(i => i.Id == id);
             var last = await app.LastActivityAsync();
-            (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { new { id, seasons } } })).EnsureSuccessStatusCode();
+            (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item, seasons ?? []) } })).EnsureSuccessStatusCode();
             return (await app.FinishJobsAsync(last)).Single(a => a.Kind == ActivityKind.Titles);
         }
 
@@ -91,7 +92,7 @@ public class WaitingJobTests
         Assert.AreEqual("There are no files of it anymore.", (await RemoveAsync(MediaKind.Series, series, [season])).Summary);
 
         var client1 = await app.QueryAsync(db => db.Torrents.Where(t => t.Hash == torrent.Hash).Select(t => t.ServiceConnectionId).SingleAsync());
-        Assert.AreEqual("qbittorrent didn't have it anymore.", (await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(client1, torrent.Hash, torrent.Name, false))).Summary);
+        Assert.AreEqual("qbittorrent didn't have it anymore.", (await RunAsync(app, JobKind.RemoveTorrent, new TorrentRemover.Payload(client1, torrent.Hash, torrent.Name, null, ""))).Summary);
         Assert.IsFalse(await app.QueryAsync(db => db.Torrents.AnyAsync(t => t.Hash == torrent.Hash)));
         Assert.AreEqual(0, app.Fakes.Changes.Count, string.Join(", ", app.Fakes.Changes));
     }
@@ -103,7 +104,7 @@ public class WaitingJobTests
         await using var disposing = app;
         var item = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.First(i => i.Server == "radarr" && i.SizeBytes > 0);
         app.Fakes.Faults["plex"] = FakeFault.Down;
-        (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { new { item.Id } } })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/library/remove", new { items = new[] { TestApp.Chosen(item) } })).EnsureSuccessStatusCode();
         var activity = (await app.FinishJobsAsync()).Single(a => a.Kind == ActivityKind.Titles);
         Assert.AreEqual(ActivityStatus.Warning, activity.Status, activity.Summary);
         Assert.IsTrue(activity.Steps.Any(s => s.Level == ActivityLevel.Warning && s.Message.EndsWith("So it isn't known whether someone is watching it right now.")));
@@ -119,7 +120,7 @@ public class WaitingJobTests
         var jobs = app.Services.GetRequiredService<JobQueue>();
         using (await app.Services.GetRequiredService<WorkLock>().TakeAsync(CancellationToken.None))
         {
-            await jobs.AddAsync([JobQueue.Create(JobKind.RemoveLeftover, new LeftoverRemover.Payload("/media/something", false), "Do it", "Test", "test", "test")], CancellationToken.None);
+            await jobs.AddAsync([JobQueue.Create(JobKind.RemoveLeftover, new LeftoverRemover.Payload("/media/something", false, ""), "Do it", "Test", "test", "test")], CancellationToken.None);
             await Task.Delay(500);
             Assert.IsTrue(await app.QueryAsync(db => db.Jobs.AllAsync(j => j.StartedAt == null)));
             Assert.IsFalse((await app.ActivityTitlesAsync()).Contains("Do it"));
@@ -135,10 +136,10 @@ public class WaitingJobTests
         var (app, client) = await StartAsync();
         await using var disposing = app;
         await app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single().StopAsync(CancellationToken.None);
-        var items = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Take(3).Select(i => new { i.Id }).ToList();
-        (await client.PostAsJsonAsync("/api/library/remove", new { items })).EnsureSuccessStatusCode();
+        var items = (await app.GetLibraryAsync(client, MediaKind.Movie)).Items.Take(3).ToList();
+        (await client.PostAsJsonAsync("/api/library/remove", new { items = items.Select(i => TestApp.Chosen(i)) })).EnsureSuccessStatusCode();
         // The same thing twice is still only done once.
-        (await client.PostAsJsonAsync("/api/library/remove", new { items })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/library/remove", new { items = items.Select(i => TestApp.Chosen(i)) })).EnsureSuccessStatusCode();
         var waiting = (await client.GetFromJsonAsync<JobEndpoints.JobsDto>("/api/jobs", TestApp.Json))!.Jobs;
         CollectionAssert.AreEqual(items.Select(i => i.Id).ToList(), waiting.Select(j => j.Payload.GetProperty("itemId").GetInt32()).ToList());
         Assert.IsTrue(waiting.All(j => !j.IsRunning && j.Kind == JobKind.RemoveTitle));

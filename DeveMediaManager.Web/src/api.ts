@@ -97,14 +97,17 @@ export interface Feature {
   pausedBecause: string | null
 }
 
+/** Stands for something exactly as it was shown. The server refuses to remove it when it became something else in the meantime. */
+export type Seen = string
+
 /** What is left out stays as it is. */
 export interface FeatureUpdate {
   enabled?: boolean
   minimumPercent?: number | null
   mode?: RemovalMode
   options?: Feature['options']
-  /** With Auto: how much was in the list that you agreed to. */
-  confirmed?: number
+  /** With Auto: everything that was in the list that you agreed to, see Seen. */
+  confirmed?: Seen[]
 }
 
 export interface Season {
@@ -130,6 +133,7 @@ export type Doubt = 'NotInServer' | 'LoosePlays' | 'LostByManager'
 
 export interface LibraryItem {
   id: number
+  seen: Seen
   title: string
   sortTitle: string
   year: number | null
@@ -171,6 +175,8 @@ export interface LibraryItem {
 
 export interface Library {
   historyStartsAt: string | null
+  /** The media servers that have titles of this kind, and don't know of anything that was watched. */
+  withoutHistory: string[]
   minimumPercent: number
   items: LibraryItem[]
 }
@@ -238,7 +244,7 @@ export interface RuleUpdate {
   name: string
   filters: unknown
   mode: RemovalMode
-  confirmed?: number
+  confirmed?: Seen[]
 }
 
 export interface RulePreview {
@@ -288,6 +294,7 @@ export type TorrentUse = 'Downloading' | 'Unknown' | 'WaitingForImport' | 'InUse
 export interface Torrent {
   clientId: number
   hash: string
+  seen: Seen
   name: string
   tracker: string | null
   category: string | null
@@ -318,7 +325,12 @@ export interface TrackerRule {
   pausedBecause: string | null
 }
 
-export interface Torrents {
+/** False when a setting or a service changed since the last check, so the next one can find something else. */
+export interface CheckedList {
+  isCurrent: boolean
+}
+
+export interface Torrents extends CheckedList {
   hasMedia: boolean
   checkedAt: string | null
   torrents: Torrent[]
@@ -335,6 +347,7 @@ export type LeftoverReason = 'Suspicious' | 'Failed' | 'Imported' | 'WithoutTorr
 
 export interface Leftover {
   path: string
+  seen: Seen
   name: string
   client: string
   reason: LeftoverReason
@@ -347,8 +360,14 @@ export interface Leftover {
   files: FileUse[]
 }
 
+export interface Leftovers extends CheckedList {
+  hasMedia: boolean
+  items: Leftover[]
+}
+
 export interface DuplicateSet {
   id: number
+  seen: Seen
   sizeBytes: number
   freesBytes: number
   copies: number
@@ -356,6 +375,12 @@ export interface DuplicateSet {
   explanation: string | null
   /** Names with the same number are links to each other already. */
   files: { path: string; copy: number }[]
+}
+
+export interface Duplicates extends CheckedList {
+  hasMedia: boolean
+  checkedAt: string | null
+  sets: DuplicateSet[]
 }
 
 export interface Folders {
@@ -520,7 +545,7 @@ export const api = {
   kept: (kind: Kind) => get<KeptTitle[]>(`/kept/${kind}`),
   keep: (itemIds: number[], ruleId: number) => post('/kept', { itemIds, ruleId }),
   stopKeeping: (id: number) => remove(`/kept/${id}`),
-  removeTitles: (items: { id: number; seasons?: number[] }[]) => post<{ added: number }>('/library/remove', { items }),
+  removeTitles: (items: { id: number; seen: Seen; seasons?: number[] }[]) => post<{ added: number }>('/library/remove', { items }),
 
   jobs: () => get<Jobs>('/jobs'),
   stopJobs: () => remove('/jobs'),
@@ -530,15 +555,15 @@ export const api = {
   torrents: () => get<Torrents>('/torrents'),
   torrentFiles: (torrent: Torrent) => get<FileUse[]>(`/torrents/${torrent.clientId}/${encodeURIComponent(torrent.hash)}/files`),
   checkTorrents: () => post('/torrents/check'),
-  saveTrackerRule: (rule: { tracker: string; mode: RemovalMode; minimumDays: number; minimumRatio: number | null; confirmed?: number }) => put('/torrents/rules', rule),
+  saveTrackerRule: (rule: { tracker: string; mode: RemovalMode; minimumDays: number; minimumRatio: number | null; confirmed?: Seen[] }) => put('/torrents/rules', rule),
   removeTrackerRule: (tracker: string) => remove(`/torrents/rules/${encodeURIComponent(tracker)}`),
-  removeTorrents: (torrents: Torrent[]) => post<{ added: number }>('/torrents/remove', torrents.map(({ clientId, hash }) => ({ clientId, hash }))),
+  removeTorrents: (torrents: Torrent[]) => post<{ added: number }>('/torrents/remove', torrents.map(({ clientId, hash, seen }) => ({ clientId, hash, seen }))),
 
-  leftovers: () => get<{ hasMedia: boolean; items: Leftover[] }>('/leftovers'),
+  leftovers: () => get<Leftovers>('/leftovers'),
   checkLeftovers: () => post('/leftovers/check'),
-  removeLeftovers: (paths: string[]) => post<{ added: number }>('/leftovers/remove', paths),
+  removeLeftovers: (leftovers: Leftover[]) => post<{ added: number }>('/leftovers/remove', leftovers.map(({ path, seen }) => ({ path, seen }))),
 
-  duplicates: () => get<{ hasMedia: boolean; checkedAt: string | null; sets: DuplicateSet[] }>('/duplicates'),
+  duplicates: () => get<Duplicates>('/duplicates'),
   checkDuplicates: () => post('/duplicates/check'),
   linkDuplicates: (ids: number[]) => post<{ added: number }>('/duplicates/link', ids),
 

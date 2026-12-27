@@ -20,6 +20,7 @@ import { defaultColumns } from '@/library/columns'
 import ExcludedList from '@/library/ExcludedList.vue'
 import FilterPanel from '@/library/FilterPanel.vue'
 import { applyFilters, countActive, describeUncertain, findUncertain, libraryOf, prepare, readFilters, sameFilters, type Filters } from '@/library/filters'
+import { describeHistory } from '@/library/history'
 import LibraryPicker from '@/library/LibraryPicker.vue'
 import LibraryTable from '@/library/LibraryTable.vue'
 import NewRuleDialog from '@/library/NewRuleDialog.vue'
@@ -67,7 +68,7 @@ const filters = computed<Filters>({
   },
 })
 
-const { titles, toRow, going, removal, askToRemove, remove, busyKept, exclude, include, isSavingRule, saveRule, deleteRule, auto, preview, askForAuto } = useCleanup(props.kind, store, filtersOf)
+const { titles, toRow, going, removal, askToRemove, remove, busyKept, exclude, include, isSavingRule, saveRule, deleteRule, auto, preview, previewItems, askForAuto, agreeToAuto } = useCleanup(props.kind, store, filtersOf)
 
 const all = computed(() => library.value?.items ?? [])
 const marks = computed(() => readKept(kept.value))
@@ -118,11 +119,7 @@ const removalSize = computed(() => removalRows.value.reduce((sum, row) => sum + 
 const removalWhat = computed(() => (removal.seasons.length > 0 ? plural(removal.seasons.length, 'season') : titles(removal.items.length)))
 const recentlyWatched = computed(() => removal.items.filter((item) => item.lastWatchedAt && now.getTime() - Date.parse(item.lastWatchedAt) < 30 * 86_400_000).length)
 
-const previewRows = computed(() => {
-  if (!preview.value) return null
-  const byId = new Map(all.value.map((item) => [item.id, item]))
-  return preview.value.ids.map((id) => byId.get(id)).filter((item) => !!item).map(toRow)
-})
+const previewRows = computed(() => (preview.value ? previewItems.value.map(toRow) : null))
 const uncertainInPreview = computed(() => describeUncertain(all.value.filter((item) => preview.value?.uncertainIds.includes(item.id)), props.kind))
 const canFixAge = computed(() => preview.value?.mistake != null && auto.filters !== null && countActive(auto.filters) > 0 && (auto.filters.ranges.age?.[0] ?? 0) < 1)
 
@@ -140,13 +137,6 @@ async function chooseMode(mode: RemovalMode) {
   const current = rule.value!
   if (mode === 'Auto') await askForAuto(current)
   else await saveRule(current.id, { name: current.name, filters: savedFilters(current), mode }, `${current.name} is on Manual now, and removes nothing by itself`)
-}
-
-async function turnOnAuto() {
-  const { rule: current, filters: agreed } = auto
-  const saved = await saveRule(current!.id, { name: current!.name, filters: agreed!, mode: 'Auto', confirmed: preview.value!.ids.length }, `${current!.name} is on Auto now`)
-  if (saved) auto.isOpen = false
-  else await askForAuto(current!, agreed!) // The list changed, so it has to be seen again.
 }
 
 /** New filters for an automatic rule can find other titles, so those are shown first as well. */
@@ -260,7 +250,7 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
           </div>
           <section v-if="!lgAndUp && areFiltersOpen && library" class="panel"><FilterPanel :key="tab" v-model="filters" :prepared="prepared" :histograms="result.histograms" /></section>
           <section v-if="view === 'table'" class="panel table-panel">
-            <LibraryTable v-if="library" v-model:selected="visibleSelection" class="fill" :kind="kind" :items="result.items" :columns="columns" :history-starts-at="library.historyStartsAt" :is-kept="isKept" :going="going" @open="opened = $event" />
+            <LibraryTable v-if="library" v-model:selected="visibleSelection" class="fill" :kind="kind" :items="result.items" :columns="columns" :history="describeHistory(library)" :is-kept="isKept" :going="going" @open="opened = $event" />
             <div v-else class="fill">
               <div class="row-loading head-loading"><PlaceHolder width="100%" /></div>
               <div v-for="i in 9" :key="i" class="row-loading"><PlaceHolder :width="44" :height="66" /><span><PlaceHolder :width="160" /><br /><PlaceHolder :width="50" /></span></div>
@@ -278,7 +268,7 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
             </SelectionBar>
           </section>
           <div v-else class="viewing">
-            <ViewingPanel v-if="library && year" :plays="plays" :now="now" :history-starts-at="library.historyStartsAt" @open="(id) => (opened = all.find((item) => item.id === id) ?? null)" />
+            <ViewingPanel v-if="library && year" :plays="plays" :now="now" :history="describeHistory(library)" @open="(id) => (opened = all.find((item) => item.id === id) ?? null)" />
             <section v-else class="panel"><PlaceHolder height="280px" /></section>
           </div>
         </div>
@@ -300,7 +290,7 @@ watch(all, (list) => opened.value && (opened.value = list.find((item) => item.id
       preview.problem && `It does nothing as long as this isn't solved: ${preview.problem}`,
       ...uncertainInPreview,
       uncertainInPreview.length > 0 && 'Those stay. You can still remove them by hand.',
-    ] : []" @confirm="turnOnAuto">
+    ] : []" @confirm="agreeToAuto">
       <p v-if="!preview">Looking what it finds…</p>
       <p v-else-if="preview.ids.length === 0">It finds nothing right now. After every sync it looks again, and removes what it finds.</p>
       <p v-else>It starts with {{ preview.ids.length === 1 ? 'this one' : `these ${titles(preview.ids.length)}` }}, {{ formatSize(preview.sizeBytes) }}. After that it looks again after every sync. Everything it removes is on the Activity page, with the reason.</p>

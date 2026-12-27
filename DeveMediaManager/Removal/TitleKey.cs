@@ -1,4 +1,5 @@
 using DeveMediaManager.Data;
+using DeveMediaManager.Infrastructure;
 using DeveMediaManager.Library;
 
 namespace DeveMediaManager.Removal;
@@ -11,6 +12,9 @@ public static class TitleKey
     /// <summary>Home videos and the like have no number in any database, so they go by their name.</summary>
     public static string For(int? tmdbId, int? tvdbId, string title, int? year) =>
         tmdbId is not null ? $"tmdb:{tmdbId}" : tvdbId is not null ? $"tvdb:{tvdbId}" : $"title:{MediaMatcher.Normalize(title)}:{year}";
+
+    /// <summary>What someone saw of a title when they chose it, or what a rule found. After a sync it can be something else.</summary>
+    public static string SeenOf(MediaItem item) => Fingerprint.Of(item.Id, For(item), item.Title, item.Path, item.SizeBytes, item.EpisodeFileCount);
 }
 
 /// <summary>A reason not to remove this one thing, in words the user understands.</summary>

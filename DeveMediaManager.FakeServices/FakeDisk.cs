@@ -62,7 +62,7 @@ public sealed partial class FakeLibrary
         if (Titles.FirstOrDefault(t => t is { IsMovie: false, IsManaged: true } && Torrents.All(torrent => !torrent.Name.StartsWith(t.Title.Replace(' ', '.')))) is { } copied && copied.Seasons.FirstOrDefault(s => s.OnDisk.Count > 2) is { } season)
         {
             var name = $"{copied.Title.Replace(' ', '.')}.S{season.Number:00}.1080p";
-            var files = season.OnDisk.Take(3).Select(e => new FakeTorrentFile($"{name}/{name}.E{e:00}.mkv", season.SizeBytes / season.OnDisk.Count, copied.EpisodeFile(season.Number, e), IsCopied: true)).ToList();
+            var files = season.OnDisk.Take(3).Select(e => new FakeTorrentFile($"{name}/{name}.E{e:00}.mkv", season.FileBytes, copied.EpisodeFile(season.Number, e), IsCopied: true)).ToList();
             var torrent = new FakeTorrent(name, "/downloads/tv", "sonarr", Trackers[^1], files.Sum(f => f.SizeBytes), 1, "stalledUP", now.AddDays(-20), 1.4) { Files = files };
             Torrents.Add(torrent);
             AddImports(copied, torrent.Hash.ToUpperInvariant(), name, files.Select(f => $"/downloads/tv/{f.Path}"), now.AddDays(-20));
@@ -91,7 +91,7 @@ public sealed partial class FakeLibrary
         {
             if (title.IsMovie) Create(title.MovieFile, title.SizeBytes, title.MovieFile, title.AddedAt);
             foreach (var season in title.Seasons)
-                foreach (var episode in season.OnDisk) Create(title.EpisodeFile(season.Number, episode), season.SizeBytes / season.OnDisk.Count, title.EpisodeFile(season.Number, episode), title.AddedAt);
+                foreach (var episode in season.OnDisk) Create(title.EpisodeFile(season.Number, episode), season.FileBytes, title.EpisodeFile(season.Number, episode), title.AddedAt);
         }
 
         foreach (var torrent in Torrents)
@@ -167,7 +167,7 @@ public sealed partial class FakeLibrary
         var seasons = title.Seasons.Select(s =>
         {
             var left = s.OnDisk.Where(e => !isRemoved(s.Number, e)).ToList();
-            return left.Count == s.OnDisk.Count ? s : s with { OnDisk = left, SizeBytes = left.Count == 0 ? 0 : s.SizeBytes / s.OnDisk.Count * left.Count };
+            return left.Count == s.OnDisk.Count ? s : s with { OnDisk = left, SizeBytes = left.Count == 0 ? 0 : s.FileBytes * left.Count };
         }).ToList();
         Titles = Titles.Select(t => t == title ? title with { Seasons = seasons, SizeBytes = seasons.Sum(s => s.SizeBytes) } : t).ToList();
     }

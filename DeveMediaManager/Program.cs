@@ -60,6 +60,7 @@ builder.Services.AddSingleton<FileRemover>();
 builder.Services.AddScoped<FolderSettings>();
 builder.Services.AddScoped<LibraryFolders>();
 builder.Services.AddScoped<ImportHistory>();
+builder.Services.AddScoped<ListState>();
 builder.Services.AddScoped<TitleRules>();
 builder.Services.AddScoped<AutoPauser>();
 builder.Services.AddScoped<TitleRemover>();

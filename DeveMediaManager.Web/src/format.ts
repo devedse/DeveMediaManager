@@ -88,3 +88,6 @@ export function formatEpisodes(episodes: { season: number | null; episode: numbe
   }
   return ranges.map((r) => `S${r.season}E${r.from}${r.to > r.from ? `–E${r.to}` : ''}`).join(', ')
 }
+
+/** Rounded down, so it never looks as if a torrent got to what its tracker asks for while it didn't. */
+export const formatRatio = (ratio: number | null | undefined) => (ratio == null ? null : (Math.floor(ratio * 100 + 1e-6) / 100).toFixed(2))

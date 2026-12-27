@@ -53,11 +53,12 @@ public interface IPosterSource : IServiceIntegration
 }
 
 /// <summary>A file of a title, with the path the service has for it.</summary>
-public record TitleFile(string Path, long SizeBytes, int? SeasonNumber = null);
+public record TitleFile(string Path, long SizeBytes, int? SeasonNumber = null, DateTime? AddedAt = null);
 
 /// <summary>What a service says right now about one title, to be sure that it is still the same one before it is removed.</summary>
+/// <param name="Folder">For a service that removes a whole folder: which one that is.</param>
 /// <param name="RecycleBin">Where the files go when they are removed. Null when they are really gone.</param>
-public record TitleDetails(string Title, int? TmdbId, int? TvdbId, IReadOnlyList<TitleFile> Files, RecycleBin? RecycleBin = null);
+public record TitleDetails(string Title, int? TmdbId, int? TvdbId, IReadOnlyList<TitleFile> Files, string? Folder = null, RecycleBin? RecycleBin = null);
 
 /// <param name="Days">How long they stay there. 0 when nobody empties it.</param>
 public record RecycleBin(string Path, int Days);
@@ -145,10 +146,8 @@ public interface IDownloadSource : IServiceIntegration
 /// <summary>Downloads torrents, which stay to be uploaded to others.</summary>
 public interface ITorrentSource : IDownloadSource
 {
-    Task<IReadOnlyList<TorrentFile>> GetFilesAsync(ServiceEndpoint service, string hash, CancellationToken ct);
-
-    /// <summary>Returns null when it doesn't have the torrent anymore.</summary>
-    Task<DownloadEntry?> FindAsync(ServiceEndpoint service, string hash, CancellationToken ct);
+    /// <summary>All files of a torrent. Null when it only gave some of them, because then nobody knows what else goes with it.</summary>
+    Task<IReadOnlyList<TorrentFile>?> GetFilesAsync(ServiceEndpoint service, DownloadEntry torrent, CancellationToken ct);
     Task RemoveAsync(ServiceEndpoint service, string hash, bool withFiles, CancellationToken ct);
 
     /// <summary>Whether it moves the files that it removes to a recycle bin. Then no space comes back yet.</summary>
@@ -274,6 +273,9 @@ public record DownloadEntry(string ExternalId, string Name, long SizeBytes, Down
     public string? Source { get; init; }
     public string? Category { get; init; }
     public string? Folder { get; init; }
+
+    /// <summary>For a torrent: the size with the parts that are not downloaded.</summary>
+    public long? TotalBytes { get; init; }
 
     /// <summary>The folder that the paths of its files are relative to.</summary>
     public string? SavePath { get; init; }

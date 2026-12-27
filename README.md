@@ -76,6 +76,18 @@ Movies and series can be removed without it, because Radarr, Sonarr or Plex does
 
 - Don't mount your media and your downloads separately. A file can't be linked from one mount to another, and then the app can't see what belongs together either.
 - It doesn't matter what your other containers call that folder. The app finds out by itself what is where. See **Settings → Folders** if something isn't found.
+- Do you want the same path here as in your other containers? Then mount it there, and tell the app with `MediaDirectory`:
+
+  ```yaml
+      environment:
+        MediaDirectory: /data
+      volumes:
+        - ./config:/config
+        - /path/to/your/data:/data
+  ```
+
+  It isn't needed, but then a path in the log is the same everywhere, and links in your library that have a full path in them always work here too.
+- Don't make it read-only (`:ro`), or the app can only look and not clean up. Everything stays on Manual until you say otherwise.
 - `PUID` and `PGID` have to be a user that may change those files, usually the same as for Radarr and Sonarr.
 - Does Radarr, Sonarr or qBittorrent use a recycle bin? Then the space comes back when that is emptied.
 

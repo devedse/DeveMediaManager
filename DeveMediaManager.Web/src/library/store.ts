@@ -57,3 +57,8 @@ export async function reloadRules(kind: Kind) {
   store.rules.value = rules
   store.kept.value = kept
 }
+
+/** When the server knows something else than what is on the page. */
+export async function reloadLibrary(kind: Kind) {
+  storeOf(kind).library.value = await api.library(kind)
+}

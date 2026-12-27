@@ -63,9 +63,23 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
     public async Task<IReadOnlyList<EpisodeFile>> GetEpisodesAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct) =>
         (await GetPagesAsync(service, $"/library/metadata/{ratingKey}/allLeaves", "episodes", "ratingKey", ct)).Select(ParseEpisode).ToList();
 
-    public async Task<IReadOnlyList<PlayingEntry>> GetPlayingAsync(ServiceEndpoint service, CancellationToken ct) =>
-        (await GetAsync(service, "/status/sessions", ct)).Get("Metadata").Items().Where(session => session.Text("ratingKey") is not null)
-            .Select(session => new PlayingEntry(session.Text("grandparentRatingKey") ?? session.Text("ratingKey")!, session.Get("User")?.Text("title") ?? "Someone")).ToList();
+    public async Task<IReadOnlyList<PlayingEntry>> GetPlayingAsync(ServiceEndpoint service, CancellationToken ct)
+    {
+        var answer = await GetAsync(service, "/status/sessions", ct);
+        var sessions = answer.Get("Metadata").Items().ToList();
+        if (answer.Int("size") is not { } size) throw ServiceHttp.Unexpected(service, "number of people who are watching");
+        if (sessions.Count != size) throw ServiceHttp.Incomplete(service, "people who are watching", sessions.Count, size);
+        var playing = new List<PlayingEntry>();
+        foreach (var session in sessions)
+        {
+            // Music, photos, trailers and live television are no titles of the library, and don't always have a number.
+            if (session.Text("type") is not (null or "movie" or "episode") || session.Bool("live") == true) continue;
+            var key = session.Text(session.Text("type") == "episode" ? "grandparentRatingKey" : "ratingKey") ?? throw ServiceHttp.Unexpected(service, "title that someone is watching");
+            playing.Add(new PlayingEntry(key, session.Get("User")?.Text("title") ?? "Someone"));
+        }
+
+        return playing;
+    }
 
     public async Task RefreshAsync(ServiceEndpoint service, string ratingKey, CancellationToken ct)
     {
@@ -82,7 +96,7 @@ public sealed class PlexIntegration(ServiceHttp http) : IMediaServer, IWatchHist
         if (item.Text("type") != (kind == MediaKind.Movie ? "movie" : "show")) return null; // The number was used again for something else.
         var ids = item.Get("Guid").Items().Select(guid => guid.Text("id") ?? "").ToList();
         int? Id(string name) => ids.Where(id => id.StartsWith(name + "://", StringComparison.Ordinal)).Select(id => int.TryParse(id[(name.Length + 3)..], out var number) ? number : (int?)null).FirstOrDefault();
-        var files = kind == MediaKind.Movie ? Files(item) : (await GetEpisodesAsync(service, externalId.ToString(CultureInfo.InvariantCulture), ct)).Where(episode => episode.Path is not null).Select(episode => new TitleFile(episode.Path!, episode.SizeBytes, episode.SeasonNumber)).DistinctBy(file => file.Path).ToList();
+        var files = kind == MediaKind.Movie ? Files(item) : (await GetEpisodesAsync(service, externalId.ToString(CultureInfo.InvariantCulture), ct)).Where(episode => episode.Path is not null).Select(episode => new TitleFile(episode.Path!, episode.SizeBytes, episode.SeasonNumber, episode.AddedAt)).DistinctBy(file => file.Path).ToList();
         return new TitleDetails(item.Text("title") ?? "Unknown", Id("tmdb"), Id("tvdb"), files);
     }
 

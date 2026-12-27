@@ -8,7 +8,7 @@ import { formatDate, formatDuration, plural } from '@/format'
 import { buildYear, groupByTitle } from './viewing'
 
 /** The last year: who watched when, and below it what. */
-const props = defineProps<{ plays: Play[]; now: Date; historyStartsAt: string | null }>()
+const props = defineProps<{ plays: Play[]; now: Date; history: string | null }>()
 defineEmits<{ open: [itemId: number] }>()
 
 const ROWS = 100
@@ -31,7 +31,7 @@ const heading = computed(() => (selected.value ? `${selected.value.user}, ${year
   <template v-else>
     <section class="panel">
       <div class="panel-title">Who watched when</div>
-      <p class="small soft mb-4">Every square is a week. Choose one to see what was watched.<template v-if="historyStartsAt"> The watch history starts on {{ formatDate(historyStartsAt) }}.</template></p>
+      <p class="small soft mb-4">Every square is a week. Choose one to see what was watched.{{ history ? ` ${history}` : '' }}</p>
       <PeopleHeatmap v-model="selected" is-selectable :weeks="year.weeks" :people="year.people" />
     </section>
 

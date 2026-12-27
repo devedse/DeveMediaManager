@@ -58,8 +58,7 @@ public sealed class DuplicateLinker(AppDbContext db, FileRemover files)
             if (before.Access != access) await log.InfoAsync($"It gets the owner and permissions of the other one: {access} instead of {before.Access}", copy.First().Path);
             foreach (var name in copy)
             {
-                Check(name); // Each of them can be another file by now.
-                files.ReplaceWithLink(name.Path, original.Path);
+                files.ReplaceWithLink(name, original);
                 if (FileFacts.Read(name.Path)?.FileId != original.FileId) throw new DiskException($"{name.Path} is still a file of its own. This disk may not support hard links.");
                 await log.InfoAsync("Compared byte for byte, and is a link now", name.Path, name.SizeBytes);
             }

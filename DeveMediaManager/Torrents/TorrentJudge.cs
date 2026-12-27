@@ -11,6 +11,12 @@ public sealed record SeenTorrent(int ConnectionId, DownloadEntry Entry, IReadOnl
 {
     /// <summary>Where the folders of its client are here. Null when the media folder isn't connected.</summary>
     public PathMap? Map { get; init; }
+
+    /// <summary>False when its client didn't give the whole list of files.</summary>
+    public bool IsComplete { get; init; } = true;
+
+    /// <summary>Where its client has a file.</summary>
+    public static string PathOf(DownloadEntry entry, TorrentFile file) => $"{entry.SavePath?.TrimEnd('/', '\\')}/{file.Path}";
 }
 
 /// <summary>
@@ -35,11 +41,27 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
     /// <summary>How many torrents have a file under this name. Two torrents can share one download.</summary>
     private readonly Dictionary<string, int> _owners = all.SelectMany(torrent => torrent.Files.Select(file => file.Here?.Path).OfType<string>().Distinct()).GroupBy(path => path).ToDictionary(group => group.Key, group => group.Count());
 
+    /// <summary>The same in the words of the client itself, for files that aren't found here.</summary>
+    private readonly Dictionary<(int, string), int> _names = all.SelectMany(torrent => torrent.Files.Select(file => (torrent.ConnectionId, SeenTorrent.PathOf(torrent.Entry, file.File))).Distinct()).GroupBy(name => name).ToDictionary(group => group.Key, group => group.Count());
+
+    /// <summary>To recognize the same file in two clients when it isn't known where one of them has it. Small ones can be the same by chance.</summary>
+    private readonly ILookup<(string, long), (int ConnectionId, bool IsFound)> _everywhere = all.SelectMany(torrent => torrent.Files.Where(file => file.File.SizeBytes >= 1 << 20).Select(file => (Key: (Path.GetFileName(file.File.Path), file.File.SizeBytes), torrent.ConnectionId, IsFound: file.Here is not null))).ToLookup(file => file.Key, file => (file.ConnectionId, file.IsFound));
+
     private sealed record Verdict(TorrentUse Use, string Explanation, long UnusedBytes = 0, long FreesBytes = 0, int? ItemId = null, bool IsRemovable = false, bool MayBeOnlyCopy = false);
 
-    public const string SharedNote = " Another torrent has the same files, so they stay as long as that one is there.";
+    /// <summary>For a file with more names than this app can find.</summary>
+    public const string Elsewhere = "a place that this app can't see";
+
+    private const string SharedNote = " Another torrent has the same files, so they stay as long as that one is there.";
 
     public static bool IsVideo(string path) => Videos.Contains(Path.GetExtension(path));
+
+    /// <summary>
+    /// What someone saw of a torrent when they chose it, or what a rule found. Not how many links its files have: that also
+    /// changes when another torrent with the same files goes, and what those links are for is a part of what it is used for.
+    /// </summary>
+    public static string SeenOf(TorrentRecord torrent) =>
+        Fingerprint.Of(torrent.Name, torrent.SizeBytes, torrent.Use, torrent.MayBeOnlyCopy, torrent.Files.OrderBy(file => file.Path, StringComparer.Ordinal).Select(file => new object?[] { file.Path, file.SizeBytes, file.FileId, file.UsedAt is null }));
 
     public TorrentRecord Judge(SeenTorrent torrent)
     {
@@ -69,6 +91,7 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
     private Verdict Decide(SeenTorrent torrent, List<(TorrentFile File, DiskFile? Here, string? UsedAt)> files)
     {
         var entry = torrent.Entry;
+        if (!torrent.IsComplete) return new(TorrentUse.Unknown, "The download client only gave a part of its list of files, so it isn't known what else is in it.");
         if (entry.State == DownloadState.Failed) return new(TorrentUse.Unknown, "The download client says that it has an error, or that files are missing.");
         if (entry.Percent < 100) return new(TorrentUse.Downloading, "It isn't finished yet.");
         if (scan is null || library is null) return new(TorrentUse.Unknown, "The media folder isn't connected to this app, so it can't see what uses the files.");
@@ -82,21 +105,21 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
         var unused = wanted.Where(file => file.UsedAt is null).Sum(file => file.File.SizeBytes);
         var place = used.Select(file => library.TitleAt(file.UsedAt!)).FirstOrDefault(title => title is not null);
         // What Radarr or Sonarr never took over may be the only copy, also when they did take the rest.
-        var imported = imports.Imports[entry.DownloadId ?? ""].Select(record => record.FileName).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var never = main.Where(file => file.UsedAt is null && IsVideo(file.File.Path) && !IsExtra(file.File) && !imported.Contains(Path.GetFileName(file.File.Path))).Select(file => Path.GetFileName(file.File.Path)).ToList();
+        var never = main.Where(file => file.UsedAt is null && IsVideo(file.File.Path) && !IsExtra(file.File) && !WasImported(torrent, file.File)).Select(file => Path.GetFileName(file.File.Path)).ToList();
         if (used.Count > 0)
         {
             var title = place?.Title ?? used[0].UsedAt!;
             // Without a second name for the files in use, removing the torrent would take them from the library.
             var isOwnCopy = used.All(file => !IsDirect(file.Here!, file.UsedAt!));
             if (used.Count == main.Count) return new(TorrentUse.InUse, isOwnCopy ? $"{title} uses it." : $"{title} uses it, straight from the folder of the torrent.", unused, 0, place?.ItemId);
-            if (library.Missing.Count > 0) return Unseen(unused);
+            if (library.Problem is not null) return new(TorrentUse.Unknown, library.Problem, unused);
+            if (imports.Problem is not null) return new(TorrentUse.Unknown, $"{title} uses a part of it, but it isn't known whether the rest still has to be imported. {imports.Problem}", unused, 0, place?.ItemId);
             if (imports.Queue[entry.DownloadId ?? ""].Any()) return new(TorrentUse.WaitingForImport, $"{title} uses a part of it, and the rest still has to be imported.", unused, 0, place?.ItemId);
             if (never.Count > 0) return new(TorrentUse.PartlyInUse, $"{title} still uses {Text.Number(used.Count)} of the {Text.Count(main.Count, "file")}. As far as is known {Name(never)} never in your library, so this may be the only copy, and it stays.", unused, Freed(torrent), place?.ItemId, MayBeOnlyCopy: true);
             return new(TorrentUse.PartlyInUse, $"{title} still uses {Text.Number(used.Count)} of the {Text.Count(main.Count, "file")}.{(isOwnCopy ? "" : " It stays, because the library uses the files straight from the folder of the torrent.")}", unused, Freed(torrent), place?.ItemId, isOwnCopy);
         }
 
-        if (library.Missing.Count > 0) return Unseen(unused);
+        if (library.Problem is not null) return new(TorrentUse.Unknown, library.Problem, unused);
         if (imports.Problem is not null) return new(TorrentUse.Unknown, $"Nothing in the library uses it, but it isn't known whether it still has to be imported. {imports.Problem}", unused, Freed(torrent));
         var waiting = imports.Queue[entry.DownloadId ?? ""].Select(queued => queued.Entry).ToList();
         if (waiting.Count > 0) return new(TorrentUse.WaitingForImport, waiting.Select(queued => queued.Problem).FirstOrDefault(problem => problem is not null) is { } problem ? $"It can't be imported: {problem}" : "It is waiting to be imported.", unused, Freed(torrent));
@@ -113,7 +136,6 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
             ? new(TorrentUse.WaitingForImport, "It just finished, so it may still be imported.", unused, Freed(torrent))
             : new(TorrentUse.NeverImported, "As far as is known it was never in your library, so this may be the only copy.", unused, Freed(torrent), MayBeOnlyCopy: true);
 
-        Verdict Unseen(long bytes) => new(TorrentUse.Unknown, $"The files of {string.Join(" and ", library.Missing)} can't be found in the media folder, so it isn't known whether those use it. See Settings, Folders.", bytes);
         static string Name(List<string> files) => files.Count == 1 ? $"{files[0]} was" : $"{Text.Number(files.Count)} of them, like {files[0]}, were";
     }
 
@@ -130,10 +152,33 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
             ?? others.FirstOrDefault()
             ?? names.Select(name => library!.FindSymbolicLink(scan!, name.Path)).FirstOrDefault(link => link is not null)
             // It has a name in a place this app can't see. What that is for isn't known, so it counts as used.
-            ?? (file.Links > names.Count ? "a place outside the media folder" : null);
+            ?? (file.Links > names.Count ? Elsewhere : null);
     }
 
-    private bool IsShared(SeenTorrent torrent) => torrent.Files.Any(file => file.Here is not null && _owners.GetValueOrDefault(file.Here.Path) > 1);
+    /// <summary>
+    /// Whether another torrent has one of its files, in any client. When that isn't certain it counts as well, because then
+    /// the files only stay.
+    /// </summary>
+    private bool IsShared(SeenTorrent torrent) =>
+        torrent.Files.Any(file => (file.Here is not null && _owners.GetValueOrDefault(file.Here.Path) > 1)
+            || _names[(torrent.ConnectionId, SeenTorrent.PathOf(torrent.Entry, file.File))] > 1
+            || _everywhere[(Path.GetFileName(file.File.Path), file.File.SizeBytes)].Any(other => other.ConnectionId != torrent.ConnectionId && (file.Here is null || !other.IsFound)))
+        || all.Any(other => !other.IsComplete && other != torrent && IsNear(other.Entry, torrent.Entry));
+
+    /// <summary>Most torrents have a folder of their own, and then only one in the same folder can have the same files.</summary>
+    private static bool IsNear(DownloadEntry other, DownloadEntry torrent) =>
+        other.Folder is null || torrent.Folder is null || other.Name == torrent.Name || TorrentFileCache.IsSameOrIn(other.Folder, torrent.Folder) || TorrentFileCache.IsSameOrIn(torrent.Folder, other.Folder);
+
+    /// <summary>
+    /// Whether Radarr or Sonarr took over this very file. The name is enough when the torrent has it once. Otherwise the
+    /// folders have to be the same as well, because the other one can be something else.
+    /// </summary>
+    private bool WasImported(SeenTorrent torrent, TorrentFile file)
+    {
+        var name = Path.GetFileName(file.Path);
+        var isOnlyOne = torrent.Files.Count(other => Path.GetFileName(other.File.Path).Equals(name, StringComparison.OrdinalIgnoreCase)) == 1;
+        return imports.Imports[torrent.Entry.DownloadId ?? ""].Any(record => isOnlyOne ? name.Equals(record.FileName, StringComparison.OrdinalIgnoreCase) : record.FilePath?.Replace('\\', '/').EndsWith($"/{file.Path}", StringComparison.Ordinal) == true);
+    }
 
     private long Freed(SeenTorrent torrent) => IsShared(torrent) ? 0 : DiskScan.BytesFreedBy(torrent.Files.Select(file => file.Here).OfType<DiskFile>());
 
@@ -149,7 +194,8 @@ public sealed class TorrentJudge(DiskScan? scan, LibraryMap? library, ImportHist
         if (entry.Source is null) return (false, null, " It has no tracker, so no rule is about it.");
         if (rule is null) return (false, null, $" It stays, because {entry.Source} has no rule.");
         var seeded = (entry.SeedingSeconds ?? 0) / 86_400.0;
-        var past = $"it was uploaded for {Text.Days(Math.Floor(seeded * 10) / 10)}{(entry.Ratio is { } done ? $" with a ratio of {done:0.##}" : "")}";
+        // Rounded down, so it never looks as if it got to what the tracker asks for while it didn't.
+        var past = $"it was uploaded for {Text.Days(Math.Floor(seeded * 10) / 10)}{(entry.Ratio is { } done ? $" with a ratio of {Math.Floor(done * 100 + 1e-6) / 100:0.##}" : "")}";
         if (seeded >= rule.MinimumDays || (rule.MinimumRatio is { } ratio && entry.Ratio >= ratio)) return (true, null, $" It can go: {past}, and {Describe(rule)}.");
         var isSeeding = entry.State == DownloadState.Seeding;
         return (false, isSeeding ? now.AddDays(rule.MinimumDays - seeded) : null, $" It has to stay for now: {past}, and {Describe(rule)}.{(isSeeding ? "" : " It is stopped, so this doesn't change.")}");
