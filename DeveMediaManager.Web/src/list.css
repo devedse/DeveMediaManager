@@ -25,6 +25,10 @@
   height: 72px;
 }
 
+.list-table.tall tbody tr {
+  height: 92px;
+}
+
 .list-table.can-open tbody tr {
   cursor: pointer;
 }
@@ -68,7 +72,7 @@
   white-space: nowrap;
 }
 
-/* Below the name: what doesn't fit in a column, and why it is here. Together never more than two lines. */
+/* Below the name: one line for what doesn't fit in a column, and two for why it is here. */
 .list-table .below {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -79,7 +83,7 @@
   overflow: hidden;
 }
 
-.list-table .below + .below,
+.list-table:not(.tall) .below + .below,
 .list-table .below:has(+ .below) {
   -webkit-line-clamp: 1;
   word-break: break-all;

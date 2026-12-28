@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { choose, expecting, message as messageOn, numberIn, setFault, sync, useApp, waitForJobs, waitForSync } from './helpers'
@@ -419,6 +419,44 @@ test('a leftover that something writes to while someone looks at it stays', asyn
   await leftover.locator('.opener').click()
   await expect(page.locator('.detail-drawer .files')).toContainText('something-new.mkv')
   await expect(page.locator('.detail-drawer').getByRole('button', { name: 'Remove' })).toHaveCount(0)
+})
+
+test('a leftover that the library has as well says so, and frees up nothing', async () => {
+  // What was unpacked from a torrent stays when the torrent goes, and the library has a hardlink to it.
+  const { root } = (await (await page.request.get('/api/folders')).json()) as { root: string }
+  const movie = readdirSync(join(root, 'library', 'movies'), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.mkv')).map((entry) => join(entry.parentPath, entry.name)).find((path) => statSync(path).nlink === 1)!
+  const folder = join(root, 'torrents', 'movies', 'Unpacked.Movie.2160p')
+  mkdirSync(folder)
+  linkSync(movie, join(folder, 'unpacked.mkv'))
+  const lastWeek = new Date(Date.now() - 7 * 24 * 3600 * 1000)
+  utimesSync(folder, lastWeek, lastWeek)
+  await page.request.post('/api/leftovers/check')
+  await waitForJobs(page)
+
+  await open('/leftovers')
+  await page.getByLabel('Search leftovers').fill('Unpacked.Movie')
+  await expect(page.locator('.list-toolbar .count')).toHaveText('1 item, 0 B can be freed')
+  const leftover = row('Unpacked.Movie.2160p')
+  await expect(leftover).toContainText(/Also in your library: .+ is hardlinked to the same file, so this one takes up no extra space\. qBittorrent has no torrent for this folder\./)
+  await expect(leftover).toContainText('Nothing')
+  await select('Unpacked.Movie.2160p')
+  await toolbar().getByRole('button', { name: 'Remove' }).click()
+  await expect(dialog()).toContainText('This deletes the files from the download folder, but frees up no space')
+  await expect(dialog()).not.toContainText('only cop')
+  await dialog().getByRole('button', { name: 'Remove 1 leftover' }).click()
+  await waitForJobs(page)
+  await expect(leftover).toHaveCount(0)
+  expect(existsSync(folder)).toBe(false)
+  expect(existsSync(movie)).toBe(true)
+
+  // What the library doesn't have says what is in it, and asks for a careful look.
+  await page.getByLabel('Search leftovers').fill('Silver.Carousel')
+  await expect(row('Silver.Carousel.S02.720p')).toContainText("Your library doesn't use these files. Contains 2 videos (2.0 GB).")
+  await select('Silver.Carousel.S02.720p')
+  await toolbar().getByRole('button', { name: 'Remove' }).click()
+  await expect(dialog()).toContainText('permanently deletes the files and frees up 2.0 GB')
+  await expect(dialog()).toContainText('This may be your only copy')
+  await dialog().getByRole('button', { name: 'Cancel' }).click()
 })
 
 test('leftovers can be looked at and removed', async () => {

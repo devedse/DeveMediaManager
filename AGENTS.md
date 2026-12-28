@@ -14,6 +14,7 @@
 - Torrents of a tracker without a rule, and torrents of which something was never imported, only go when someone chooses them by hand.
 - Look at what else goes with it: Radarr and Sonarr remove the whole folder, two torrents can have the same files, and the library can point to a download with a symbolic link.
 - A service answers before it has deleted the files, and that can take minutes. Wait with `DeletedFiles`, and only then go on with the next one. Ask everything about a file at once (`FileFacts.Read`), because it can be gone between two questions.
+- An explanation says only what was checked, with the most important part first, because a small screen cuts off the end. The activity repeats it after removing, so advice ("This may be your only copy") belongs on the page, not in the explanation.
 - Only say that space came back when it did: not for a file that something else still uses, or that went to a recycle bin.
 - Settings of a feature are on its own page, not on the Settings page.
 - API keys and passwords are encrypted in the database and never sent to the browser or written to a log. Services repeat them in their errors, so `ServiceHttp` hides them there.

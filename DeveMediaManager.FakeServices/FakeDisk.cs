@@ -31,7 +31,7 @@ public sealed partial class FakeLibrary
     /// <summary>Everything that changed something, in order, such as "DELETE /radarr/api/v3/movie/3".</summary>
     public System.Collections.Concurrent.ConcurrentQueue<string> Changes { get; } = [];
 
-    /// <summary>Folders of downloads that no client knows: they were left behind.</summary>
+    /// <summary>Folders of downloads that no client knows: they were left behind. A file with a place in the library is a hardlink to it.</summary>
     public List<(string Folder, IReadOnlyList<FakeTorrentFile> Files)> Orphans { get; } = [];
 
     /// <summary>Where the files really are. Null when there are none, and only the services exist.</summary>
@@ -115,7 +115,15 @@ public sealed partial class FakeLibrary
         foreach (var download in Usenet)
             foreach (var file in download.Files) Create($"/downloads/completed/{download.Category}/{download.Name}/{file.Path}", file.SizeBytes, $"{download.Name}/{file.Path}", download.FinishedAt);
         foreach (var (folder, files) in Orphans)
-            foreach (var file in files) Create($"{folder}/{file.Path}", file.SizeBytes, $"{folder}/{file.Path}", new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc));
+        {
+            Directory.CreateDirectory(ToLocal(folder));
+            foreach (var file in files)
+            {
+                if (file.LibraryPath is null) Create($"{folder}/{file.Path}", file.SizeBytes, $"{folder}/{file.Path}", new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc));
+                else File.CreateHardLink(ToLocal($"{folder}/{file.Path}"), ToLocal(file.LibraryPath));
+            }
+        }
+
         foreach (var folder in Directory.EnumerateDirectories(MediaRoot, "*", SearchOption.AllDirectories)) Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-30));
     }
 

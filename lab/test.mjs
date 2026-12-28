@@ -295,6 +295,8 @@ test('leftovers are recognized and removed', async () => {
   assert.ok(items.find((item) => item.name.startsWith('One.Step.Beyond')))
   assert.ok(!items.some((item) => item.path.endsWith('/tv') || item.path.endsWith('/movies')), 'a folder of a category is not a leftover')
 
+  for (const item of items.filter(({ reason }) => ['WithoutTorrent', 'Unknown'].includes(reason))) assert.match(item.explanation, /library|folder is empty/, `${item.name}: ${item.explanation}`)
+
   const fake = items.find((item) => item.reason === 'Suspicious')
   await api('POST', '/leftovers/remove', [{ path: fake.path, seen: fake.seen }])
   await idle()

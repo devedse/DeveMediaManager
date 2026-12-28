@@ -23,9 +23,11 @@ const compare = (a: Value, b: Value) => (typeof a === 'number' ? a - (b as numbe
 
 export const selectColumn = { key: 'data-table-select', title: '', width: 44, sortable: false }
 
-const ROW = 72
+/** The height of a row. A tall one also has a line for the columns that don't fit, so there are still two lines to say why it is in the list. */
+export const rowHeight = (isTall = false) => (isTall ? 92 : 72)
+
 /** How high a list with this many rows is, with its titles and with room for what covers the last rows while some are selected. */
-export const rowsStyle = (count: number, isSelecting = false) => ({ '--rows': `${58 + Math.max(2, count) * ROW + (isSelecting ? 84 : 0)}px` })
+export const rowsStyle = (count: number, isSelecting = false, isTall = false) => ({ '--rows': `${58 + Math.max(2, count) * rowHeight(isTall) + (isSelecting ? 84 : 0)}px` })
 
 /**
  * The columns of a list, in the order of how much they matter. The ones that don't fit disappear from the end, and what

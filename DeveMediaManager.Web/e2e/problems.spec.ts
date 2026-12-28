@@ -402,6 +402,13 @@ test('a library that the app may not look in can be left out', async () => {
   await expect.poll(count).toBe(before)
 })
 
+test('leftovers that only go when someone selects them say so', async () => {
+  await answer('leftovers', (leftovers) => ({ ...leftovers, items: leftovers.items.map((item: object) => ({ ...item, canGo: false })) }))
+  await open('/leftovers')
+  await expect(page.getByRole('button', { name: 'Select items to remove' })).toBeDisabled()
+  await expect(page.getByText('None of these match the settings of this page, so nothing is removed unless you select it.')).toBeVisible()
+})
+
 test('a list that is not known yet is not the same as an empty one', async () => {
   let problem: string | null = null
   await answer('leftovers', (leftovers) => ({ ...leftovers, isCurrent: false, problem, items: [] }))

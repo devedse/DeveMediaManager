@@ -238,6 +238,95 @@ public class LeftoverTests
         StringAssert.Contains(elsewhere.Explanation, "Downloaded as a torrent");
     }
 
+    /// <summary>What was unpacked from a torrent is not a part of it, so it is still there when the torrent is gone.</summary>
+    [TestMethod]
+    public async Task What_the_library_has_as_well_says_so_and_frees_nothing()
+    {
+        FakeTitle[] movies = [];
+        var (app, client) = await StartAsync(fakes =>
+        {
+            movies = [.. fakes.Titles.Where(t => t is { IsMovie: true, IsManaged: true } && fakes.Torrents.All(torrent => torrent.Files.All(file => file.LibraryPath != t.MovieFile))).Take(2)];
+            fakes.Orphans.Add(("/downloads/movies/Unpacked", [new("unpacked.mkv", movies[0].SizeBytes, movies[0].MovieFile)]));
+            fakes.Orphans.Add(("/downloads/movies/Both", [new("one.mkv", movies[0].SizeBytes, movies[0].MovieFile), new("two.mkv", movies[1].SizeBytes, movies[1].MovieFile)]));
+            fakes.Orphans.Add(("/downloads/movies/Partly", [new("one.mkv", movies[1].SizeBytes, movies[1].MovieFile), new("extra.mkv", Gigabyte), new("notes.txt", 100)]));
+            fakes.Imports.Add(new FakeImport(8003, true, movies[0].Id, "0123456789ABCDEF0123456789ABCDEF01234567", "Unpacked", "/downloads/movies/Unpacked/unpacked.mkv", DateTime.UtcNow.AddDays(-20)));
+        });
+        await using var disposing = app;
+        var found = await FoundAsync(app);
+        Leftover Named(string name) => found.Single(l => l.Name == name);
+        var unpacked = Named("Unpacked");
+        Assert.AreEqual(($"Also in your library: {movies[0].Title} is hardlinked to the same file, so this one takes up no extra space. The torrent is no longer in qbittorrent.", 0L), (unpacked.Explanation, unpacked.FreesBytes));
+        StringAssert.StartsWith(unpacked.Files.Single().UsedAt, $"{app.MediaDirectory}/library/", "and not the other leftover with the same file");
+        Assert.AreEqual(($"Also in your library: {movies[0].Title} and {movies[1].Title} are hardlinked to the same files, so these take up no extra space. qbittorrent has no torrent for this folder.", 0L), (Named("Both").Explanation, Named("Both").FreesBytes));
+        Assert.AreEqual(($"Partly in your library: {movies[1].Title} is hardlinked to 1 of the 3 files. Your library doesn't use the other 2. qbittorrent has no torrent for this folder.", Gigabyte + 100), (Named("Partly").Explanation, Named("Partly").FreesBytes));
+
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(unpacked) })).EnsureSuccessStatusCode();
+        var activity = (await app.FinishJobsAsync()).Single(a => a.Title.StartsWith("Remove the leftover"));
+        Assert.AreEqual((ActivityStatus.Succeeded, 0L, $"Removed, but no space was freed. {unpacked.Explanation}"), (activity.Status, activity.BytesFreed, activity.Summary));
+        Assert.IsFalse(Directory.Exists(unpacked.Path));
+        Assert.IsTrue(File.Exists(app.Fakes.ToLocal(movies[0].MovieFile)), "the library keeps its own name for it");
+    }
+
+    /// <summary>Whether it is a whole movie or only what was around it decides whether someone wants to keep it.</summary>
+    [TestMethod]
+    public async Task What_the_library_does_not_have_says_what_is_in_it()
+    {
+        var (app, _) = await StartAsync(fakes =>
+        {
+            void Add(string name, params FakeTorrentFile[] files) => fakes.Orphans.Add(($"/downloads/movies/{name}", files));
+            Add("Replaced", new FakeTorrentFile("replaced.mkv", 2 * Gigabyte), new("replaced.nfo", 100));
+            Add("Samples", new FakeTorrentFile("Sample/one-sample.mkv", 50 << 20), new("one.nfo", 100));
+            Add("Packed", [.. Enumerable.Range(0, 3).Select(i => new FakeTorrentFile($"packed.r{i:00}", 1 << 20)), new("packed.rar", 1 << 20), new("packed.s00", 1 << 20), new("packed.nfo", 100)]);
+            Add("Music", new FakeTorrentFile("one.flac", 30 << 20), new("two.flac", 30 << 20), new("cover.jpg", 1000));
+            Add("Single", new FakeTorrentFile("setup.iso.txt", 1000));
+            Add("Empty");
+            fakes.Imports.Add(new FakeImport(8004, true, 1, "0123456789ABCDEF0123456789ABCDEF01234568", "Replaced", "/downloads/movies/Replaced/replaced.mkv", new DateTime(2026, 3, 9, 12, 0, 0, DateTimeKind.Utc)));
+        });
+        await using var disposing = app;
+        var found = await FoundAsync(app);
+        foreach (var (name, text) in new[]
+        {
+            ("Replaced", "Imported on 9 Mar 2026, but your library no longer uses these files. Contains 1 video (2.0 GB). The torrent is no longer in qbittorrent."),
+            ("Samples", "Your library doesn't use these files. Contains only a sample or extra (50 MB), not a movie or episode. qbittorrent has no torrent for this folder."),
+            ("Packed", "Your library doesn't use these files. Contains no video, but 5 RAR files (5 MB). qbittorrent has no torrent for this folder."),
+            ("Music", "Your library doesn't use these files. Contains no video, only 3 other files (mostly .flac). qbittorrent has no torrent for this folder."),
+            ("Single", "Your library doesn't use this file. Contains no video, only 1 other file (.txt). qbittorrent has no torrent for this folder."),
+            ("Empty", "This folder is empty. qbittorrent has no torrent for this folder."),
+            ("Silver.Carousel.S02.720p", "Your library doesn't use these files. Contains 2 videos (2.0 GB). qbittorrent has no torrent for this folder."),
+            ("Hollow.Signal.S01.1080p.WEB", "Your library doesn't use these files. Contains 2 videos (4.0 GB). nzbget, Radarr and Sonarr have no record of this download."),
+            ("Paper.Meridian.Extras.1080p.WEB", "Downloaded, but no import found in the history of Radarr or Sonarr. Your library doesn't use this file. Contains 1 video (6.0 GB)."),
+        }) Assert.AreEqual(text, found.SingleOrDefault(l => l.Name == name)?.Explanation, Describe(found));
+    }
+
+    /// <summary>The same download in two folders, such as for two trackers.</summary>
+    [TestMethod]
+    public async Task What_is_also_in_another_place_says_where()
+    {
+        var (app, client) = await StartAsync();
+        await using var disposing = app;
+        string Place(string path) => $"{app.MediaDirectory}/torrents/movies/{path}";
+        var outside = Directory.CreateTempSubdirectory("devemediamanager-outside-").FullName;
+        foreach (var name in new[] { "First", "Second", "Outside" }) Directory.CreateDirectory(Place(name));
+        await File.WriteAllTextAsync(Place("First/same.mkv"), "The same");
+        await File.WriteAllTextAsync(Place("Outside/same.mkv"), "Something else");
+        foreach (var name in new[] { "First", "Outside" }) File.SetLastWriteTimeUtc(Place($"{name}/same.mkv"), DateTime.UtcNow.AddDays(-20));
+        File.CreateHardLink(Place("Second/same.mkv"), Place("First/same.mkv"));
+        File.CreateHardLink($"{outside}/same.mkv", Place("Outside/same.mkv"));
+        foreach (var name in new[] { "First", "Second", "Outside" }) Directory.SetLastWriteTimeUtc(Place(name), DateTime.UtcNow.AddDays(-20));
+        await app.SyncAsync();
+        var found = await FoundAsync(app);
+        Leftover Named(string name) => found.Single(l => l.Name == name);
+        Assert.AreEqual($"Your library doesn't use this file. The same file is also in {Place("Second")} (hardlinked), so this one takes up no extra space. qbittorrent has no torrent for this folder.", Named("First").Explanation);
+        Assert.AreEqual("Your library doesn't use this file. It is also hardlinked outside the media folder. qbittorrent has no torrent for this folder.", Named("Outside").Explanation);
+
+        // With both of them at once, the last one is the only one that is left. So that one stays, until someone sees that it frees up space now.
+        (await client.PostAsJsonAsync("/api/leftovers/remove", new[] { TestApp.Chosen(Named("First")), TestApp.Chosen(Named("Second")) })).EnsureSuccessStatusCode();
+        var activities = (await app.FinishJobsAsync()).Where(a => a.Title.StartsWith("Remove the leftover")).ToList();
+        CollectionAssert.AreEquivalent(new[] { ActivityStatus.Succeeded, ActivityStatus.Failed }, activities.Select(a => a.Status).ToList(), string.Join("\n", activities.Select(a => a.Summary)));
+        Assert.AreEqual(1, new[] { "First", "Second" }.Count(name => File.Exists(Place($"{name}/same.mkv"))));
+        Directory.Delete(outside, true);
+    }
+
     /// <summary>A torrent that is still uploaded, with files in its folder that it doesn't have.</summary>
     [TestMethod]
     public async Task What_a_torrent_does_not_have_is_found_in_its_folder_as_well()
@@ -273,7 +362,9 @@ public class LeftoverTests
         {
             var isWaiting = leftover.Path.StartsWith(Place("Waiting/"));
             Assert.AreEqual((isWaiting ? LeftoverReason.Busy : LeftoverReason.WithoutTorrent, false), (leftover.Reason, leftover.CanGo), Describe([leftover]));
-            StringAssert.StartsWith(leftover.Explanation, isWaiting ? "In the folder of the torrent Waiting, which is still waiting to be imported." : "In the folder of the torrent Seeding, but not part of that torrent");
+            StringAssert.StartsWith(leftover.Explanation, isWaiting ? "In the folder of the torrent Waiting, which is still waiting to be imported." : leftover.Name == "setup.exe" ? "Contains an executable: setup.exe. Your library doesn't use this file." : leftover.IsFolder ? "Your library doesn't use these files. Contains 2 videos" : "Your library doesn't use this file.");
+            if (!isWaiting) StringAssert.Contains(leftover.Explanation, "In the folder of the torrent Seeding, but not part of that torrent.");
+            Assert.AreEqual(!isWaiting && leftover.Path == Place("Seeding/Seeding.mkv") || leftover.Path == Place("Seeding/Seeding"), leftover.Explanation.EndsWith("probably unpacked from its RAR files."), Describe([leftover]));
         }
 
         // Only those go, also the folder that is called the same as the one it is in. The torrent keeps everything it has.

@@ -23,10 +23,7 @@ function start(project, env) {
   return child
 }
 
-const children = [
-  start('DeveMediaManager.FakeServices', { ASPNETCORE_URLS: fakes, MediaRoot: media }),
-  start('DeveMediaManager', { ASPNETCORE_URLS: app, ASPNETCORE_WEBROOT: join(root, 'DeveMediaManager.Web', 'dist'), ConfigDirectory: config, MediaDirectory: media, PlexTv__ApiUrl: `${fakes}/plextv`, PlexTv__SignInUrl: `${fakes}/plextv/auth` }),
-]
+const children = [start('DeveMediaManager.FakeServices', { ASPNETCORE_URLS: fakes, MediaRoot: media })]
 
 function stop() {
   for (const child of children) child.kill()
@@ -36,3 +33,7 @@ function stop() {
   }, 500)
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop)
+
+// The tests start as soon as the app answers. The made-up services make all their files first, so on a busy computer they can be later than the app.
+while (!(await fetch(fakes).then(() => true, () => false))) await new Promise((resolve) => setTimeout(resolve, 100))
+children.push(start('DeveMediaManager', { ASPNETCORE_URLS: app, ASPNETCORE_WEBROOT: join(root, 'DeveMediaManager.Web', 'dist'), ConfigDirectory: config, MediaDirectory: media, PlexTv__ApiUrl: `${fakes}/plextv`, PlexTv__SignInUrl: `${fakes}/plextv/auth` }))

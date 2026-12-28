@@ -12,7 +12,7 @@ import TrackerRuleDialog from '@/cleanup/TrackerRuleDialog.vue'
 import UsageBar from '@/cleanup/UsageBar.vue'
 import { useAutoQuestion } from '@/cleanup/useAutoQuestion'
 import { isWaitingFor, useAction, usePageData } from '@/cleanup/usePageData'
-import { rowsStyle, useColumns } from '@/columns'
+import { rowHeight, rowsStyle, useColumns } from '@/columns'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import FeatureOff from '@/components/FeatureOff.vue'
@@ -189,7 +189,7 @@ async function turnOnAuto() {
             <SortMenu v-if="list.hasHidden.value" v-model="list.sortBy.value" :columns="list.all.value" />
             <span class="small soft num count"><template v-if="data">{{ plural(shown.length, 'torrent') }}, {{ formatSize(sum(shown, (torrent) => torrent.sizeBytes)) }}</template><PlaceHolder v-else :width="130" /></span>
           </div>
-          <section class="panel list-panel" :style="data ? rowsStyle(shown.length, selectedTorrents.length > 0) : undefined">
+          <section class="panel list-panel" :style="data ? rowsStyle(shown.length, selectedTorrents.length > 0, list.hasHidden.value) : undefined">
             <template v-if="data">
               <v-data-table-virtual
                 v-model="visibleSelection"
@@ -198,14 +198,14 @@ async function turnOnAuto() {
                 :custom-key-sort="list.keepOrder.value"
                 :items="list.sorted.value"
                 item-value="key"
-                :item-height="72"
+                :item-height="rowHeight(list.hasHidden.value)"
                 fixed-header
                 must-sort
                 hover
                 show-select
                 select-strategy="all"
                 class="list-table can-select can-open torrent-table"
-                :class="{ selecting: selectedTorrents.length > 0 }"
+                :class="{ selecting: selectedTorrents.length > 0, tall: list.hasHidden.value }"
                 :row-props="({ item }: { item: Torrent }) => ({ class: { going: going.has(keyOf(item)) } })"
                 @click:row="(_: Event, row: { item: Torrent }) => open(row.item)"
               >
